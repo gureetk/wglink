@@ -63,7 +63,19 @@ pubkey) sed 's/^priv/pub0/' ;;
 syncconf) cp "$3" "$STUB/synced.$2" ;;
 show)
 	if [ "$2" = all ] && [ "$3" = listen-port ]; then cat "$STUB/listen" 2>/dev/null; exit 0; fi
-	if [ "$2" = interfaces ]; then ls "$STUB/up" 2>/dev/null | tr '\n' ' '; echo; exit 0; fi
+	if [ "$2" = interfaces ]; then
+		# Links that SetLink made some other kind aren't WireGuard's.
+		for f in "$STUB"/up/*; do
+			[ -e "$f" ] || continue
+			[ "$(cat "$STUB/kind/${f##*/}" 2>/dev/null || echo wireguard)" = wireguard ] && printf '%s ' "${f##*/}"
+		done
+		echo
+		exit 0
+	fi
+	if [ "$(cat "$STUB/kind/$2" 2>/dev/null || echo wireguard)" != wireguard ]; then
+		echo "Unable to access interface: Protocol not supported" >&2
+		exit 1
+	fi
 	if [ "$3" = public-key ]; then
 		# The running key: the dump's if there is one, else the config's.
 		if [ -e "$STUB/dump.$2" ]; then head -n 1 "$STUB/dump.$2" | cut -f 2; exit 0; fi
@@ -105,7 +117,12 @@ up)
 	echo 0 > "$STUB_SYSCTL/net/ipv4/conf/$2/forwarding"
 	echo 0 > "$STUB_SYSCTL/net/ipv6/conf/$2/force_forwarding"
 	;;
-down) rm -rf "$STUB/up/$2" "$STUB_SYSCTL/net/ipv4/conf/$2" "$STUB_SYSCTL/net/ipv6/conf/$2" ;;
+down)
+	if [ "$(cat "$STUB/kind/$2" 2>/dev/null || echo wireguard)" != wireguard ]; then
+		echo "wg-quick: ` + "\\`" + `$2' is not a WireGuard interface" >&2
+		exit 1
+	fi
+	rm -rf "$STUB/up/$2" "$STUB_SYSCTL/net/ipv4/conf/$2" "$STUB_SYSCTL/net/ipv6/conf/$2" ;;
 strip) grep -v '^Address' "$STUB_WGDIR/$2.conf" ;;
 esac
 `,
@@ -160,6 +177,9 @@ printf '%s\n' "$*" > "$STUB/timers/$unit.timer"
 	"ip": `#!/bin/sh
 case "$*" in
 "link show dev "*) [ -e "$STUB/up/$4" ] ;;
+"-d link show dev "*)
+	[ -e "$STUB/up/$5" ] || { echo "Device \"$5\" does not exist." >&2; exit 1; }
+	printf '1: %s: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420 state UNKNOWN\n    link/none\n    %s\n' "$5" "$(cat "$STUB/kind/$5" 2>/dev/null || echo wireguard)" ;;
 "link del dev "*) rm -rf "$STUB/up/$4" "$STUB_SYSCTL/net/ipv4/conf/$4" "$STUB_SYSCTL/net/ipv6/conf/$4" ;;
 "-o addr show") cat "$STUB/addr" 2>/dev/null ;;
 "-o -4 route show table all") cat "$STUB/route4" 2>/dev/null ;;
@@ -558,6 +578,26 @@ func (f *Fake) FireRevert(iface string) {
 // Timer reports whether a revert timer for iface is armed.
 func (f *Fake) Timer(iface string) bool {
 	_, err := os.Stat(filepath.Join(f.Stub, "timers", "wglink-revert-"+iface+".timer"))
+	return err == nil
+}
+
+// SetLink makes a link that is up on the node and of the given kind, as
+// "ip -d link" names it: "wireguard", or another kind such as "veth" or
+// "tun", which wg and wg-quick don't treat as theirs.
+func (f *Fake) SetLink(name, kind string) {
+	f.t.Helper()
+	for _, d := range []string{"up", "kind"} {
+		if err := os.MkdirAll(filepath.Join(f.Stub, d), 0o755); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	f.WriteStub(filepath.Join("up", name), "")
+	f.WriteStub(filepath.Join("kind", name), kind+"\n")
+}
+
+// Up reports whether a link is up on the node.
+func (f *Fake) Up(name string) bool {
+	_, err := os.Stat(filepath.Join(f.Stub, "up", name))
 	return err == nil
 }
 
