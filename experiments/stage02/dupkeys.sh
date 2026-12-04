@@ -6,9 +6,10 @@
 set -u
 h=${1:?usage: dupkeys.sh path/to/stage02}
 mount -t tmpfs -o mode=700 none /etc/wireguard || exit 1
-mkdir -p /run/wireguard && mount -t tmpfs none /run/wireguard || exit 1
+[ -d /sys/module/wireguard ] || { mkdir -p /run/wireguard && mount -t tmpfs none /run/wireguard; } || exit 1
 ip link set lo up
-t=$(mktemp -d)
+# Under /etc/wireguard: AppArmor profiles for wg (Ubuntu 26.04) refuse files elsewhere.
+t=$(mktemp -d /etc/wireguard/s02.XXXXXX)
 trap 'rm -rf "$t"' EXIT
 
 up_dev() { # name: an empty WireGuard device, kernel if possible

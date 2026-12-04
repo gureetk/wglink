@@ -30,6 +30,13 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/stage02" ./experiments/stage02
           go build -o "$RUNNER_TEMP/wglink" ./cmd/wglink
+      - name: AppArmor profiles for wg and wg-quick
+        run: |
+          ls /etc/apparmor.d | grep -i -E '^(wg|wireguard)' || echo "no wg profiles"
+          sudo aa-status 2>/dev/null | grep -i -E 'wg|wireguard' || true
+          for f in /etc/apparmor.d/wg /etc/apparmor.d/wg-quick; do
+            if [ -f "$f" ]; then echo "--- $f"; grep -v '^[[:space:]]*#' "$f" | grep .; fi
+          done
       - name: item 1 names
         run: |
           sudo ip netns add s02-names
@@ -42,6 +49,8 @@ jobs:
         run: |
           sudo ip netns add s02-echo
           sudo ip netns exec s02-echo sh experiments/stage02/echo.sh "$RUNNER_TEMP/stage02" none || echo "STEP-RC=$?"
+      - name: AppArmor denials during the run
+        run: sudo dmesg | grep -i 'apparmor="DENIED"' | tail -n 20 || true
 
   unit-names:
     # Item 2 under real systemd.
@@ -104,4 +113,4 @@ jobs:
       - name: build
         run: go build -o "$RUNNER_TEMP/stage02" ./experiments/stage02
       - name: item 5 confirm versus revert
-        run: sudo sh experiments/stage02/race.sh "$RUNNER_TEMP/stage02" 30 || echo "STEP-RC=$?"
+        run: sudo sh experiments/stage02/race.sh "$RUNNER_TEMP/stage02" 15 50 || echo "STEP-RC=$?"

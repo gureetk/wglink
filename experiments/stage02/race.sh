@@ -4,10 +4,11 @@
 # timer) and confirm.sh, driven through the stage02 harness.
 # Needs root, systemd, wireguard-tools and the kernel module. Changes this
 # machine's /etc/wireguard and units: throwaway machines only.
-# Usage: sh race.sh HARNESS [SWEEP_TRIALS]
+# Usage: sh race.sh HARNESS [COARSE_TRIALS [FINE_TRIALS]]
 set -u
-h=${1:?usage: race.sh path/to/stage02 [trials]}
-trials=${2:-30}
+h=${1:?usage: race.sh path/to/stage02 [coarse [fine]]}
+trials=${2:-15}
+fine=${3:-50}
 I=wgr
 D=/etc/wireguard
 t=$(mktemp -d)
@@ -66,6 +67,7 @@ classify() { # confirm-output
 }
 baseline() {
 	cleanup_units
+	systemctl reset-failed wg-quick@$I 2>/dev/null # many restarts in a row hit the start limit
 	PATH=$ORIG "$h" write -iface $I -config "$t/A" -service systemd >/dev/null 2>&1 ||
 		PATH=$ORIG "$h" write -iface $I -config "$t/A" -service systemd
 }
@@ -152,21 +154,43 @@ wait_until 20 revert_done; sleep 1; log "revert finished: $(svc)"
 log "revert service journal: $(journalctl -u wglink-revert-$I.service --since "@${t0%.*}" -o cat --no-pager | tr '\n' '|' | cut -c1-300)"
 echo "RESULT 5e: $(classify "$out")"
 
-echo "== 5f: no stretching at all: $trials trials, confirm started at stepped offsets around the timer (revert 3s, AccuracySec=1s)"
-good=0; bad=0; other=0
-k=0
-while [ $k -lt "$trials" ]; do
-	off=$(awk -v k=$k -v n="$trials" 'BEGIN { printf "%.3f", 2.9 + 1.3 * k / n }')
+trial() { # label offset: confirm at t0+offset, classify, count
 	baseline; t0=$(now)
 	arm "$ORIG" 3s
-	while awk -v a="$(now)" -v b="$t0" -v o="$off" 'BEGIN { exit !(a - b < o) }'; do sleep 0.01; done
+	while awk -v a="$(now)" -v b="$t0" -v o="$2" 'BEGIN { exit !(a - b < o) }'; do sleep 0.002; done
 	out=$(PATH=$ORIG "$h" confirm -iface $I -service systemd 2>&1)
 	at=$(rel)
 	wait_until 15 revert_done; sleep 0.5
 	r=$(classify "$out")
-	echo "RESULT 5f trial $k offset ${off}s confirm-done $at: $r"
-	case $r in GOOD*) good=$((good + 1)) ;; BAD*) bad=$((bad + 1)) ;; *) other=$((other + 1)) ;; esac
+	echo "RESULT $1 offset ${2}s confirm-done $at: $r"
+	case $r in GOOD-confirmed*) good=$((good + 1)) ;; GOOD-refused*) refused=$((refused + 1)); [ -n "$boundary" ] || boundary=$2 ;; BAD*) bad=$((bad + 1)) ;; *) other=$((other + 1)) ;; esac
+}
+echo "== 5f: no stretching: confirm started at stepped offsets after arming (revert 3s, AccuracySec=1s)"
+good=0; refused=0; bad=0; other=0; boundary=
+k=0
+while [ $k -lt "$trials" ]; do
+	trial "5f coarse $k" "$(awk -v k=$k -v n="$trials" 'BEGIN { printf "%.3f", 2.9 + 1.3 * k / n }')"
 	k=$((k + 1))
 done
-echo "RESULT 5f summary: good=$good bad=$bad other=$other"
+boundary=${boundary:-3.2}
+echo "RESULT 5f coarse: confirmed=$good refused=$refused bad=$bad other=$other; first refusal at offset $boundary"
+k=0
+while [ $k -lt "$fine" ]; do
+	trial "5f fine $k" "$(awk -v k=$k -v b="$boundary" 'BEGIN { printf "%.3f", b - 0.060 + 0.0015 * k }')"
+	k=$((k + 1))
+done
+echo "RESULT 5f summary (coarse + fine): confirmed=$good refused=$refused bad=$bad other=$other"
+
+echo "== 5g: systemd's own timing between the timer elapsing and the script running (debug log, 3 firings, no confirm)"
+systemctl log-level debug
+for k in 1 2 3; do
+	baseline; since=$(date +%s)
+	arm "$ORIG" 3s
+	wait_until 10 svc_started; wait_until 20 revert_done; sleep 0.5
+	echo "  firing $k:"
+	journalctl --since "@$since" -o short-monotonic --no-pager | grep -F 'wglink-revert-wgr' |
+		grep -v -e 'Failed to send unit' -e 'Sent message' | head -n 40 | cut -c1-220 | sed 's/^/    /'
+done
+systemctl log-level info
+
 echo "== done"

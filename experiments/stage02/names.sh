@@ -7,9 +7,11 @@ set -u
 h=${1:?usage: names.sh path/to/stage02 [wglink]}
 wgl=${2:-}
 mount -t tmpfs -o mode=700 none /etc/wireguard || exit 1
-mkdir -p /run/wireguard && mount -t tmpfs none /run/wireguard || exit 1
+# Userspace WireGuard keeps sockets here; the kernel module does not need it.
+[ -d /sys/module/wireguard ] || { mkdir -p /run/wireguard && mount -t tmpfs none /run/wireguard; } || exit 1
 ip link set lo up
-t=$(mktemp -d)
+# Under /etc/wireguard: AppArmor profiles for wg (Ubuntu 26.04) refuse files elsewhere.
+t=$(mktemp -d /etc/wireguard/s02.XXXXXX)
 trap 'rm -rf "$t"' EXIT
 r() { out=$("$@" 2>&1); rc=$?; printf 'rc=%s %s' "$rc" "$(printf '%s' "$out" | grep -v '^[│┌└]' | tr '\n' '|' | cut -c1-300)"; }
 echo "RESULT kernel $(uname -r); wireguard module: $([ -d /sys/module/wireguard ] && echo loaded || echo absent)"
@@ -22,6 +24,18 @@ for n in all default interfaces; do
 	echo "RESULT wg-quick up $n: $(r wg-quick up "$n")"
 	echo "RESULT wg-quick up /etc/wireguard/$n.conf: $(r wg-quick up /etc/wireguard/$n.conf)"
 	wg-quick down "$n" >/dev/null 2>&1; ip link del "$n" 2>/dev/null; rm -f /etc/wireguard/$n.conf
+done
+
+echo "== rename other kinds of link to all and default"
+for kind in veth tun dummy; do
+	case $kind in
+	veth) ip link add rn0 type veth peer name rn1 ;;
+	tun) ip tuntap add dev rn0 mode tun ;;
+	dummy) ip link add rn0 type dummy ;;
+	esac 2>/dev/null || { echo "RESULT rename $kind: cannot create rn0"; continue; }
+	echo "RESULT rename $kind rn0 -> all: $(r ip link set dev rn0 name all)"
+	ip link del all 2>/dev/null
+	ip link del rn0 2>/dev/null
 done
 
 echo "== rename an existing WireGuard device to all"
