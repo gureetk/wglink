@@ -93,13 +93,18 @@ func TestExecWrapperReportsLeaks(t *testing.T) {
 		})
 	}
 
-	// It passes scripts, output and exit status through unchanged.
+	// It passes scripts, output and exit status through unchanged, but for
+	// the fake's own directories.
 	r := &recorder{TB: t}
 	f := nodetest.New(r, shell, 0)
-	out, err := runner.Exec{Prefix: f.Exec()}.Run(ctx, []string{"sh", "-s"}, []byte("WG_DIR=/etc/wireguard\necho \"out $WG_DIR\"; echo err >&2; exit 3\n"))
+	script := "WG_DIR=/etc/wireguard\nWG_SYSCTL=/proc/sys\nWG_UNITS=/etc/systemd/system\necho \"out $WG_DIR $WG_SYSCTL $WG_UNITS\"; echo err >&2; exit 3\n"
+	out, err := runner.Exec{Prefix: f.Exec()}.Run(ctx, []string{"sh", "-s"}, []byte(script))
 	var ee *runner.ExitError
-	if string(out) != "out "+f.Dir+"\n" || !errors.As(err, &ee) || ee.Code != 3 || !strings.Contains(ee.Stderr, "err") {
+	if string(out) != "out "+f.Dir+" "+f.Sysctl+" "+f.Units+"\n" || !errors.As(err, &ee) || ee.Code != 3 || !strings.Contains(ee.Stderr, "err") {
 		t.Errorf("wrapper: %q, %v", out, err)
+	}
+	if out, _ := f.Runner().Run(ctx, []string{"sh", "-s"}, []byte(script)); string(out) != "out /etc/wireguard "+f.Sysctl+" "+f.Units+"\n" {
+		t.Errorf("runner: %q", out)
 	}
 	f.CheckLeaks()
 	if got := r.reported(); got != "" {

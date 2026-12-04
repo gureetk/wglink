@@ -41,6 +41,26 @@ use_systemd() {
 
 is_up() { ip link show dev "$1" >/dev/null 2>&1; }
 
+# dropin prints where wglink keeps its drop-in for wg-quick@WG_IFACE.
+dropin() { out "$WG_UNITS/wg-quick@$WG_IFACE.service.d/wglink-forwarding.conf"; }
+
+# set_dropin TEXT makes that drop-in hold TEXT, or removes it when TEXT is
+# empty, and has systemd load the change.
+set_dropin() {
+	file=$(dropin)
+	if [ -n "$1" ]; then
+		if [ -f "$file" ] && [ "$(cat "$file")" = "$1" ]; then return 0; fi
+		mkdir -p "${file%/*}"
+		out "$1" >"$file"
+	elif [ -e "$file" ]; then
+		rm -f "$file"
+		rmdir "${file%/*}" 2>/dev/null || true
+	else
+		return 0
+	fi
+	if use_systemd; then systemctl daemon-reload; fi
+}
+
 # psk_peers IFACE prints the peers that have a preshared key file for IFACE.
 psk_peers() {
 	for f in "$WG_DIR/$1".psk.*; do

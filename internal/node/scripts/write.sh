@@ -3,6 +3,13 @@
 # .prev, then loads it: live with wg syncconf, or by (re)starting. With
 # WG_REVERT seconds, a timer undoes the change unless confirm.sh runs first.
 # Preshared key files the new config doesn't use are deleted.
+#
+# A hub's interface forwards, for the address families in WG_FORWARD. This
+# script turns that on once the interface is up, and under systemd a
+# drop-in for wg-quick@IFACE turns it on at every start. wg-quick's own
+# hooks can't: where AppArmor confines wg-quick, as on Ubuntu 26.04, they
+# may not write to /proc/sys, and wg-quick deletes the interface when one
+# fails.
 
 main() {
 	exec </dev/null
@@ -19,7 +26,9 @@ main() {
 	if [ "$WG_REVERT" -gt 0 ]; then arm_revert; fi
 	if [ -f "$conf" ]; then cp -p "$conf" "$conf.prev"; fi
 	mv -f "$conf.new" "$conf"
+	if use_systemd; then set_dropin "$(dropin_text)"; fi
 	load
+	forward
 	# The config holds the preshared keys it uses; drop files for any others.
 	psk_peers "$WG_IFACE" | while read -r peer; do
 		if ! printf '%s\n' "$WG_CONFIG" | grep -qxF "PresharedKey = @$peer"; then
@@ -76,6 +85,44 @@ load() {
 	out "@loaded start"
 }
 
+# forward_file FAMILY prints the file that turns on forwarding for WG_IFACE
+# alone: IPv4's, or IPv6's, which kernels have from Linux 6.17 on (older
+# ones forward IPv6 only for the whole machine).
+forward_file() {
+	case $1 in
+	ipv4) out "$WG_SYSCTL/net/ipv4/conf/$WG_IFACE/forwarding" ;;
+	ipv6) out "$WG_SYSCTL/net/ipv6/conf/$WG_IFACE/force_forwarding" ;;
+	esac
+}
+
+# forward turns on forwarding for a hub's interface, which is up by now.
+forward() {
+	for family in $WG_FORWARD; do
+		f=$(forward_file "$family")
+		if [ "$family" = ipv6 ] && [ ! -e "$f" ]; then continue; fi
+		echo 1 >"$f" || die "couldn't turn on forwarding for $WG_IFACE"
+	done
+}
+
+# dropin_text prints the drop-in that has systemd turn on a hub's forwarding
+# each time wg-quick@IFACE starts, as forward does. Systemd runs it outside
+# wg-quick, so AppArmor's profile for wg-quick doesn't apply. "-" keeps the
+# unit, and the interface, up if it fails. Prints nothing for other interfaces.
+dropin_text() {
+	[ -n "$WG_FORWARD" ] || return 0
+	out "# Written by wglink: turns on forwarding for $WG_IFACE, a hub, each time it"
+	out "# starts, outside wg-quick, whose hooks AppArmor may confine. wglink removes"
+	out "# this file when $WG_IFACE stops being a hub or is removed."
+	out "[Service]"
+	for family in $WG_FORWARD; do
+		f=$(forward_file "$family")
+		case $family in
+		ipv4) out "ExecStartPost=-/bin/sh -c 'echo 1 > $f'" ;;
+		ipv6) out "ExecStartPost=-/bin/sh -c 'if [ -e $f ]; then echo 1 > $f; fi'" ;;
+		esac
+	done
+}
+
 # zero_unset FILE prints a stripped config with a zero preshared key and
 # keepalive for each peer that has none: wg syncconf leaves out settings a
 # config omits, so turning them off would otherwise wait for a restart.
@@ -112,19 +159,45 @@ arm_revert() {
 
 # revert_script prints what the timer runs. Interface names need no escaping.
 revert_script() {
+	undo=$(revert_dropin)
 	cat <<EOF
 #!/bin/sh
 # Written by wglink: undoes a change to $WG_IFACE that wasn't confirmed.
 cd "\$(dirname "\$0")" || exit 1
 if [ -f '$WG_IFACE.conf.revert' ]; then
 	mv -f '$WG_IFACE.conf.revert' '$WG_IFACE.conf'
+EOF
+	if [ -n "$undo" ]; then out "$undo"; fi
+	cat <<EOF
 	systemctl restart 'wg-quick@$WG_IFACE'
 else
 	systemctl disable --now 'wg-quick@$WG_IFACE'
 	rm -f '$WG_IFACE.conf'
+EOF
+	if [ -n "$undo" ]; then out "$undo"; fi
+	cat <<EOF
 fi
 rm -f "\$0"
 EOF
+}
+
+# revert_dropin prints the revert script's lines that put the drop-in back
+# as it is now, if this write changes it.
+revert_dropin() {
+	file=$(dropin)
+	old=
+	if [ -f "$file" ]; then old=$(cat "$file"); fi
+	if [ "$old" = "$(dropin_text)" ]; then return 0; fi
+	if [ -n "$old" ]; then
+		out "	mkdir -p '${file%/*}'"
+		out "	cat >'$file' <<'WGLINK_EOF'"
+		out "$old"
+		out "WGLINK_EOF"
+	else
+		out "	rm -f '$file'"
+		out "	rmdir '${file%/*}' 2>/dev/null"
+	fi
+	out "	systemctl daemon-reload"
 }
 
 unit_failed() {

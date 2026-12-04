@@ -125,3 +125,21 @@ func TestExportErrors(t *testing.T) {
 		t.Errorf("keyless export: %v", err)
 	}
 }
+
+// TestExportHub: wglink runs nothing on a manual node, so a manual hub's
+// own wg-quick turns on forwarding, with the hooks configs have always had.
+func TestExportHub(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	yaml := strings.Replace(withPhone(phoneKey, "pve1, nas, phone"), "members: [pve1, nas, phone]", "members: [pve1, nas, phone], hub: phone", 1)
+	l.apply(yaml, Options{})
+	ex, err := l.session(yaml).Export(ctx, "lab", "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := string(ex.Config); !strings.Contains(c, "\nPostUp = "+wgconf.ForwardHook+"\n") || strings.Contains(c, wgconf.HubLine) {
+		t.Errorf("exported:\n%s", c)
+	}
+	if _, p := l.plan(yaml, Options{}); members(p, "lab")["phone"].Action != Keep {
+		t.Errorf("plan:\n%s", render(p))
+	}
+}

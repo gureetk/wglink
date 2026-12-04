@@ -1,5 +1,6 @@
 # shellcheck shell=sh
-# Stops the interface and deletes the files wglink wrote for it.
+# Stops the interface and deletes the files wglink wrote for it, including
+# its drop-in for wg-quick@IFACE.
 
 main() {
 	exec </dev/null
@@ -16,5 +17,6 @@ main() {
 	if is_up "$WG_IFACE"; then ip link del dev "$WG_IFACE"; fi
 	psk_peers "$WG_IFACE" | while read -r peer; do rm -f "$WG_DIR/$WG_IFACE.psk.$peer"; done
 	rm -f "$conf" "$conf.prev" "$conf.new" "$conf.revert" "$WG_DIR/.$WG_IFACE.revert" "$WG_DIR/$WG_IFACE.key"
+	set_dropin ''
 	out "@removed"
 }

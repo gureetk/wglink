@@ -38,11 +38,12 @@ func TestRevertTimer(t *testing.T) {
 			}
 		}
 	})
-	for _, iface := range []string{"wgl-revert", "wgl-revert2"} {
+	for _, iface := range []string{"wgl-revert", "wgl-revert2", "wgl-revert3"} {
 		cleanup := func() {
 			root("systemctl", "stop", "wglink-revert-"+iface+".timer")
 			root("systemctl", "disable", "--now", "wg-quick@"+iface)
 			root("sh", "-c", "rm -f /etc/wireguard/"+iface+".* /etc/wireguard/."+iface+".revert")
+			root(removeDropIn(iface)...)
 		}
 		cleanup()
 		t.Cleanup(cleanup)
@@ -130,4 +131,41 @@ func TestRevertTimer(t *testing.T) {
 		_, conf := root("test", "-e", "/etc/wireguard/wgl-revert2.conf")
 		return link != nil && conf != nil
 	})
+
+	// A hub forwards whenever systemd starts it: as at boot, and when the
+	// timer undoes a change that stopped it being a hub. On Ubuntu 26.04
+	// a PostUp hook can't turn that on, and wg-quick then deletes it.
+	hostForwardingOff(t)
+	hub := func(port uint16, forward bool) []byte {
+		return wgconf.Render(wgconf.Interface{Network: "revert", Addresses: []netip.Prefix{netip.MustParsePrefix("198.18.7.1/24")}, ListenPort: port, Forward: forward})
+	}
+	forwarding := func() string {
+		out, _ := root("cat", "/proc/sys/net/ipv4/conf/wgl-revert3/forwarding")
+		return out
+	}
+	if err := write(node.Write{Iface: "wgl-revert3", Config: hub(51994, true)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := forwarding(); got != "1" {
+		t.Errorf("a new hub's forwarding = %q", got)
+	}
+	if out, err := root("systemctl", "restart", "wg-quick@wgl-revert3"); err != nil {
+		t.Fatalf("restarting the hub: %v\n%s", err, out)
+	}
+	if got := forwarding(); got != "1" {
+		t.Errorf("forwarding after systemd restarted the hub = %q", got)
+	}
+	if err := write(node.Write{Iface: "wgl-revert3", Config: hub(51995, false), Revert: 3 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if got := forwarding(); got != "0" {
+		t.Errorf("forwarding when no longer a hub = %q", got)
+	}
+	waitFor("the timer to undo the change", func() bool { return port("wgl-revert3") == "51994" })
+	if got := forwarding(); got != "1" {
+		t.Errorf("forwarding after the timer made it a hub again = %q", got)
+	}
+	if out, _ := root("systemctl", "is-active", "wg-quick@wgl-revert3"); out != "active" {
+		t.Errorf("wg-quick@wgl-revert3 is %s", out)
+	}
 }

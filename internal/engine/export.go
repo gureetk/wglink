@@ -22,6 +22,9 @@ type Exported struct {
 
 // ExportText is a manual node's config without its private key.
 func ExportText(i wgconf.Interface, member string) []byte {
+	// wglink runs nothing on the device, so a hub's own wg-quick turns on
+	// forwarding there.
+	i.ForwardHooks = true
 	text := wgconf.Render(i)
 	if _, rest, ok := bytes.Cut(text, []byte("\n")); ok {
 		text = rest
