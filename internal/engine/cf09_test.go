@@ -75,10 +75,10 @@ func TestRebuildChecksAddresses(t *testing.T) {
 	}{
 		{"IPv6 only", "Address = %6", "its peers' configs, key too (its config isn't usable)", true, "problem: pve1's wg-lab config has no IPv4 Address, so rebuild didn't use it"},
 		{"no Address", "", "its peers' configs, key too (its config isn't usable)", true, "problem: pve1's wg-lab config has no IPv4 Address"},
-		{"/31", "Address = 10.99.0.1/31, %6", "its peers' configs, key too (its config isn't usable)", true, "problem: pve1's wg-lab config has Address 10.99.0.1/31, which wglink can't use (subnet 10.99.0.0/31: prefix length must be between /1 and /30)"},
-		{"/32", "Address = 10.99.0.1/32", "its peers' configs, key too (its config isn't usable)", true, "problem: pve1's wg-lab config has Address 10.99.0.1/32, which wglink can't use"},
+		{"31-bit subnet", "Address = 10.99.0.1/31, %6", "its peers' configs, key too (its config isn't usable)", true, "problem: pve1's wg-lab config has Address 10.99.0.1/31, which wglink can't use (subnet 10.99.0.0/31: prefix length must be between /1 and /30)"},
+		{"32-bit subnet", "Address = 10.99.0.1/32", "its peers' configs, key too (its config isn't usable)", true, "problem: pve1's wg-lab config has Address 10.99.0.1/32, which wglink can't use"},
 		{"IPv4-mapped IPv6", "Address = %4, ::ffff:10.98.0.1/120", "its config", true, "problem: pve1's wg-lab config has Address ::ffff:10.98.0.1/120, which wglink can't use (IPv6 subnet ::ffff:10.98.0.0/120 isn't IPv6)"},
-		{"/124 IPv6", "Address = %4, fd00:1:2::1/124", "its config", true, "IPv6 subnet fd00:1:2::/124: prefix length must be between /32 and /120"},
+		{"124-bit IPv6 subnet", "Address = %4, fd00:1:2::1/124", "its config", true, "IPv6 subnet fd00:1:2::/124: prefix length must be between /32 and /120"},
 		{"network address", "Address = 10.99.0.0/24, %6", "its config", false, "note: pve1's address 10.99.0.0 is the network or broadcast address of 10.99.0.0/24; plan will give it another"},
 		{"another subnet", "Address = 10.98.0.1/24, %6", "its config", false, "note: pve1 has 10.98.0.0/24 udp/51820, unlike the others"},
 	} {
