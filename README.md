@@ -11,7 +11,8 @@ with `wglink apply`, and check each tunnel with `wglink status`.
 wglink is one static binary with no agent, no coordination server and no
 account. It reaches machines the way you already do: SSH, local commands,
 `docker exec`, and Proxmox containers and VMs. What it leaves behind are
-ordinary `wg-quick` configs that keep working without it. Private keys are
+ordinary `wg-quick` configs that keep working without it, and for a hub
+under systemd, a drop-in that turns on its forwarding. Private keys are
 made on the machines that use them and never leave.
 
 ```sh
@@ -239,9 +240,25 @@ or for laptops and phones on the road:
 wglink connect vps laptop phone --name road --hub vps
 ```
 
-Spokes send the whole network's traffic to the hub. The hub turns on
-forwarding for its WireGuard interface alone when that comes up, through a
-`PostUp` line in its config, so nothing else on the machine changes.
+Spokes send the whole network's traffic to the hub, which forwards for its
+WireGuard interface alone, so nothing else on the machine changes. wglink
+turns that forwarding on outside wg-quick, because on Ubuntu 26.04 AppArmor
+confines wg-quick and its `PostUp` hooks can't:
+- each time wglink starts or restarts the interface;
+- under systemd, each time `wg-quick@IFACE` starts, at boot too, through a
+  drop-in that wglink adds,
+  `/etc/systemd/system/wg-quick@IFACE.service.d/wglink-forwarding.conf`, and
+  removes with the interface or when the node stops being the hub.
+
+On a node without systemd, if you bring the interface up yourself with
+`wg-quick`, turn forwarding on too, as in
+`sysctl -w net.ipv4.conf.wg-road.forwarding=1`. A manual hub's exported
+config still turns it on with `PostUp` lines, since wglink can't run
+anything there.
+
+Hubs set up by wglink 0.4 or earlier have those `PostUp` lines. For them,
+`plan` shows "forwarding set outside wg-quick", and `apply` moves them over
+live, without restarting the tunnel.
 
 ## Routed subnets
 
@@ -324,7 +341,7 @@ then run `wglink apply` so its peers take the new public key.
 
 `apply` also takes away what `wglink.yaml` no longer has. On each node it
 stops the interfaces that wglink wrote and that aren't wanted any more, and
-deletes their configs and keys:
+deletes their configs and keys, and a hub's drop-in:
 
 ```sh
 wglink net leave lab pi    # pi loses wg-lab, and the others drop it as a peer

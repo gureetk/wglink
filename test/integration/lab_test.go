@@ -114,9 +114,13 @@ func (l *lab) removeNetns(ns string) {
 	l.tryRoot("ip", "netns", "del", ns)
 }
 
-// netnsNode adds a node in its own network namespace at lanNet.N, with
-// private /etc/wireguard and /run/wireguard (wireguard-go keeps its sockets
-// there), reached through an exec wrapper.
+// netnsNode adds a node in its own network namespace at lanNet.N, with a
+// private /etc/wireguard, reached through an exec wrapper. Without the
+// WireGuard kernel module it gets a private /run/wireguard too, where
+// wireguard-go keeps its sockets. With the module it gets none: where that
+// directory exists, Ubuntu 26.04's AppArmor profile for wg stops it from
+// listing interfaces, and making it in a node makes it on the host too,
+// which shares /run.
 func (l *lab) netnsNode(name string, n int) *machine {
 	l.t.Helper()
 	ns := "wgl-" + name
@@ -129,9 +133,17 @@ func (l *lab) netnsNode(name string, n int) *machine {
 	l.root("ip", "-n", ns, "addr", "add", lan+"/24", "dev", "eth0")
 	l.root("ip", "-n", ns, "link", "set", "dev", "eth0", "up")
 	l.root("ip", "-n", ns, "link", "set", "dev", "lo", "up")
+	// A fresh machine forwards nothing. New namespaces copy the host's IPv4
+	// settings, and CI runners forward (Docker turns it on), so a hub
+	// would forward even if wglink didn't turn that on.
+	l.root("ip", "netns", "exec", ns, "sysctl", "-q", "-w", "net.ipv4.conf.all.forwarding=0", "net.ipv4.conf.default.forwarding=0")
 
 	home := filepath.Join(l.work, name)
-	for _, d := range []string{"etc", "run"} {
+	dirs := []string{"etc"}
+	if !kernelWireGuard() {
+		dirs = append(dirs, "run")
+	}
+	for _, d := range dirs {
 		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
 			l.t.Fatal(err)
 		}
@@ -140,9 +152,9 @@ func (l *lab) netnsNode(name string, n int) *machine {
 	script := fmt.Sprintf(`#!/bin/sh
 # Runs a command as root on node %s.
 exec %s ip netns exec %s sh -c '
-mkdir -p /etc/wireguard /run/wireguard /run/sshd
+mkdir -p /etc/wireguard /run/sshd
 mount --bind "$0/etc" /etc/wireguard
-mount --bind "$0/run" /run/wireguard
+if [ -d "$0/run" ]; then mkdir -p /run/wireguard && mount --bind "$0/run" /run/wireguard; fi
 exec "$@"' %s "$@"
 `, name, strings.Join(sudo(), " "), ns, home)
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
@@ -151,6 +163,44 @@ exec "$@"' %s "$@"
 	nd := &machine{name: name, lan: lan, run: []string{wrapper}, wgDir: filepath.Join(home, "etc")}
 	l.nodes[name] = nd
 	return nd
+}
+
+// kernelWireGuard reports whether this machine has the WireGuard kernel
+// module loaded; without it, wg-quick uses wireguard-go.
+func kernelWireGuard() bool {
+	_, err := os.Stat("/sys/module/wireguard")
+	return err == nil
+}
+
+// hostForwardingOff makes interfaces created on this machine start with
+// IPv4 forwarding off until the test ends, so a hub here forwards only if
+// wglink turned that on. CI runners forward on every interface.
+func hostForwardingOff(t *testing.T) {
+	t.Helper()
+	const file = "/proc/sys/net/ipv4/conf/default/forwarding"
+	was, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(v string) error {
+		argv := append(sudo(), "sh", "-c", "echo "+v+" > "+file)
+		return exec.Command(argv[0], argv[1:]...).Run()
+	}
+	if err := set("0"); err != nil {
+		t.Fatalf("turning forwarding off for new interfaces: %v", err)
+	}
+	t.Cleanup(func() { set(strings.TrimSpace(string(was))) })
+}
+
+// dropIn is wglink's drop-in for wg-quick@iface on this machine.
+func dropIn(iface string) string {
+	return "/etc/systemd/system/wg-quick@" + iface + ".service.d/wglink-forwarding.conf"
+}
+
+// removeDropIn removes wglink's drop-in for wg-quick@iface on this machine
+// and its directory if that is left empty.
+func removeDropIn(iface string) []string {
+	return []string{"sh", "-c", `rm -f "$1" && rmdir "${1%/*}" 2>/dev/null; [ ! -d /run/systemd/system ] || systemctl daemon-reload`, "sh", dropIn(iface)}
 }
 
 // addExecNode adds a namespace node to the inventory, reached through its wrapper.
@@ -358,6 +408,7 @@ func (l *lab) hostMachine(name, iface string) {
 		l.tryRoot("systemctl", "disable", "--now", "wg-quick@"+iface)
 		l.tryRoot("ip", "link", "del", iface)
 		l.tryRoot("sh", "-c", "rm -f /etc/wireguard/"+iface+".* /etc/wireguard/."+iface+".*")
+		l.tryRoot(removeDropIn(iface)...)
 	}
 	cleanup()
 	l.t.Cleanup(cleanup)

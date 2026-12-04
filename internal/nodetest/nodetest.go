@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,28 +100,51 @@ show)
 	' "$STUB_WGDIR/$2.conf" ;;
 esac
 `,
+	// A link wg-quick makes has its own sysctls under $STUB_SYSCTL, with
+	// forwarding off. With $STUB/confined, wg-quick is confined as by
+	// Ubuntu 26.04's AppArmor profile: a PostUp hook can't write to
+	// /proc/sys, and wg-quick deletes the link again.
 	"wg-quick": `#!/bin/sh
-echo "wg-quick $*" >> "$STUB/log"
+[ -n "$STUB_QUIET" ] || echo "wg-quick $*" >> "$STUB/log"
 case $1 in
-up) mkdir -p "$STUB/up"; touch "$STUB/up/$2" ;;
+up)
+	if [ -e "$STUB/confined" ] && grep -q '^PostUp = .*/proc/sys/' "$STUB_WGDIR/$2.conf"; then
+		echo "/usr/bin/wg-quick: line 295: /proc/sys/net/ipv4/conf/$2/forwarding: Permission denied" >&2
+		exit 1
+	fi
+	mkdir -p "$STUB/up" "$STUB_SYSCTL/net/ipv4/conf/$2" "$STUB_SYSCTL/net/ipv6/conf/$2"
+	touch "$STUB/up/$2"
+	echo 0 > "$STUB_SYSCTL/net/ipv4/conf/$2/forwarding"
+	echo 0 > "$STUB_SYSCTL/net/ipv6/conf/$2/force_forwarding"
+	;;
 down)
 	if [ "$(cat "$STUB/kind/$2" 2>/dev/null || echo wireguard)" != wireguard ]; then
 		echo "wg-quick: ` + "\\`" + `$2' is not a WireGuard interface" >&2
 		exit 1
 	fi
-	rm -f "$STUB/up/$2" ;;
+	rm -rf "$STUB/up/$2" "$STUB_SYSCTL/net/ipv4/conf/$2" "$STUB_SYSCTL/net/ipv6/conf/$2" ;;
 strip) grep -v '^Address' "$STUB_WGDIR/$2.conf" ;;
 esac
 `,
+	// Units run wg-quick as systemd's wg-quick@.service does, then the
+	// ExecStartPost lines of drop-ins as of the last daemon-reload.
 	"systemctl": `#!/bin/sh
 echo "systemctl $*" >> "$STUB/log"
 unit=
 for a; do unit=$a; done
 iface=${unit#wg-quick@}
 case $1 in
+daemon-reload) rm -rf "$STUB/loaded"; cp -R "$STUB_UNITS" "$STUB/loaded" ;;
 is-active) [ -e "$STUB/active/$unit" ] ;;
-restart|start) mkdir -p "$STUB/up" "$STUB/active"; touch "$STUB/up/$iface" "$STUB/active/$unit"; [ ! -e "$STUB/fail" ] ;;
-disable) rm -f "$STUB/up/$iface" "$STUB/active/$unit" ;;
+restart|start)
+	mkdir -p "$STUB/active"
+	STUB_QUIET=1 wg-quick down "$iface"
+	STUB_QUIET=1 wg-quick up "$iface" || { rm -f "$STUB/active/$unit"; exit 1; }
+	touch "$STUB/active/$unit"
+	cat "$STUB/loaded/$unit.service.d"/*.conf 2>/dev/null | sed -n 's/^ExecStartPost=-\{0,1\}//p' |
+		while IFS= read -r cmd; do eval "$cmd" || true; done
+	[ ! -e "$STUB/fail" ] ;;
+disable) rm -f "$STUB/active/$unit"; STUB_QUIET=1 wg-quick down "$iface" ;;
 stop) shift; for u; do rm -f "$STUB/timers/$u"; done ;;
 esac
 `,
@@ -156,7 +180,7 @@ case "$*" in
 "-d link show dev "*)
 	[ -e "$STUB/up/$5" ] || { echo "Device \"$5\" does not exist." >&2; exit 1; }
 	printf '1: %s: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 1420 state UNKNOWN\n    link/none\n    %s\n' "$5" "$(cat "$STUB/kind/$5" 2>/dev/null || echo wireguard)" ;;
-"link del dev "*) rm -f "$STUB/up/$4" ;;
+"link del dev "*) rm -rf "$STUB/up/$4" "$STUB_SYSCTL/net/ipv4/conf/$4" "$STUB_SYSCTL/net/ipv6/conf/$4" ;;
 "-o addr show") cat "$STUB/addr" 2>/dev/null ;;
 "-o -4 route show table all") cat "$STUB/route4" 2>/dev/null ;;
 "-o -6 route show table all") cat "$STUB/route6" 2>/dev/null ;;
@@ -335,9 +359,13 @@ type Fake struct {
 	t        testing.TB
 	shell    []string
 	env      []string
+	bin      string // the stubs
 	Userland string // System or Busybox
 	Stub     string // stub tool state
 	Dir      string // stands in for /etc/wireguard
+	// Stand in for /proc/sys and /etc/systemd/system. Every script run on
+	// the fake uses these, whatever the Node that runs it says.
+	Sysctl, Units string
 
 	mu      sync.Mutex
 	checked map[string]bool // exec-wrapper runs already checked for leaks
@@ -354,8 +382,16 @@ func New(t testing.TB, shell []string, keyBase int) *Fake {
 // NewIn makes a fake node whose tools come from the given userland.
 func NewIn(t testing.TB, shell []string, keyBase int, userland string) *Fake {
 	t.Helper()
-	f := &Fake{t: t, shell: shell, Userland: userland, Stub: t.TempDir(), Dir: t.TempDir(), checked: map[string]bool{}}
+	root := t.TempDir()
+	f := &Fake{t: t, shell: shell, Userland: userland, Stub: t.TempDir(), Dir: t.TempDir(), checked: map[string]bool{},
+		Sysctl: filepath.Join(root, "proc", "sys"), Units: filepath.Join(root, "etc", "systemd", "system")}
+	for _, d := range []string{f.Sysctl, f.Units} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	bin := t.TempDir()
+	f.bin = bin
 	for name, body := range stubs {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
@@ -368,6 +404,8 @@ func NewIn(t testing.TB, shell []string, keyBase int, userland string) *Fake {
 		"STUB_WGDIR=" + f.Dir,
 		"STUB_KEYBASE=" + strconv.Itoa(keyBase),
 		"STUB_SYSPATH=" + sys,
+		"STUB_SYSCTL=" + f.Sysctl,
+		"STUB_UNITS=" + f.Units,
 	}
 	return f
 }
@@ -403,7 +441,7 @@ func (f *Fake) Exec() []string {
 	// directory, and keep the script and its output for the leak check.
 	b.WriteString(`run=$(mktemp "$STUB/runs/XXXXXX") || exit 1` + "\n")
 	b.WriteString(`cat >"$run.script"` + "\n")
-	b.WriteString(`sed "s|^WG_DIR=.*|WG_DIR='$STUB_WGDIR'|" "$run.script" | ` + runner.Quote(append([]string{shell}, f.shell[1:]...)) + ` -s >"$run.out" 2>"$run.err"` + "\n")
+	b.WriteString(`sed -e "s|^WG_DIR=.*|WG_DIR='$STUB_WGDIR'|" -e "s|^WG_SYSCTL=.*|WG_SYSCTL='$STUB_SYSCTL'|" -e "s|^WG_UNITS=.*|WG_UNITS='$STUB_UNITS'|" "$run.script" | ` + runner.Quote(append([]string{shell}, f.shell[1:]...)) + ` -s >"$run.out" 2>"$run.err"` + "\n")
 	b.WriteString(`status=$?` + "\n")
 	b.WriteString(`cat "$run.out"; cat "$run.err" >&2` + "\n")
 	b.WriteString(`exit "$status"` + "\n")
@@ -478,13 +516,44 @@ func (f *Fake) WriteFile(name, content string) {
 	}
 }
 
-// SetUp marks an interface as up, and its systemd unit active if asked.
+// SetUp marks an interface as up, with forwarding off, and its systemd unit
+// active if asked.
 func (f *Fake) SetUp(iface string, active bool) {
 	os.MkdirAll(filepath.Join(f.Stub, "up"), 0o755)
 	os.MkdirAll(filepath.Join(f.Stub, "active"), 0o755)
 	os.WriteFile(filepath.Join(f.Stub, "up", iface), nil, 0o644)
+	for _, file := range []string{"ipv4/conf/" + iface + "/forwarding", "ipv6/conf/" + iface + "/force_forwarding"} {
+		path := filepath.Join(f.Sysctl, "net", file)
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		os.WriteFile(path, []byte("0\n"), 0o644)
+	}
 	if active {
 		os.WriteFile(filepath.Join(f.Stub, "active", "wg-quick@"+iface), nil, 0o644)
+	}
+}
+
+// Forwarding reads an interface's forwarding setting for "ipv4", or its
+// force_forwarding for "ipv6": "1", "0", or "" while the link is gone.
+func (f *Fake) Forwarding(iface, family string) string {
+	file := map[string]string{"ipv4": "forwarding", "ipv6": "force_forwarding"}[family]
+	b, _ := os.ReadFile(filepath.Join(f.Sysctl, "net", family, "conf", iface, file))
+	return strings.TrimSpace(string(b))
+}
+
+// DropIn returns wglink's drop-in for wg-quick@iface, or "" if it has none.
+func (f *Fake) DropIn(iface string) string {
+	b, _ := os.ReadFile(filepath.Join(f.Units, "wg-quick@"+iface+".service.d", "wglink-forwarding.conf"))
+	return string(b)
+}
+
+// Systemctl runs systemctl on the fake as someone other than wglink would,
+// such as systemd itself when the machine boots.
+func (f *Fake) Systemctl(args ...string) {
+	f.t.Helper()
+	c := exec.Command(filepath.Join(f.bin, "systemctl"), args...)
+	c.Env = f.env
+	if out, err := c.CombinedOutput(); err != nil {
+		f.t.Fatalf("systemctl %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 }
 
@@ -547,6 +616,9 @@ func (r fakeRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byt
 	if msg, err := os.ReadFile(filepath.Join(f.Stub, "unreachable")); err == nil {
 		return nil, &runner.ExitError{Target: "fake", Code: 255, Stderr: string(msg)}
 	}
+	// Point the script at the fake's own sysctls and unit files.
+	stdin = setVar(stdin, "WG_SYSCTL", f.Sysctl)
+	stdin = setVar(stdin, "WG_UNITS", f.Units)
 	cmd := exec.CommandContext(ctx, f.shell[0], append(f.shell[1:], argv[1:]...)...)
 	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.Env = f.env
@@ -560,6 +632,12 @@ func (r fakeRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byt
 		return stdout.Bytes(), &runner.ExitError{Target: "fake", Code: cmd.ProcessState.ExitCode(), Stderr: stderr.String()}
 	}
 	return stdout.Bytes(), nil
+}
+
+// setVar replaces the value a script gives a variable on a line of its own.
+func setVar(script []byte, name, value string) []byte {
+	re := regexp.MustCompile(`(?m)^` + name + `=.*$`)
+	return re.ReplaceAllLiteral(script, []byte(name+"="+runner.Quote([]string{value})))
 }
 
 // leaked names the kind of secret found in a script's output, if any: a

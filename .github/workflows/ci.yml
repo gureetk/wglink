@@ -119,16 +119,7 @@ jobs:
     # Real WireGuard: two nodes in network namespaces, one more over SSH, and
     # this runner itself through systemd, locally and over SSH. See
     # test/integration.
-    #
-    # Pinned to Ubuntu 24.04, the image main last passed on. On 26.04
-    # (ubuntu-latest since late November 2026) the AppArmor profiles for wg
-    # and wg-quick deny the hub's forwarding hook (PostUp writing to
-    # /proc/sys/net/ipv4/conf/IFACE/forwarding), and, wherever /run/wireguard
-    # exists, as on every lab node, they deny listing interfaces, which
-    # wg-quick down and the probe's port check need. Details:
-    # ubuntu-26.04-ci.md in the hardening plan's notes (Stage 0.3). Go back
-    # to ubuntu-latest once wglink copes with those profiles.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

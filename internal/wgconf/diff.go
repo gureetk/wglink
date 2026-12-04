@@ -40,6 +40,9 @@ func Compare(old, new Interface) (Change, []string) {
 	}
 	if old.Forward != new.Forward {
 		bump(Restart, "forwarding %s", onOff(new.Forward))
+	} else if new.Forward && old.ForwardHooks != new.ForwardHooks {
+		// The interface forwards either way; only what turns it on changes.
+		bump(Live, "forwarding set %s", map[bool]string{true: "by wg-quick", false: "outside wg-quick"}[new.ForwardHooks])
 	}
 
 	oldPeers := peerMap(old.Peers)
