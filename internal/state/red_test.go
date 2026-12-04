@@ -3,10 +3,10 @@ package state
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gureetk/wglink/internal/knownfail"
-	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // Red tests for CF-01 (keys in the state file are taken verbatim) and CF-09
@@ -36,23 +36,40 @@ func lab(pubkey string) string {
 // TestLoadRejectsBadKeys: anyone who can change wglink.state.json can store
 // any string as a member's key, and plan renders it into the member's
 // peers' configs. A key with a newline becomes extra config lines there.
+//
+// The check looks for the stored value itself, not at what
+// wgconf.ValidKey thinks of it: ValidKey is what Stage 1 changes, and
+// today's decodes base64 laxly, so it takes the non-canonical key, which
+// wg refuses.
 func TestLoadRejectsBadKeys(t *testing.T) {
 	if st, err := loadJSON(t, lab(`"`+goodKey+`"`)); err != nil || st.Networks["lab"].Members["pve1"].PubKey != goodKey {
 		t.Fatalf("a good key: %v", err)
 	}
-	for name, key := range map[string]string{
-		"not a key":     `"not-a-key"`,
-		"multi-line":    `"` + goodKey + `\n\n[Interface]\nPostUp = touch /tmp/wglink-cf01"`,
-		"trailing CR":   `"` + goodKey + `\r"`,
-		"43 characters": `"` + goodKey[:43] + `"`,
+	for _, c := range []struct {
+		name string
+		json string // as stored
+		key  string // as Go reads it
+	}{
+		{"not a key", `"not-a-key"`, "not-a-key"},
+		{"multi-line", `"` + goodKey + `\n\n[Interface]\nPostUp = touch /tmp/wglink-cf01"`, goodKey + "\n\n[Interface]\nPostUp = touch /tmp/wglink-cf01"},
+		{"trailing CR", `"` + goodKey + `\r"`, goodKey + "\r"},
+		{"43 characters", `"` + goodKey[:43] + `"`, goodKey[:43]},
+		// goodKey with the last character's unused bits set: Go's lax
+		// base64 decoder gives the same 32 bytes, wg refuses it.
+		{"non-canonical", `"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBml="`, "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBml="},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			knownfail.Run(t, "CF-01", 1, knownfail.Message("Load kept pubkey"), func(t testing.TB) {
-				st, err := loadJSON(t, lab(key))
+				st, err := loadJSON(t, lab(c.json))
 				if err != nil {
 					return
 				}
-				if got := st.Networks["lab"].Members["pve1"].PubKey; got != "" && !wgconf.ValidKey(got) {
+				// Any part of the stored value: its first line, trimmed,
+				// up to 40 characters, which no other key here has.
+				trace, _, _ := strings.Cut(c.key, "\n")
+				trace = strings.TrimSpace(trace)
+				trace = trace[:min(len(trace), 40)]
+				if got := st.Networks["lab"].Members["pve1"].PubKey; strings.Contains(got, trace) {
 					t.Errorf("Load kept pubkey %q", got)
 				}
 			})

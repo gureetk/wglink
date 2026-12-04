@@ -20,6 +20,13 @@ import (
 // configs reach every peer's config and the state file unchecked, and
 // nothing notices two members with one key. Each runs under knownfail
 // until Stage 1.
+//
+// The checks look for the injected value itself in what wglink wrote, not
+// at what wgconf.ValidKey thinks of it: ValidKey is what Stage 1 changes,
+// and today's decodes base64 laxly. Each table of bad keys has one that
+// lax decoding takes and wg refuses. The fakes' own keys ("pub000…1=")
+// aren't canonical either, so the strict validator will refuse them:
+// making them canonical is the first commit of Stage 1 item 1.
 
 // lab3 is a network of all three fakes.
 const lab3 = base + "  lab: {members: [pve1, nas, pi]}\n"
@@ -27,6 +34,22 @@ const lab3 = base + "  lab: {members: [pve1, nas, pi]}\n"
 // A real, canonically encoded public key that no fake has: "a fresh key"
 // a lying node holds the private half of.
 const freshKey = "q3F4sTqKG6c4kBxD7l6ZXpXwFfXoXJpPq2mWm3c1yE0="
+
+// nonCanonical is freshKey with the last character's unused bits set:
+// Go's lax base64 decoder gives the same 32 bytes, and wg refuses it ("Key
+// is not the correct length or format").
+const nonCanonical = "q3F4sTqKG6c4kBxD7l6ZXpXwFfXoXJpPq2mWm3c1yE1="
+
+// trace is the part of an injected value that shows it was taken: its
+// first line's first 40 characters, which survive trimming and truncation.
+func trace(bad string) string {
+	bad, _, _ = strings.Cut(bad, "\n")
+	bad = strings.TrimSpace(bad)
+	if len(bad) > 40 {
+		return bad[:40]
+	}
+	return bad
+}
 
 // lying is a node whose scripts report pub as the interface's public key.
 type lying struct {
@@ -117,18 +140,23 @@ func (l *lab) public(node string) string {
 	return string(wgconf.Public([]byte(l.conf(node, "wg-lab"))))
 }
 
-// checkKeys fails if a config or the state file holds a key that isn't one.
-func checkKeys(t testing.TB, l *lab, nodes ...string) {
+// checkConfigs fails if a node's config has the injected key bad.
+func checkConfigs(t testing.TB, l *lab, bad string, nodes ...string) {
 	t.Helper()
 	for _, n := range nodes {
 		for _, k := range peerKeys(l.conf(n, "wg-lab")) {
-			if !wgconf.ValidKey(k) {
+			if strings.Contains(k, trace(bad)) {
 				t.Errorf("%s's config has PublicKey = %q", n, k)
 			}
 		}
 	}
+}
+
+// checkState fails if the state file has the injected key bad.
+func checkState(t testing.TB, l *lab, bad string) {
+	t.Helper()
 	for member, k := range stateKeys(t, l.dir)["lab"] {
-		if k != "" && !wgconf.ValidKey(k) {
+		if strings.Contains(k, trace(bad)) {
 			t.Errorf("the state file has %s's key as %q", member, k)
 		}
 	}
@@ -141,6 +169,7 @@ func TestHostileProbedKey(t *testing.T) {
 		"not a key":     "not-a-key",
 		"trailing CR":   freshKey + "\r",
 		"43 characters": freshKey[:43],
+		"non-canonical": nonCanonical,
 	} {
 		t.Run(name, func(t *testing.T) {
 			want := knownfail.Message("config has PublicKey =", "the state file has nas's key as")
@@ -148,7 +177,8 @@ func TestHostileProbedKey(t *testing.T) {
 				l := newLab(t, "pve1", "nas", "pi")
 				l.apply(lab3, Options{})
 				tryApply(t, l.lyingSession(lab3, "nas", bad), Options{})
-				checkKeys(t, l, "pve1", "pi")
+				checkConfigs(t, l, bad, "pve1", "pi")
+				checkState(t, l, bad)
 			})
 		})
 	}
@@ -224,11 +254,12 @@ func TestDuplicateKeys(t *testing.T) {
 // [Interface] whose PostUp wg-quick runs as root on the next start.
 func TestHostileStateKey(t *testing.T) {
 	for name, bad := range map[string]string{
-		"multi-line": freshKey + "\n\n[Interface]\nPostUp = touch /tmp/wglink-cf01",
-		"not a key":  "not-a-key",
+		"multi-line":    freshKey + "\n\n[Interface]\nPostUp = touch /tmp/wglink-cf01",
+		"not a key":     "not-a-key",
+		"non-canonical": nonCanonical,
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := knownfail.Message("pve1's config took lines from the state file", "config has PublicKey =", "the state file has nas's key as")
+			want := knownfail.Message("pve1's config took lines from the state file", "config has PublicKey =")
 			knownfail.Run(t, "CF-01", 1, want, func(t testing.TB) {
 				l := newLab(t, "pve1", "nas", "pi")
 				l.apply(lab3, Options{})
@@ -249,7 +280,9 @@ func TestHostileStateKey(t *testing.T) {
 				if strings.Count(conf, "[Interface]") != 1 || strings.Contains(conf, "PostUp") {
 					t.Errorf("pve1's config took lines from the state file:\n%s", l.public("pve1"))
 				}
-				checkKeys(t, l, "pve1")
+				// The state file has the key because the test put it
+				// there; what matters is whether it reached a config.
+				checkConfigs(t, l, bad, "pve1")
 			})
 		})
 	}

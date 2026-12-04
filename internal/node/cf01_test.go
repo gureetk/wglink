@@ -15,25 +15,50 @@ import (
 
 // Red tests for CF-01: public keys from a node are taken without checking.
 // Each runs under knownfail until Stage 1 adds one strict key validator.
+//
+// The checks look for the injected value itself, not for what
+// wgconf.ValidKey thinks of it: ValidKey is what Stage 1 changes, and
+// today's decodes base64 laxly. Each table has a key that lax decoding
+// takes and wg refuses ("Key is not the correct length or format"): 44
+// characters whose last character before "=" has bits set that 32 bytes
+// don't use.
 
 // Real, canonically encoded public keys, unlike the fakes' "pub000…1=".
+// The fakes' keys aren't canonical either, so the strict validator will
+// refuse them: making them canonical is the first commit of Stage 1 item 1.
 const (
 	keyA = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
 	keyB = "q3F4sTqKG6c4kBxD7l6ZXpXwFfXoXJpPq2mWm3c1yE0="
+	// keyA and keyB with the last character's unused bits set: Go's lax
+	// base64 decoder gives the same 32 bytes, wg refuses them.
+	nonCanonicalA = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBml="
+	nonCanonicalB = "q3F4sTqKG6c4kBxD7l6ZXpXwFfXoXJpPq2mWm3c1yE1="
 )
 
-// badKeys are values a broken or hostile node might report as a key. The
-// line protocol can't carry a newline inside a directive's argument: a
-// multi-line key arrives as a directive and a stray line, which parse
-// drops, so multi-line keys are covered where they can arrive whole (the
-// state file, and the config node.Write is given).
+// badKeys are values a broken or hostile node might report as a key, made
+// from keyB so that they can't be confused with the good keyA in the other
+// fields. The line protocol can't carry a newline inside a directive's
+// argument: a multi-line key arrives as a directive and a stray line,
+// which parse drops, so multi-line keys are covered where they can arrive
+// whole (the state file, and the config node.Write is given).
 var badKeys = map[string]string{
 	"not a key":          "not-a-key",
-	"trailing CR":        keyA + "\r",
-	"trailing word":      keyA + " extra",
+	"trailing CR":        keyB + "\r",
+	"trailing word":      keyB + " extra",
 	"not base64":         strings.Repeat("!", 43) + "=",
-	"43 characters":      keyA[:43],
+	"43 characters":      keyB[:43],
 	"empty-looking text": "(none)",
+	"non-canonical":      nonCanonicalB,
+}
+
+// trace is the part of an injected value that shows it was taken: its
+// first 40 characters, which survive trimming and truncation.
+func trace(bad string) string {
+	bad = strings.TrimSpace(bad)
+	if len(bad) > 40 {
+		return bad[:40]
+	}
+	return bad
 }
 
 // canned is a node that prints the same output whatever it is asked.
@@ -70,9 +95,10 @@ func TestProbeRejectsBadKeys(t *testing.T) {
 						return // refusing the whole answer is fine too
 					}
 					i := f.Ifaces["wg-lab"]
-					got := map[string]string{"pub": i.PubKey, "confpub": i.ConfPub, "livepub": i.LivePub}[field]
-					if got != "" && !wgconf.ValidKey(got) {
-						t.Errorf("Probe took @%s %q as a public key", field, got)
+					for what, got := range map[string]string{"PubKey": i.PubKey, "ConfPub": i.ConfPub, "LivePub": i.LivePub} {
+						if strings.Contains(got, trace(bad)) {
+							t.Errorf("Probe took @%s %q as a public key: %s is %q", field, bad, what, got)
+						}
 					}
 				})
 			})
@@ -93,6 +119,7 @@ func TestWriteRefusesBadPublicKeys(t *testing.T) {
 		"trailing CR":   keyA + "\r",
 		"multi-line":    keyA + "\n\n[Interface]\nPostUp = touch /tmp/wglink-cf01",
 		"43 characters": keyA[:43],
+		"non-canonical": nonCanonicalA,
 	} {
 		t.Run(name, func(t *testing.T) {
 			want := knownfail.Message("Write accepted a config with PublicKey", "the config was installed", "the config was loaded")
