@@ -182,8 +182,14 @@ jobs:
             dpkg -L wglink | grep -qx /usr/share/bash-completion/completions/wglink
             command -v wg && command -v ssh'
       - name: install on Fedora
+        # Upgrade first, as on a maintained system. The image's packages lag
+        # the repositories: in December 2026 its systemd-libs was older than
+        # the systemd that wireguard-tools requires, and dnf then left out the
+        # recommended wireguard-tools without a word (weak dependencies were
+        # on). See ubuntu-26.04-ci.md in the hardening plan's notes.
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -ec '
+            dnf upgrade -y -q
             dnf install -y -q /dist/wglink-0.0.0-1.x86_64.rpm
             wglink version
             rpm -ql wglink | grep -qx /usr/share/zsh/site-functions/_wglink
