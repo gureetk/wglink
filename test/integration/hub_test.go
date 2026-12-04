@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -32,4 +33,97 @@ func TestHub(t *testing.T) {
 	if err != nil || !strings.Contains(status, "All 2 links are ok.") {
 		t.Errorf("status: %v\n%s", err, status)
 	}
+
+	// A restart makes the interface anew, and it forwards again.
+	before := l.ifindex("alpha", "wg-hub")
+	l.wglink("net", "set", "hub", "--port", "51830")
+	if out := l.wglink("apply", "--yes"); !strings.Contains(out, "alpha: restarted wg-hub") {
+		t.Errorf("apply:\n%s", out)
+	}
+	if l.ifindex("alpha", "wg-hub") == before {
+		t.Error("the hub's interface wasn't made anew")
+	}
+	if got := strings.TrimSpace(l.mustOn("alpha", "cat", "/proc/sys/net/ipv4/conf/wg-hub/forwarding")); got != "1" {
+		t.Errorf("forwarding on the hub's interface after a restart = %q", got)
+	}
+	l.ping("bravo", addrs["charlie"])
+	l.ping("charlie", addrs["bravo"])
+}
+
+// TestHubSystemd runs a hub on this machine, through its real systemd, as
+// an SSH node: its interface forwards after apply creates or restarts it,
+// confirmed over a new connection each time, and after systemd starts it
+// alone, as at boot. On Ubuntu 26.04, AppArmor's profile for wg-quick stops
+// wg-quick's hooks from turning forwarding on. It runs only with
+// WGLINK_INTEGRATION_HOST=1 (in CI), where systemd is PID 1.
+func TestHubSystemd(t *testing.T) {
+	if os.Getenv("WGLINK_INTEGRATION_HOST") != "1" {
+		t.Skip("set WGLINK_INTEGRATION_HOST=1 to run: it adds a wg-quick unit and a drop-in for it to this machine")
+	}
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		t.Skip("systemd is not running this machine")
+	}
+	const iface = "wg-hubsys"
+	l := newLab(t)
+	l.addExecNode("alpha", 1)
+	l.addExecNode("bravo", 2)
+	l.addSSHHostNode("host", iface)
+	hostForwardingOff(t)
+	l.wglink("connect", "alpha", "bravo", "host", "--name", "hubsys", "--hub", "host")
+	forwards := func(t *testing.T, want string) {
+		t.Helper()
+		if got, _ := l.in(t).tryRoot("cat", "/proc/sys/net/ipv4/conf/"+iface+"/forwarding"); strings.TrimSpace(got) != want {
+			t.Errorf("forwarding on the host's %s = %q, want %s", iface, strings.TrimSpace(got), want)
+		}
+	}
+	// The spokes reach the hub. Each other through it needs this machine's
+	// firewall to pass forwarded packets, which wglink leaves alone, and
+	// Docker, as on CI runners, drops them. TestHub covers that, with the
+	// hub in a namespace of its own.
+	var addrs map[string]string
+	reached := func(t *testing.T) {
+		t.Helper()
+		l := l.in(t)
+		l.ping("alpha", addrs["host"])
+		l.ping("bravo", addrs["host"])
+	}
+
+	if out := l.wglink("apply", "--yes"); !strings.Contains(out, "host: created "+iface) {
+		t.Fatalf("apply:\n%s", out)
+	}
+	addrs = l.addrs("hubsys")
+	forwards(t, "1")
+	reached(t)
+
+	t.Run("systemd starts it alone", func(t *testing.T) {
+		l.in(t).root("systemctl", "restart", "wg-quick@"+iface)
+		forwards(t, "1")
+		reached(t)
+	})
+
+	t.Run("apply restarts it", func(t *testing.T) {
+		l := l.in(t)
+		l.wglink("net", "set", "hubsys", "--port", "51832")
+		if out := l.wglink("apply", "--yes"); !strings.Contains(out, "host: restarted "+iface) {
+			t.Errorf("apply:\n%s", out)
+		}
+		forwards(t, "1")
+		reached(t)
+	})
+
+	t.Run("no longer the hub", func(t *testing.T) {
+		l := l.in(t)
+		l.wglink("net", "set", "hubsys", "--hub", "none")
+		if out := l.wglink("apply", "--yes"); !strings.Contains(out, "host: restarted "+iface) {
+			t.Errorf("apply:\n%s", out)
+		}
+		forwards(t, "0")
+		if _, err := l.tryRoot("test", "-e", dropIn(iface)); err == nil {
+			t.Errorf("%s is still there", dropIn(iface))
+		}
+		l.root("systemctl", "restart", "wg-quick@"+iface)
+		forwards(t, "0")
+		l.ping("alpha", addrs["bravo"]) // directly now
+		l.ping("alpha", addrs["host"])
+	})
 }
