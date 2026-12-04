@@ -3,7 +3,7 @@
 
 main() {
 	exec </dev/null
-	timer="wglink-revert-$WG_IFACE"
+	timer=$WG_REVERT_UNIT
 	script="$WG_DIR/.$WG_IFACE.revert"
 	# Once the timer is stopped it can't fire; then see whether it already did.
 	systemctl stop "$timer.timer" 2>/dev/null || true
@@ -11,6 +11,6 @@ main() {
 		die "its timer already undid the change to $WG_IFACE"
 	fi
 	systemctl reset-failed "$timer.timer" "$timer.service" 2>/dev/null || true
-	rm -f "$script" "$WG_DIR/$WG_IFACE.conf.revert"
+	rm -f -- "$script" "$WG_DIR/$WG_IFACE.conf.revert"
 	out "@confirmed"
 }

@@ -28,7 +28,7 @@ is_managed() {
 # masked. wgconf.Public does the same, so hashes match.
 public() {
 	sed -e '/^[[:blank:]]*[Pp][Rr][Ii][Vv][Aa][Tt][Ee][Kk][Ee][Yy][[:blank:]]*=/d' \
-		-e 's/^\([[:blank:]]*[Pp][Rr][Ee][Ss][Hh][Aa][Rr][Ee][Dd][Kk][Ee][Yy][[:blank:]]*=\).*$/\1 (set)/' "$1"
+		-e 's/^\([[:blank:]]*[Pp][Rr][Ee][Ss][Hh][Aa][Rr][Ee][Dd][Kk][Ee][Yy][[:blank:]]*=\).*$/\1 (set)/' -- "$1"
 }
 
 use_systemd() {
@@ -39,22 +39,38 @@ use_systemd() {
 	[ -d /run/systemd/system ] && have systemctl
 }
 
+# Interface names reach wg, wg-quick and ip where none of them reads
+# options (after "show", "up", "dev" and so on), and none of them takes
+# "--" there. Other tools get "--" before operands.
 is_up() { ip link show dev "$1" >/dev/null 2>&1; }
 
-# dropin prints where wglink keeps its drop-in for wg-quick@WG_IFACE.
-dropin() { out "$WG_UNITS/wg-quick@$WG_IFACE.service.d/wglink-forwarding.conf"; }
+# reserved NAME: wg show reads "all" and "interfaces" as keywords, not as
+# interface names, and Linux keeps "all" and "default" for its sysctls,
+# though a link can be renamed to one. wglink never asks wg about them.
+reserved() {
+	case $1 in all | default | interfaces) return 0 ;; esac
+	return 1
+}
+
+# WG_UNIT and WG_REVERT_UNIT name WG_IFACE's units in full, such as
+# wg-quick@wg0.service, with the name escaped as systemctl escapes unit
+# names, so that systemd takes the whole interface name as the instance,
+# even one that ends in a unit type.
+#
+# dropin prints where wglink keeps its drop-in for WG_UNIT.
+dropin() { out "$WG_UNITS/$WG_UNIT.d/wglink-forwarding.conf"; }
 
 # set_dropin TEXT makes that drop-in hold TEXT, or removes it when TEXT is
 # empty, and has systemd load the change.
 set_dropin() {
 	file=$(dropin)
 	if [ -n "$1" ]; then
-		if [ -f "$file" ] && [ "$(cat "$file")" = "$1" ]; then return 0; fi
-		mkdir -p "${file%/*}"
+		if [ -f "$file" ] && [ "$(cat -- "$file")" = "$1" ]; then return 0; fi
+		mkdir -p -- "${file%/*}"
 		out "$1" >"$file"
 	elif [ -e "$file" ]; then
-		rm -f "$file"
-		rmdir "${file%/*}" 2>/dev/null || true
+		rm -f -- "$file"
+		rmdir -- "${file%/*}" 2>/dev/null || true
 	else
 		return 0
 	fi

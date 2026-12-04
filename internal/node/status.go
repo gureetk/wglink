@@ -126,14 +126,19 @@ func parseStatus(out []byte) (*Status, error) {
 	return s, nil
 }
 
-// parseDump reads "wg show <iface> dump" output, with keys already masked.
+// parseDump reads "wg show <iface> dump" output, with keys already masked:
+// an interface line of 4 fields, then a line of 8 for each peer. Any other
+// count is refused, not read with the fields shifted: "wg show all dump",
+// which a link renamed to "all" would get, puts the interface's name in
+// front of every line, and moves its private key to where the public key
+// should be.
 func (st *IfaceStatus) parseDump(raw []byte) error {
 	for i, l := range lines(raw) {
 		f := strings.Split(l, "\t")
+		if want := map[bool]int{true: 4, false: 8}[i == 0]; len(f) != want {
+			return fmt.Errorf("line %d of wg's dump has %d fields, not %d", i+1, len(f), want)
+		}
 		if i == 0 {
-			if len(f) < 3 {
-				return fmt.Errorf("short interface line %q", l)
-			}
 			// wg prints "(none)" for an interface without a private key.
 			switch {
 			case f[1] == "(none)":
@@ -145,9 +150,6 @@ func (st *IfaceStatus) parseDump(raw []byte) error {
 			p, _ := strconv.ParseUint(f[2], 10, 16)
 			st.ListenPort = uint16(p)
 			continue
-		}
-		if len(f) < 8 {
-			return fmt.Errorf("short peer line %q", l)
 		}
 		if !wgconf.ValidKey(f[0]) {
 			return fmt.Errorf("peer %d's public key in wg's dump isn't a valid key", i)

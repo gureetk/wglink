@@ -10,9 +10,9 @@ main() {
 	mkdir -p "$WG_DIR"
 	if [ ! -s "$key" ] || [ "$WG_ROTATE" = 1 ]; then
 		wg genkey >"$key.new"
-		mv -f "$key.new" "$key"
+		mv -f -- "$key.new" "$key"
 		out "@created"
 	fi
-	chmod 600 "$key"
+	chmod 600 -- "$key"
 	out "@pub $(wg pubkey <"$key")"
 }

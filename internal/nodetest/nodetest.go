@@ -128,12 +128,20 @@ strip) grep -v '^Address' "$STUB_WGDIR/$2.conf" ;;
 esac
 `,
 	// Units run wg-quick as systemd's wg-quick@.service does, then the
-	// ExecStartPost lines of drop-ins as of the last daemon-reload.
+	// ExecStartPost lines of drop-ins as of the last daemon-reload. A unit
+	// is named as systemd names it: as given if it ends in a unit type,
+	// else with ".service" added, so wg-quick@wg9.service is wg9's unit.
+	// wg-quick gets the instance as it is, as from %i.
 	"systemctl": `#!/bin/sh
 echo "systemctl $*" >> "$STUB/log"
 unit=
 for a; do unit=$a; done
+case $unit in
+*.service | *.socket | *.device | *.mount | *.automount | *.swap | *.target | *.path | *.timer | *.slice | *.scope) ;;
+*) unit=$unit.service ;;
+esac
 iface=${unit#wg-quick@}
+iface=${iface%.service}
 case $1 in
 daemon-reload) rm -rf "$STUB/loaded"; cp -R "$STUB_UNITS" "$STUB/loaded" ;;
 is-active) [ -e "$STUB/active/$unit" ] ;;
@@ -142,7 +150,7 @@ restart|start)
 	STUB_QUIET=1 wg-quick down "$iface"
 	STUB_QUIET=1 wg-quick up "$iface" || { rm -f "$STUB/active/$unit"; exit 1; }
 	touch "$STUB/active/$unit"
-	cat "$STUB/loaded/$unit.service.d"/*.conf 2>/dev/null | sed -n 's/^ExecStartPost=-\{0,1\}//p' |
+	cat "$STUB/loaded/$unit.d"/*.conf 2>/dev/null | sed -n 's/^ExecStartPost=-\{0,1\}//p' |
 		while IFS= read -r cmd; do eval "$cmd" || true; done
 	[ ! -e "$STUB/fail" ] ;;
 disable) rm -f "$STUB/active/$unit"; STUB_QUIET=1 wg-quick down "$iface" ;;
@@ -161,6 +169,8 @@ echo "no such path: $2" >&2
 exit 1
 `,
 	// Timers are files holding the command to run; FireRevert runs one.
+	// The timer is named as systemd-run names it: after a service or timer
+	// --unit names, else --unit with ".timer" added.
 	"systemd-run": `#!/bin/sh
 echo "systemd-run $*" >> "$STUB/log"
 unit=
@@ -172,8 +182,13 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+case $unit in
+*.service) timer=${unit%.service}.timer ;;
+*.timer) timer=$unit ;;
+*) timer=$unit.timer ;;
+esac
 mkdir -p "$STUB/timers"
-printf '%s\n' "$*" > "$STUB/timers/$unit.timer"
+printf '%s\n' "$*" > "$STUB/timers/$timer"
 `,
 	"ip": `#!/bin/sh
 case "$*" in
@@ -529,7 +544,7 @@ func (f *Fake) SetUp(iface string, active bool) {
 		os.WriteFile(path, []byte("0\n"), 0o644)
 	}
 	if active {
-		os.WriteFile(filepath.Join(f.Stub, "active", "wg-quick@"+iface), nil, 0o644)
+		os.WriteFile(filepath.Join(f.Stub, "active", "wg-quick@"+iface+".service"), nil, 0o644)
 	}
 }
 
@@ -605,7 +620,7 @@ func (f *Fake) Up(name string) bool {
 // SetDown marks an interface as down.
 func (f *Fake) SetDown(iface string) {
 	os.Remove(filepath.Join(f.Stub, "up", iface))
-	os.Remove(filepath.Join(f.Stub, "active", "wg-quick@"+iface))
+	os.Remove(filepath.Join(f.Stub, "active", "wg-quick@"+iface+".service"))
 }
 
 type fakeRunner struct{ f *Fake }

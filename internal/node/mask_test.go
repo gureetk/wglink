@@ -162,7 +162,7 @@ func sedMissesInvalidUTF8(t testing.TB, shell []string, userland, locale string)
 }
 
 // stages are the plan stages that fix the findings the cases name.
-var stages = map[string]int{"CF-03": 1, "CF-14": 1}
+var stages = map[string]int{"CF-03": 1}
 
 // TestMasking runs awkward configs through both of the scripts' masks, the
 // sed in lib.sh's public (probe.sh and status.sh print configs through it)
@@ -235,9 +235,10 @@ func checkMasking(t testing.TB, c maskCase, managed bool, shell []string, userla
 	}
 }
 
-// TestMaskingAllDump runs status.sh's awk on the dump wg prints for a link
-// named "all": "wg show all dump" lists every interface, one more field to
-// each line, so the mask hides the wrong fields.
+// TestMaskingAllDump runs status.sh for a link named "all", with the dump
+// wg prints for "all": "wg show all dump" lists every interface, one more
+// field to each line, so a mask by position would hide the wrong fields.
+// status.sh doesn't ask wg about "all", and would replace such lines.
 func TestMaskingAllDump(t *testing.T) {
 	shells := nodetest.Shells(t)
 	for _, userland := range nodetest.Userlands() {
@@ -245,24 +246,19 @@ func TestMaskingAllDump(t *testing.T) {
 			t.Run(userland+"/"+shellName, func(t *testing.T) {
 				t.Parallel()
 				nodetest.NeedStubs(t, shell)
-				// The awk masks fields by position, and every line of
-				// "wg show all dump" has one more field in front.
-				want := knownfail.Message("of all survived the mask", "of wg0 survived the mask")
-				knownfail.Run(t, "CF-14", stages["CF-14"], want, func(t testing.TB) {
-					f := nodetest.NewIn(t, shell, 0, userland)
-					f.SetUp("all", false)
-					other, otherPSK := secret("other private key"), secret("other preshared key")
-					f.WriteStub("dump.all", "all\t"+dumpPriv+"\t"+pubOf1+"\t51820\toff\n"+
-						"all\t"+secret("peer one")+"\t"+dumpPSK+"\t192.168.1.20:51820\t10.99.0.2/32\t1700000000\t1024\t2048\t25\n"+
-						"wg0\t"+other+"\t"+secret("wg0 public")+"\t51000\toff\n"+
-						"wg0\t"+secret("peer two")+"\t"+otherPSK+"\t(none)\t10.0.0.2/32\t0\t0\t0\toff\n")
-					out := runScript(t, f, "status", map[string]string{"WG_IFACES": "all", "WG_PING": ""})
-					for what, s := range map[string]string{"private key of all": dumpPriv, "preshared key of all": dumpPSK, "private key of wg0": other, "preshared key of wg0": otherPSK} {
-						if bytes.Contains(out, []byte(s)) {
-							t.Errorf("status.sh: the %s survived the mask:\n%s", what, linesWith(out, s))
-						}
+				f := nodetest.NewIn(t, shell, 0, userland)
+				f.SetUp("all", false)
+				other, otherPSK := secret("other private key"), secret("other preshared key")
+				f.WriteStub("dump.all", "all\t"+dumpPriv+"\t"+pubOf1+"\t51820\toff\n"+
+					"all\t"+secret("peer one")+"\t"+dumpPSK+"\t192.168.1.20:51820\t10.99.0.2/32\t1700000000\t1024\t2048\t25\n"+
+					"wg0\t"+other+"\t"+secret("wg0 public")+"\t51000\toff\n"+
+					"wg0\t"+secret("peer two")+"\t"+otherPSK+"\t(none)\t10.0.0.2/32\t0\t0\t0\toff\n")
+				out := runScript(t, f, "status", map[string]string{"WG_IFACES": "all", "WG_PING": ""})
+				for what, s := range map[string]string{"private key of all": dumpPriv, "preshared key of all": dumpPSK, "private key of wg0": other, "preshared key of wg0": otherPSK} {
+					if bytes.Contains(out, []byte(s)) {
+						t.Errorf("status.sh: the %s survived the mask:\n%s", what, linesWith(out, s))
 					}
-				})
+				}
 			})
 		}
 	}

@@ -93,6 +93,12 @@ stops wglink with an error naming the network and member. Two members of a
 network with the same key are a plan problem too: <code>apply</code> and <code>export</code>
 refuse until one of them gets a new key. The last check before a config
 goes to a node refuses anything that isn't exactly what wglink renders.</li>
+<li><strong>Plain interface names.</strong> wglink creates interfaces only with names of
+letters, digits, <code>-</code> and <code>_</code>, which <code>wg</code>, <code>ip</code>, systemd and its own file
+names all read the same way, and names systemd units in full. It never
+asks <code>wg</code> about an interface named <code>all</code> or <code>interfaces</code>, which <code>wg show</code>
+reads as keywords, and it masks <code>wg</code>'s output by field only where each
+line has the fields it expects.</li>
 <li><strong>No secrets on the controller.</strong> The state file holds public keys,
 addresses, and hashes of configs and preshared keys, with the secrets
 removed before hashing.</li>

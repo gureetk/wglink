@@ -11,9 +11,8 @@ import (
 )
 
 var (
-	nodeNameRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	netNameRE   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,11}$`)
-	ifaceNameRE = regexp.MustCompile(`^[a-zA-Z0-9_=+.-]{1,15}$`)
+	nodeNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	netNameRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,11}$`)
 )
 
 // ValidNodeName reports whether s can name a node.
@@ -133,8 +132,8 @@ func (inv *Inventory) validateNetwork(n *Network) []error {
 	if !ValidNetworkName(n.Name) {
 		add("name must be lowercase letters, digits and hyphens, starting with a letter, at most 12 long")
 	}
-	if !ifaceNameRE.MatchString(n.IfaceName()) {
-		add("iface: %q must be 1-15 letters, digits or _=+.-", n.IfaceName())
+	if !wgconf.ValidIface(n.IfaceName()) {
+		add("iface: %q must be %s; see \"Renaming an interface\" in the README", n.IfaceName(), wgconf.IfaceRule)
 	}
 	if n.Port < 0 || n.Port > 65535 {
 		add("port: %d must be 1-65535", n.Port)

@@ -419,7 +419,7 @@ Network settings, all optional:
 | --- | --- | --- |
 | `subnet` | the first free `/24` in the pool | IPv4 subnet for tunnel addresses |
 | `port` | the first port from 51820 free on every member | UDP listen port |
-| `iface` | `wg-NAME` | interface name |
+| `iface` | `wg-NAME` | interface name: 1 to 15 letters, digits, `-` and `_`, starting with a letter or digit, and not `all`, `default` or `interfaces` |
 | `mtu` | chosen by wg-quick | |
 | `keepalive` | off | seconds between keepalives, for members behind NAT |
 | `hub` | none: a full mesh | member the others connect through |
@@ -436,6 +436,27 @@ its public key only if every peer that names it gives the same valid key and
 no other member has it. Otherwise rebuild records no key for it and says which
 peers disagree, and plan leaves it out of its peers' configs until it can be
 reached and applied again.
+
+### Renaming an interface
+
+Change the network's `iface` in `wglink.yaml` and apply. On each member,
+`apply` removes the old interface with its config and key, then creates the
+new one with a new key; the plan lists both.
+
+Older versions took any name `wg-quick` takes. wglink now refuses an `iface`
+with a dot, `+` or `=`, one that starts with `-` or `_`, and `all`, `default`
+and `interfaces`: `wg`, systemd or wglink's own file names read these as
+something else. Until such a name is changed, wglink stops with an error
+naming the network whenever it reads `wglink.yaml`, so edit the file by hand.
+`apply` can still remove the interface with the old name: wglink probes and
+removes interfaces by the names it used to take, and names their systemd
+units in full, so removing an old `wg9.service` leaves an unrelated
+`wg-quick@wg9` alone. A name that starts with `-` is the exception: wglink
+won't pass one to any tool, so take that interface down and delete its files
+by hand, then run `wglink state rebuild --net NETWORK`. Until a fix for
+renames lands, wglink forgets each member's recorded address when it removes
+the old interface, so if that `apply` stops partway, the next one may give
+members new addresses.
 
 ## Status
 
@@ -551,6 +572,12 @@ between runs, and each is validated and quoted.
   network with the same key are a plan problem too: `apply` and `export`
   refuse until one of them gets a new key. The last check before a config
   goes to a node refuses anything that isn't exactly what wglink renders.
+- **Plain interface names.** wglink creates interfaces only with names of
+  letters, digits, `-` and `_`, which `wg`, `ip`, systemd and its own file
+  names all read the same way, and names systemd units in full. It never
+  asks `wg` about an interface named `all` or `interfaces`, which `wg show`
+  reads as keywords, and it masks `wg`'s output by field only where each
+  line has the fields it expects.
 - **No secrets on the controller.** The state file holds public keys,
   addresses, and hashes of configs and preshared keys, with the secrets
   removed before hashing.

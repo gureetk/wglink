@@ -10,8 +10,8 @@ main() {
 	for pk in $WG_PSKS; do
 		f="$WG_DIR/$WG_IFACE.psk.${pk%%=*}"
 		printf '%s\n' "${pk#*=}" >"$f.new"
-		chmod 600 "$f.new"
-		mv -f "$f.new" "$f"
+		chmod 600 -- "$f.new"
+		mv -f -- "$f.new" "$f"
 	done
 	out "@stored"
 }

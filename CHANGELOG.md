@@ -32,9 +32,35 @@ Notable changes to wglink. The format follows
   first peer's config won, so a peer could vouch for its own key and
   receive an unreachable member's traffic. Rebuild's output now says when a
   key came from peers; a manual node's key comes from `wglink.yaml`.
+- Interface names follow one rule wherever wglink creates something for
+  one: 1 to 15 letters, digits, `-` and `_`, starting with a letter or
+  digit, and not `all`, `default` or `interfaces`. Before, any name
+  `wg-quick` takes was accepted, and some broke things wglink doesn't
+  manage: with `iface: wg9.service`, writes restarted, and removing stopped
+  and disabled, the unrelated `wg-quick@wg9`; with `iface: wg0.psk` beside
+  `iface: wg0`, every write to `wg0` deleted the other's config and key; a
+  name starting with `-` stopped the timer that undoes an unconfirmed change
+  from working; names with `+` or `=` never started under systemd.
+- `status` doesn't ask `wg` about an interface named `all` or `interfaces`,
+  which `wg show` reads as keywords. A link renamed to `all` made status run
+  `wg show all dump`, which printed every interface with its fields shifted
+  past the mask: the private key and preshared keys reached the controller,
+  and `status --local --json` printed preshared keys. Every line of a dump
+  is also checked for the fields `wg` prints for one interface; a line
+  without them is neither passed on nor read.
 
 ### Changed
 
+- An `iface` outside the rule above stops every command that reads
+  `wglink.yaml`, with an error that names the network and the rule. Rename it by editing `wglink.yaml`; see
+  "Renaming an interface" in the README. wglink still probes and removes
+  interfaces by the names it used to take, so `apply` cleans up the old
+  one. Until a fix for renames lands, if the `apply` that renames stops
+  partway, members may get new addresses on the next one.
+- Scripts on nodes name systemd units in full, such as
+  `wg-quick@wg0.service` and `wglink-revert-wg0.service`, so systemd takes
+  the whole interface name as the instance. For the names wglink creates
+  these are the units it used before.
 - A manual node's `pubkey` must be the canonical form `wg` takes. A
   non-canonical one, which `wg` refuses on its peers anyway, used to pass
   `wglink.yaml` validation and `node add --pubkey`.
