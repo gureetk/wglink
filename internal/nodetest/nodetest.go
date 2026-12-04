@@ -10,6 +10,7 @@ package nodetest
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,6 +182,13 @@ func Shell(t testing.TB) []string {
 	}
 	for _, argv := range candidates {
 		if _, err := exec.LookPath(argv[0]); err == nil {
+			if Userland() == Busybox {
+				if own := ownTools(t, argv); len(own) > 0 {
+					t.Fatalf("%s=busybox, but this busybox's shell runs its own %s ahead of PATH, so the stubs can't stand in. "+
+						"It was built with FEATURE_SH_STANDALONE, as Debian's busybox-static is; install a busybox built without it, such as Debian's busybox package.",
+						UserlandEnv, strings.Join(own, ", "))
+				}
+			}
 			return argv
 		}
 	}
@@ -190,6 +198,53 @@ func Shell(t testing.TB) []string {
 	t.Skip("no dash or bash")
 	return nil
 }
+
+// NeedStubs skips a test when the shell runs its own version of a stubbed
+// tool instead of the stub. Busybox built with FEATURE_SH_STANDALONE, such
+// as Debian's busybox-static, runs its applets ahead of PATH, so id, date
+// and ip would be the real ones and the fake would neither be root nor have
+// its interfaces.
+func NeedStubs(t testing.TB, shell []string) {
+	t.Helper()
+	if own := ownTools(t, shell); len(own) > 0 {
+		t.Skipf("%s runs its own %s ahead of PATH, so the stubs can't stand in", shell[0], strings.Join(own, ", "))
+	}
+}
+
+// ownTools lists the stubbed tools that shell runs from somewhere other
+// than PATH.
+func ownTools(t testing.TB, shell []string) []string {
+	t.Helper()
+	key := strings.Join(shell, " ")
+	if own, ok := shellTools.Load(key); ok {
+		return own.([]string)
+	}
+	bin := t.TempDir()
+	names := slices.Sorted(maps.Keys(stubs))
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "for c in " + strings.Join(names, " ") + "; do command -v \"$c\" || echo none; done"
+	cmd := exec.Command(shell[0], append(shell[1:], "-c", script)...)
+	cmd.Env = []string{"PATH=" + bin}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%s: looking up the stubs: %v", key, err)
+	}
+	var own []string
+	for i, got := range strings.Fields(string(out)) {
+		if i < len(names) && got != filepath.Join(bin, names[i]) {
+			own = append(own, names[i])
+		}
+	}
+	shellTools.Store(key, own)
+	return own
+}
+
+// shellTools caches ownTools by shell.
+var shellTools sync.Map
 
 // NeedStubbedIP skips tests that rely on the ip stub when the shell runs a
 // built-in ip instead, as some busybox builds do.

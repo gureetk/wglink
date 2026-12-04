@@ -135,28 +135,29 @@ func TestAssignment(t *testing.T) {
 func TestUserlands(t *testing.T) {
 	tools := "sed awk grep cat sort tr cut head tail sha256sum mktemp wc"
 	for _, userland := range nodetest.Userlands() {
-		t.Run(userland, func(t *testing.T) {
-			for name, shell := range nodetest.Shells(t) {
+		for name, shell := range nodetest.Shells(t) {
+			t.Run(userland+"/"+name, func(t *testing.T) {
+				nodetest.NeedStubs(t, shell)
 				f := nodetest.NewIn(t, shell, 0, userland)
 				out, err := f.Runner().Run(ctx, []string{"sh", "-s"}, []byte("for c in "+tools+" ip wg date id; do command -v \"$c\" || echo \"no $c\"; done\n"))
 				if err != nil {
-					t.Fatalf("%s: %v", name, err)
+					t.Fatal(err)
 				}
 				paths := strings.Fields(string(out))
 				for i, tool := range strings.Fields(tools) {
 					real, _ := filepath.EvalSymlinks(paths[i])
 					isBusybox := filepath.Base(real) == "busybox"
 					if userland == nodetest.Busybox && !isBusybox || userland == nodetest.System && isBusybox {
-						t.Errorf("%s: %s is %s (%s)", name, tool, paths[i], real)
+						t.Errorf("%s is %s (%s)", tool, paths[i], real)
 					}
 				}
 				for _, stub := range paths[len(paths)-4:] {
 					if filepath.Dir(stub) != filepath.Dir(paths[len(paths)-1]) {
-						t.Errorf("%s: stub %s isn't with the others", name, stub)
+						t.Errorf("stub %s isn't with the others", stub)
 					}
 				}
-			}
-		})
+			})
+		}
 	}
 	if _, err := exec.LookPath("busybox"); err == nil && len(nodetest.Userlands()) != 2 {
 		t.Error("busybox is installed but not offered")

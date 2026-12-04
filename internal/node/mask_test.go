@@ -137,6 +137,7 @@ func TestMasking(t *testing.T) {
 						name := fmt.Sprintf("%s/%s/%s/%s/%s", c.name, map[bool]string{true: "managed", false: "unmanaged"}[managed], userland, shellName, locale)
 						t.Run(name, func(t *testing.T) {
 							t.Parallel()
+							nodetest.NeedStubs(t, shell)
 							id := c.known(userland, locale)
 							knownfail.RunIf(t, id != "", id, stages[id], func(t testing.TB) {
 								checkMasking(t, c, managed, shell, userland, locale)
@@ -195,6 +196,7 @@ func TestMaskingAllDump(t *testing.T) {
 		for shellName, shell := range shells {
 			t.Run(userland+"/"+shellName, func(t *testing.T) {
 				t.Parallel()
+				nodetest.NeedStubs(t, shell)
 				knownfail.Run(t, "CF-14", stages["CF-14"], func(t testing.TB) {
 					f := nodetest.NewIn(t, shell, 0, userland)
 					f.SetUp("all", false)

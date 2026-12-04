@@ -64,8 +64,14 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
       - name: install busybox
-        # Node scripts are tested under busybox sh too, as on Alpine.
-        run: command -v busybox || { sudo apt-get update -qq && sudo apt-get install -y -qq busybox; }
+        # Node scripts are tested under busybox sh too, as on Alpine. The
+        # runner comes with busybox-static, whose shell runs its own id, date
+        # and ip ahead of PATH, so the fake nodes' stubs can't stand in and
+        # those tests skip; Debian's busybox package replaces it.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox
+          dpkg -S "$(readlink -f "$(command -v busybox)")"
       - name: go test
         run: |
           status=0
@@ -93,7 +99,11 @@ jobs:
         with:
           go-version: stable
       - name: install busybox
-        run: command -v busybox || { sudo apt-get update -qq && sudo apt-get install -y -qq busybox; }
+        # Not busybox-static: see the test job.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox
+          dpkg -S "$(readlink -f "$(command -v busybox)")"
       - name: go test
         run: |
           status=0
