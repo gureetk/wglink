@@ -76,29 +76,127 @@ func Load(dir string) (*State, error) {
 		st.Networks = map[string]*Network{}
 	}
 	for _, n := range st.Networks {
-		if n.Members == nil {
+		if n != nil && n.Members == nil {
 			n.Members = map[string]*Member{}
 		}
 	}
-	if err := st.checkKeys(); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	if err := st.Check(); err != nil {
+		return nil, fmt.Errorf("%s: %w; correct it, or move the file aside and run \"wglink state rebuild\"", path, err)
 	}
 	return st, nil
 }
 
-// checkKeys refuses a member's public key that isn't a valid WireGuard key.
-// wglink writes these keys into the member's peers' configs, so a bad one
-// would end up there; a key with a newline would add lines of its own.
-func (st *State) checkKeys() error {
+// Check refuses values wglink never records, which later code would trip
+// over or carry into configs: a null network or member, a subnet of the
+// wrong family, shape or size, a member address outside its network's
+// subnet or with a zone, and a public key that isn't a valid WireGuard key.
+// The error names the first network and member at fault, in name order.
+// It quotes addresses and subnets, which can only be well-formed ones, but
+// never a key or a zone, which can be any text.
+func (st *State) Check() error {
 	for _, name := range slices.Sorted(maps.Keys(st.Networks)) {
 		n := st.Networks[name]
+		if n == nil {
+			return fmt.Errorf("network %s: null instead of a network", name)
+		}
+		if err := CheckSubnet(n.Subnet); n.Subnet.IsValid() && err != nil {
+			return fmt.Errorf("network %s: subnet %w", name, err)
+		}
+		if err := CheckSubnet6(n.Subnet6); n.Subnet6.IsValid() && err != nil {
+			return fmt.Errorf("network %s: subnet6 %w", name, err)
+		}
 		for _, member := range n.MemberNames() {
-			if m := n.Members[member]; m != nil && m.PubKey != "" && !wgconf.ValidKey(m.PubKey) {
-				return fmt.Errorf("network %s, member %s: pubkey isn't a valid WireGuard public key; correct it, or move the file aside and run \"wglink state rebuild\"", name, member)
+			m := n.Members[member]
+			if m == nil {
+				return fmt.Errorf("network %s, member %s: null instead of a member", name, member)
+			}
+			if err := CheckAddr(n.Subnet, m.IP); m.IP.IsValid() && err != nil {
+				return fmt.Errorf("network %s, member %s: ip %w", name, member, err)
+			}
+			// wglink writes these keys into the member's peers' configs,
+			// so a bad one would end up there; a key with a newline would
+			// add lines of its own.
+			if m.PubKey != "" && !wgconf.ValidKey(m.PubKey) {
+				return fmt.Errorf("network %s, member %s: pubkey isn't a valid WireGuard public key", name, member)
 			}
 		}
 	}
 	return nil
+}
+
+// Prefix lengths a network's subnets can have. wglink.yaml takes IPv4
+// subnets from /8 to /30 and IPv6 ones from /32 to /120, and an automatic
+// IPv6 subnet is a /64. An automatic IPv4 subnet is the size
+// defaults.prefix gives, which can be as short as defaults.pool. /31 and
+// /32 leave no address for a member.
+const (
+	minBits4, maxBits4 = 1, 30
+	minBits6, maxBits6 = 32, 120
+)
+
+// CheckSubnet reports what is wrong with p as a network's IPv4 subnet: it
+// must be an IPv4 network address, with a prefix length from /1 to /30.
+// The error reads after the subnet's name, as in "subnet " + err.
+func CheckSubnet(p netip.Prefix) error {
+	switch {
+	case !p.IsValid():
+		return errors.New("is missing")
+	case !p.Addr().Is4():
+		return fmt.Errorf("%s isn't IPv4", p)
+	case p != p.Masked():
+		return fmt.Errorf("%s has host bits set", p)
+	case p.Bits() < minBits4 || p.Bits() > maxBits4:
+		return fmt.Errorf("%s: prefix length must be between /%d and /%d", p, minBits4, maxBits4)
+	}
+	return nil
+}
+
+// CheckSubnet6 reports what is wrong with p as a network's IPv6 subnet: it
+// must be an IPv6 network address, not an IPv4-mapped one, with a prefix
+// length from /32 to /120, as wglink.yaml takes.
+func CheckSubnet6(p netip.Prefix) error {
+	switch {
+	case !p.IsValid():
+		return errors.New("is missing")
+	case !p.Addr().Is6() || p.Addr().Is4In6():
+		return fmt.Errorf("%s isn't IPv6", p)
+	case p != p.Masked():
+		return fmt.Errorf("%s has host bits set", p)
+	case p.Bits() < minBits6 || p.Bits() > maxBits6:
+		return fmt.Errorf("%s: prefix length must be between /%d and /%d", p, minBits6, maxBits6)
+	}
+	return nil
+}
+
+// CheckAddr reports what is wrong with ip as a member's address in a
+// network whose IPv4 subnet is subnet, which CheckSubnet should accept: it
+// must be an IPv4 address in subnet, other than its network and broadcast
+// addresses. The error reads after "ip ", and never quotes a zone.
+func CheckAddr(subnet netip.Prefix, ip netip.Addr) error {
+	switch {
+	case !ip.IsValid():
+		return errors.New("is missing")
+	case ip.Zone() != "":
+		// Only IPv6 addresses have one, and it can be any text.
+		return errors.New("has a zone")
+	case !ip.Is4():
+		return fmt.Errorf("%s isn't IPv4", ip)
+	case !subnet.IsValid():
+		return fmt.Errorf("%s is set, but the network has no subnet", ip)
+	case !subnet.Contains(ip):
+		return fmt.Errorf("%s is outside subnet %s", ip, subnet)
+	case ip == subnet.Masked().Addr() || ip == lastAddr(subnet):
+		return fmt.Errorf("%s is the network or broadcast address of %s", ip, subnet)
+	}
+	return nil
+}
+
+// lastAddr returns the highest address in an IPv4 prefix.
+func lastAddr(p netip.Prefix) netip.Addr {
+	b := p.Masked().Addr().As4()
+	v := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+	v |= 1<<(32-p.Bits()) - 1
+	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
 }
 
 // Save writes the state to dir atomically.

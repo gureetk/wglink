@@ -89,7 +89,8 @@ tests fail if a preshared key shows up in any script's output.</li>
 nothing before or after. That goes for keys from nodes, from the state
 file, from peers' configs during <code>state rebuild</code> and from <code>wglink.yaml</code>. A
 bad key from a node is a plan problem, and a bad key in the state file
-stops wglink with an error naming the network and member. Two members of a
+stops wglink with an error naming the network and member, as does any
+other value in it that wglink never records. Two members of a
 network with the same key are a plan problem too: <code>apply</code> and <code>export</code>
 refuse until one of them gets a new key. The last check before a config
 goes to a node refuses anything that isn't exactly what wglink renders.</li>

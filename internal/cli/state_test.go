@@ -69,3 +69,54 @@ func TestStateRebuildKeyFromPeers(t *testing.T) {
 		t.Errorf("rebuild printed the bad key:\n%s", out)
 	}
 }
+
+// TestBadStateFile (CF-09): a state file with a value wglink never records
+// stops every command that reads it, with an error naming the network and
+// member and saying how to recover. Before, a null member, or an address
+// without a subnet, made plan and `net show` panic.
+func TestBadStateFile(t *testing.T) {
+	dir, _ := fakeLab(t)
+	wg(t, dir, "connect", "pve1", "nas", "--name", "lab")
+	path := filepath.Join(dir, "wglink.state.json")
+	for _, c := range []struct{ name, networks, want string }{
+		{"null member", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": null}}`, "network lab, member pve1: null"},
+		{"address without a subnet", `"lab": {"members": {"pve1": {"ip": "10.99.0.1"}}}`, "network lab, member pve1: ip 10.99.0.1 is set, but the network has no subnet"},
+		{"IPv6 subnet", `"lab": {"subnet": "fd00:1:2::/64", "members": {}}`, "network lab: subnet fd00:1:2::/64 isn't IPv4"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(`{"version": 1, "networks": {`+c.networks+`}}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"plan"}, {"net", "show", "lab"}, {"net", "list"}, {"status"}, {"state", "rebuild"}} {
+				wgErr(t, dir, c.want, args...)
+				wgErr(t, dir, `move the file aside and run "wglink state rebuild"`, args...)
+			}
+		})
+	}
+}
+
+// TestStateRebuildUnusableConfigs (CF-09): rebuild says why it didn't use a
+// member's config, even when that leaves the network set up on no member.
+func TestStateRebuildUnusableConfigs(t *testing.T) {
+	dir, fakes := fakeLab(t)
+	wg(t, dir, "connect", "pve1", "nas", "--name", "lab", "--ipv6")
+	wg(t, dir, "apply", "--yes")
+	for _, name := range []string{"pve1", "nas"} {
+		conf, _ := os.ReadFile(filepath.Join(fakes[name].Dir, "wg-lab.conf"))
+		ipv6Only := regexp.MustCompile(`(?m)^Address = \S+, (\S+)$`).ReplaceAllString(string(conf), "Address = $1")
+		if ipv6Only == string(conf) {
+			t.Fatalf("no Address line with two addresses on %s", name)
+		}
+		fakes[name].WriteFile("wg-lab.conf", ipv6Only)
+	}
+	out := wg(t, dir, "state", "rebuild")
+	for _, want := range []string{
+		`network lab   wg-lab   not set up on any member`,
+		`problem: pve1's wg-lab config has no IPv4 Address, so rebuild didn't use it`,
+		`problem: nas's wg-lab config has no IPv4 Address, so rebuild didn't use it`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rebuild lacks %s:\n%s", want, out)
+		}
+	}
+}

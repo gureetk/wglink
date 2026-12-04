@@ -64,8 +64,13 @@ type Assigned struct {
 	Addrs6  map[string]netip.Addr
 }
 
-// Resolve assigns every network a subnet, a port and member addresses.
+// Resolve assigns every network a subnet, a port and member addresses. It
+// returns an error, never panics, for input of the wrong address family,
+// such as an IPv6 subnet recorded as a network's IPv4 one.
 func Resolve(req Request) (map[string]*Assigned, error) {
+	if !req.Pool.Addr().Is4() || req.Pool != req.Pool.Masked() || req.Prefix > 32 {
+		return nil, fmt.Errorf("pool %s and prefix /%d must be an IPv4 network address and a length up to /32", req.Pool, req.Prefix)
+	}
 	r := &resolver{req: req, out: map[string]*Assigned{}}
 	nets := append([]Net(nil), req.Networks...)
 	sort.Slice(nets, func(i, j int) bool { return nets[i].Name < nets[j].Name })
@@ -141,6 +146,10 @@ func (r *resolver) fail(n Net, format string, args ...any) {
 
 // claimSubnet takes a fixed or recorded subnet after checking for clashes.
 func (r *resolver) claimSubnet(n Net, p netip.Prefix, hint string) {
+	if !p.Addr().Is4() {
+		r.fail(n, "subnet %s isn't IPv4%s", p, hint)
+		return
+	}
 	ok := true
 	for _, m := range n.Members {
 		seen := map[netip.Prefix]bool{}
@@ -322,6 +331,8 @@ func usable(p netip.Prefix, ip netip.Addr) bool {
 	return ip != p.Addr() && u32(ip) != last
 }
 
+// u32 is a as a number. a must be IPv4: Resolve and Addr6 check what they
+// are given before they get here.
 func u32(a netip.Addr) uint32 {
 	b := a.As4()
 	return uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
@@ -333,6 +344,10 @@ func addr4(v uint32) netip.Addr {
 
 // claimSubnet6 takes a fixed or recorded IPv6 subnet after checking for clashes.
 func (r *resolver) claimSubnet6(n Net, p netip.Prefix, hint string) {
+	if !is6(p.Addr()) {
+		r.fail(n, "IPv6 subnet %s isn't IPv6%s", p, hint)
+		return
+	}
 	if clash := r.clash6(n, p); clash != "" {
 		r.fail(n, "IPv6 subnet %s overlaps %s%s", p, clash, hint)
 		return
@@ -394,9 +409,14 @@ func (r *resolver) assignAddrs6(n Net) {
 	}
 }
 
-// Addr6 is the address in subnet6 with ip's host number in subnet.
+// Addr6 is the address in subnet6 with ip's host number in subnet. It
+// returns false if subnet6 can't hold that number, or if subnet and ip
+// aren't an IPv4 subnet and an address in it, or subnet6 isn't IPv6.
 func Addr6(subnet, subnet6 netip.Prefix, ip netip.Addr) (netip.Addr, bool) {
-	host := u32(ip) - u32(subnet.Addr())
+	if !subnet.Addr().Is4() || !ip.Is4() || !subnet.Contains(ip) || !is6(subnet6.Addr()) {
+		return netip.Addr{}, false
+	}
+	host := u32(ip) - u32(subnet.Masked().Addr())
 	if bits := 128 - subnet6.Bits(); bits < 32 && host>>bits != 0 {
 		return netip.Addr{}, false
 	}
@@ -406,3 +426,7 @@ func Addr6(subnet, subnet6 netip.Prefix, ip netip.Addr) (netip.Addr, bool) {
 	}
 	return netip.AddrFrom16(b), true
 }
+
+// is6 reports whether a is an IPv6 address, and not an IPv4-mapped one,
+// which would give members IPv4 addresses in IPv6 clothing.
+func is6(a netip.Addr) bool { return a.Is6() && !a.Is4In6() }

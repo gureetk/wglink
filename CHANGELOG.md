@@ -48,6 +48,17 @@ Notable changes to wglink. The format follows
   and `status --local --json` printed preshared keys. Every line of a dump
   is also checked for the fields `wg` prints for one interface; a line
   without them is neither passed on nor read.
+- `wglink.state.json` is checked for values wglink never records: a `null`
+  network or member, an IPv4 subnet that isn't an IPv4 network address from
+  /1 to /30, an IPv6 subnet that isn't an IPv6 network address from /32 to
+  /120, and a member address outside its network's subnet, at its network or
+  broadcast address, or with a zone. Such a file stops wglink with an error
+  naming the network and member, which says to correct the file or move it
+  aside and run `wglink state rebuild`. Before, these values were read as
+  they were: a `null` entry or an IPv6 subnet in the IPv4 field made `plan`
+  and `apply` crash, a `null` network or an address without a subnet made
+  `status` and `net show` crash too, and an IPv4 subnet in the IPv6 field
+  gave members IPv4 addresses as their IPv6 ones.
 
 ### Changed
 
@@ -67,6 +78,17 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- `state rebuild` takes a member's IPv4 and IPv6 addresses from its config
+  by family. It used to take the first address as the IPv4 one, so a config
+  that listed the IPv6 address first, by hand or from a compromised node,
+  saved an IPv6 subnet as the network's IPv4 subnet, and every `plan` after
+  that crashed. Rebuild now leaves out a config whose IPv4 address can't
+  give a network's subnet, or an IPv6 subnet that can't be one, and says
+  why; a member whose own config it leaves out is taken from its peers'
+  configs. An address that can't be a member's, such as one outside the
+  network's subnet, isn't recorded, and the next `apply` gives that member
+  another. Its problems are shown even when no member's config could be
+  used.
 - Hubs start on Ubuntu 26.04. AppArmor confines wg-quick there, and the
   `PostUp` hook that turned on a hub's forwarding can't write to
   `/proc/sys`, so wg-quick deleted the interface again: when `apply`

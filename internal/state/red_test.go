@@ -5,13 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/gureetk/wglink/internal/knownfail"
 )
 
-// Tests for CF-01 (keys in the state file must be valid keys) and red tests
-// for CF-09 (state values are type-checked but not sanity-checked), which
-// run under knownfail until Stage 1 validates the rest of the file on load.
+// Tests for CF-01 (keys in the state file must be valid keys) and CF-09
+// (state values must be sane, not only of the right type).
 
 // goodKey is a real, canonically encoded public key.
 const goodKey = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
@@ -81,35 +78,69 @@ func TestLoadRejectsBadKeys(t *testing.T) {
 
 // TestLoadRejectsBadValues: a null entry becomes a nil pointer that Load,
 // Addrs and NodeName dereference, and an IPv6 subnet in the IPv4 field
-// makes the allocator panic later.
+// makes the allocator panic later. Load must refuse each value wglink
+// never records, naming the network (and member) and how to recover.
+//
+// The zone cases can't be isolated from "not IPv4": state has only an IPv4
+// "ip" field, and only IPv6 addresses take a zone. They are told apart by
+// the message, which must not quote the zone, as it can be any text.
 func TestLoadRejectsBadValues(t *testing.T) {
-	for _, c := range []struct{ name, networks string }{
-		{"null network", `"lab": null`},
-		{"null member", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": null}}`},
-		{"IPv6 subnet in the IPv4 field", `"lab": {"subnet": "fd00:1:2::/64", "members": {"pve1": {"ip": "fd00:1:2::1"}}}`},
-		{"IPv4 subnet in the IPv6 field", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "10.98.0.0/24", "members": {"pve1": {"ip": "10.99.0.1"}}}`},
-		{"member outside the subnet", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "10.98.0.1"}}}`},
-		{"member address with a zone", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "fd00:1:2::/64", "members": {"pve1": {"ip": "fe80::1%eth0"}}}`},
+	for _, c := range []struct{ name, networks, where string }{
+		{"null network", `"lab": null`, "network lab:"},
+		{"null member", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": null}}`, "network lab, member pve1:"},
+		{"IPv6 subnet in the IPv4 field", `"lab": {"subnet": "fd00:1:2::/64", "members": {"pve1": {"ip": "fd00:1:2::1"}}}`, "network lab:"},
+		{"IPv4-mapped subnet in the IPv4 field", `"lab": {"subnet": "::ffff:10.99.0.0/120", "members": {}}`, "network lab:"},
+		{"short IPv6 subnet in the IPv4 field", `"lab": {"subnet": "fd00::/24", "members": {}}`, "network lab: subnet fd00::/24 isn't IPv4"},
+		{"IPv4 subnet in the IPv6 field", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "10.98.0.0/24", "members": {"pve1": {"ip": "10.99.0.1"}}}`, "network lab:"},
+		{"IPv4-mapped subnet in the IPv6 field", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "::ffff:10.98.0.0/120", "members": {}}`, "network lab:"},
+		{"subnet with host bits", `"lab": {"subnet": "10.99.0.5/24", "members": {"pve1": {"ip": "10.99.0.6"}}}`, "network lab:"},
+		{"IPv6 subnet with host bits", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "fd00:1:2::1/64", "members": {}}`, "network lab:"},
+		{"/31 subnet", `"lab": {"subnet": "10.99.0.0/31", "members": {}}`, "network lab:"},
+		{"/32 subnet", `"lab": {"subnet": "10.99.0.1/32", "members": {"pve1": {"ip": "10.99.0.1"}}}`, "network lab:"},
+		{"/0 subnet", `"lab": {"subnet": "0.0.0.0/0", "members": {}}`, "network lab:"},
+		{"/124 IPv6 subnet", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "fd00:1:2::/124", "members": {}}`, "network lab:"},
+		{"/16 IPv6 subnet", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "fd00::/16", "members": {}}`, "network lab:"},
+		{"member outside the subnet", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "10.98.0.1"}}}`, "network lab, member pve1:"},
+		{"member at the network address", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "10.99.0.0"}}}`, "network lab, member pve1:"},
+		{"member at the broadcast address", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "10.99.0.255"}}}`, "network lab, member pve1:"},
+		{"member address without a subnet", `"lab": {"members": {"pve1": {"ip": "10.99.0.1"}}}`, "network lab, member pve1:"},
+		{"IPv4-mapped member address", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "::ffff:10.99.0.1"}}}`, "network lab, member pve1: ip ::ffff:10.99.0.1 isn't IPv4"},
+		{"member address with a zone", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "fd00:1:2::/64", "members": {"pve1": {"ip": "fe80::1%eth0"}}}`, "network lab, member pve1: ip has a zone"},
+		{"member address with a hostile zone", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "fe80::1%\u001b]0;owned\u0007"}}}`, "network lab, member pve1: ip has a zone"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			// Today Load accepts each one, and a null entry then panics
-			// in Addrs or NodeName.
-			want := knownfail.Message("Load accepted").OrPanic("invalid memory address or nil pointer dereference")
-			knownfail.Run(t, "CF-09", 1, want, func(t testing.TB) {
-				st, err := loadJSON(t, c.networks)
-				if err == nil {
-					t.Errorf("Load accepted %s", c.networks)
-					// What later code does with it.
-					for _, n := range st.Networks {
-						n.Addrs()
-						n.NodeName(goodKey)
-					}
+			st, err := loadJSON(t, c.networks)
+			if err == nil {
+				t.Errorf("Load accepted %s", c.networks)
+				// What later code does with it.
+				for _, n := range st.Networks {
+					n.Addrs()
+					n.NodeName(goodKey)
 				}
-			})
+				return
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, c.where) || !strings.Contains(msg, `run "wglink state rebuild"`) {
+				t.Errorf("Load's error should name %q and say how to recover: %v", c.where, err)
+			}
+			if strings.Contains(msg, "eth0") || strings.Contains(msg, "owned") {
+				t.Errorf("Load's error quotes a zone: %q", msg)
+			}
 		})
 	}
-	// Control: a sane network loads.
-	if _, err := loadJSON(t, lab(`"`+goodKey+`"`)); err != nil {
-		t.Errorf("a sane network: %v", err)
+	// Controls: sane networks load, including the edges of what wglink
+	// can record, a network without a subnet yet, and a member without an
+	// address yet (apply records a new member's key before its address).
+	for _, networks := range []string{
+		lab(`"` + goodKey + `"`),
+		`"lab": {"subnet": "10.99.0.0/30", "subnet6": "fd00:1:2::/120", "members": {"pve1": {"ip": "10.99.0.1"}, "nas": {"ip": "10.99.0.2"}}}`,
+		`"lab": {"subnet": "10.0.0.0/8", "subnet6": "fd00::/32", "members": {"pve1": {"ip": "10.255.255.254"}}}`,
+		`"lab": {"subnet": "0.0.0.0/1", "members": {}}`,
+		`"lab": {"members": {"pve1": {"pubkey": "` + goodKey + `"}}}`,
+		`"lab": {"subnet": "10.99.0.0/24", "members": null}`,
+	} {
+		if _, err := loadJSON(t, networks); err != nil {
+			t.Errorf("a sane network: %v\n%s", err, networks)
+		}
 	}
 }
