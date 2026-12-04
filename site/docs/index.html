@@ -73,7 +73,8 @@ with <code>wglink apply</code>, and check each tunnel with <code>wglink status</
 <p>wglink is one static binary with no agent, no coordination server and no
 account. It reaches machines the way you already do: SSH, local commands,
 <code>docker exec</code>, and Proxmox containers and VMs. What it leaves behind are
-ordinary <code>wg-quick</code> configs that keep working without it. Private keys are
+ordinary <code>wg-quick</code> configs that keep working without it, and for a hub
+under systemd, a drop-in that turns on its forwarding. Private keys are
 made on the machines that use them and never leave.</p>
 <pre><code class="language-sh">wglink connect pve1 nas pi --name lab
 wglink apply

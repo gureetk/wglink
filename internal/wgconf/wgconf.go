@@ -27,8 +27,19 @@ type Interface struct {
 	ListenPort uint16
 	MTU        int
 	Forward    bool // pass traffic between peers, as a hub does
-	Peers      []Peer
+	// ForwardHooks has wg-quick turn forwarding on, with ForwardHook and
+	// Forward6Hook, for configs that are loaded without wglink (exports).
+	// Otherwise a hub's config holds HubLine and the node turns forwarding
+	// on outside wg-quick. Configs written by wglink 0.4 and earlier parse
+	// with it set.
+	ForwardHooks bool
+	Peers        []Peer
 }
+
+// HubLine marks a hub's config. wg-quick ignores it. Where AppArmor confines
+// wg-quick, as on Ubuntu 26.04, its hooks can't write to /proc/sys, so the
+// node turns forwarding on itself (see the node package's write script).
+const HubLine = "# Hub: wglink turns on forwarding for this interface, outside wg-quick."
 
 // ForwardHook turns on IPv4 forwarding for the interface alone when it comes
 // up, so a hub can pass traffic between its peers.
@@ -65,11 +76,14 @@ func Render(i Interface) []byte {
 	if i.MTU != 0 {
 		fmt.Fprintf(&b, "MTU = %d\n", i.MTU)
 	}
-	if i.Forward {
+	switch {
+	case i.Forward && i.ForwardHooks:
 		fmt.Fprintf(&b, "PostUp = %s\n", ForwardHook)
-		if slices.ContainsFunc(i.Addresses, func(p netip.Prefix) bool { return p.Addr().Is6() }) {
+		if i.HasIPv6() {
 			fmt.Fprintf(&b, "PostUp = %s\n", Forward6Hook)
 		}
+	case i.Forward:
+		fmt.Fprintln(&b, HubLine)
 	}
 	peers := slices.Clone(i.Peers)
 	slices.SortFunc(peers, func(a, b Peer) int { return strings.Compare(a.Name, b.Name) })
@@ -90,6 +104,11 @@ func Render(i Interface) []byte {
 		}
 	}
 	return b.Bytes()
+}
+
+// HasIPv6 reports whether the interface has an IPv6 address.
+func (i Interface) HasIPv6() bool {
+	return slices.ContainsFunc(i.Addresses, func(p netip.Prefix) bool { return p.Addr().Is6() })
 }
 
 func joinPrefixes(ps []netip.Prefix) string {
@@ -140,6 +159,9 @@ func Parse(text []byte) (Interface, error) {
 		case line == "":
 			continue
 		case strings.HasPrefix(line, "#"):
+			if section == "interface" && line == HubLine {
+				i.Forward = true
+			}
 			if peer != nil && peer.Name == "" && peer.PublicKey == "" {
 				peer.Name = strings.TrimSpace(strings.TrimPrefix(line, "#"))
 			}
@@ -193,7 +215,7 @@ func (i *Interface) set(key, val string) error {
 		return err
 	case "postup":
 		if val == ForwardHook {
-			i.Forward = true
+			i.Forward, i.ForwardHooks = true, true
 		}
 	}
 	return nil // other wg-quick keys don't affect wglink

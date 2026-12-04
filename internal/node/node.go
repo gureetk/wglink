@@ -26,6 +26,13 @@ var scripts embed.FS
 // DefaultDir is where wg-quick looks for configs.
 const DefaultDir = "/etc/wireguard"
 
+// Where scripts find per-interface sysctls and put drop-ins for systemd
+// units. Only tests' fake nodes point them elsewhere.
+const (
+	sysctlDir = "/proc/sys"
+	unitDir   = "/etc/systemd/system"
+)
+
 // Node runs scripts on one machine.
 type Node struct {
 	Runner  runner.Runner
@@ -48,7 +55,7 @@ func (n Node) run(ctx context.Context, name string, vars map[string]string) ([]b
 	if service == "" {
 		service = "auto"
 	}
-	all := map[string]string{"WG_DIR": dir, "WG_SERVICE": service}
+	all := map[string]string{"WG_DIR": dir, "WG_SERVICE": service, "WG_SYSCTL": sysctlDir, "WG_UNITS": unitDir}
 	for k, v := range vars {
 		all[k] = v
 	}
@@ -179,6 +186,18 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 			return nil, fmt.Errorf("config for %s: invalid peer name %q", w.Iface, peer)
 		}
 	}
+	// A hub's interface forwards: the node turns it on outside wg-quick.
+	i, err := wgconf.Parse(w.Config)
+	if err != nil {
+		return nil, fmt.Errorf("config for %s: %w", w.Iface, err)
+	}
+	forward := ""
+	if i.Forward && !i.ForwardHooks {
+		forward = "ipv4"
+		if i.HasIPv6() {
+			forward += " ipv6"
+		}
+	}
 	mode := "restart"
 	if w.Mode == wgconf.Live {
 		mode = "live"
@@ -189,7 +208,7 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 	}
 	out, err := n.run(ctx, "write", map[string]string{
 		"WG_IFACE": w.Iface, "WG_CONFIG": string(w.Config), "WG_MODE": mode, "WG_ADOPT": adopt,
-		"WG_REVERT": strconv.Itoa(int(w.Revert.Seconds())),
+		"WG_REVERT": strconv.Itoa(int(w.Revert.Seconds())), "WG_FORWARD": forward,
 	})
 	if err != nil {
 		return nil, err

@@ -69,7 +69,7 @@
 <h1>Removing nodes and networks</h1>
 <p><code>apply</code> also takes away what <code>wglink.yaml</code> no longer has. On each node it
 stops the interfaces that wglink wrote and that aren't wanted any more, and
-deletes their configs and keys:</p>
+deletes their configs and keys, and a hub's drop-in:</p>
 <pre><code class="language-sh">wglink net leave lab pi    # pi loses wg-lab, and the others drop it as a peer
 wglink net rm road         # every member loses wg-road
 wglink apply

@@ -73,9 +73,25 @@ helps when only one machine can be reached from everywhere, such as a VPS,
 or for laptops and phones on the road:</p>
 <pre><code class="language-sh">wglink connect vps laptop phone --name road --hub vps
 </code></pre>
-<p>Spokes send the whole network's traffic to the hub. The hub turns on
-forwarding for its WireGuard interface alone when that comes up, through a
-<code>PostUp</code> line in its config, so nothing else on the machine changes.</p>
+<p>Spokes send the whole network's traffic to the hub, which forwards for its
+WireGuard interface alone, so nothing else on the machine changes. wglink
+turns that forwarding on outside wg-quick, because on Ubuntu 26.04 AppArmor
+confines wg-quick and its <code>PostUp</code> hooks can't:</p>
+<ul>
+<li>each time wglink starts or restarts the interface;</li>
+<li>under systemd, each time <code>wg-quick@IFACE</code> starts, at boot too, through a
+drop-in that wglink adds,
+<code>/etc/systemd/system/wg-quick@IFACE.service.d/wglink-forwarding.conf</code>, and
+removes with the interface or when the node stops being the hub.</li>
+</ul>
+<p>On a node without systemd, if you bring the interface up yourself with
+<code>wg-quick</code>, turn forwarding on too, as in
+<code>sysctl -w net.ipv4.conf.wg-road.forwarding=1</code>. A manual hub's exported
+config still turns it on with <code>PostUp</code> lines, since wglink can't run
+anything there.</p>
+<p>Hubs set up by wglink 0.4 or earlier have those <code>PostUp</code> lines. For them,
+<code>plan</code> shows &quot;forwarding set outside wg-quick&quot;, and <code>apply</code> moves them over
+live, without restarting the tunnel.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="phones.html"><span>Previous</span>Phones and other devices</a>

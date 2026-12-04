@@ -53,8 +53,174 @@ func TestScripts(t *testing.T) {
 			t.Run("probe", func(t *testing.T) { testProbe(t, shell) })
 			t.Run("status", func(t *testing.T) { testStatus(t, shell) })
 			t.Run("revert", func(t *testing.T) { testRevert(t, shell) })
+			t.Run("hub", func(t *testing.T) { testHub(t, shell) })
 		})
 	}
+}
+
+// renderedHub is rendered(false) for a hub, with an IPv6 address if asked.
+func renderedHub(ipv6 bool) []byte {
+	i, _ := wgconf.Parse(rendered(false))
+	i.Forward = true
+	if ipv6 {
+		i.Addresses = append(i.Addresses, netip.MustParsePrefix("fd00::1/64"))
+	}
+	return wgconf.Render(i)
+}
+
+// TestHubWhereAppArmorConfinesWgQuick is Ubuntu 26.04: wg-quick runs its
+// hooks under an AppArmor profile that can't write to /proc/sys, and
+// deletes the interface when a hook fails. A hub must still come up, with
+// forwarding on, with and without systemd.
+func TestHubWhereAppArmorConfinesWgQuick(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		for _, service := range []string{"systemd", "none"} {
+			t.Run(name+"/"+service, func(t *testing.T) {
+				nodetest.NeedStubbedIP(t, shell)
+				e := setup(t, shell, service)
+				e.WriteStub("confined", "")
+				e.n.EnsureKey(ctx, "wg-lab")
+				if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: renderedHub(false), Mode: wgconf.Restart}); err != nil {
+					t.Fatal(err)
+				}
+				if got := e.Forwarding("wg-lab", "ipv4"); got != "1" {
+					t.Errorf("forwarding = %q", got)
+				}
+				if service == "systemd" {
+					// As at boot: systemd starts the unit without wglink.
+					e.Systemctl("restart", "wg-quick@wg-lab")
+					if got := e.Forwarding("wg-lab", "ipv4"); got != "1" {
+						t.Errorf("forwarding after systemd restarted the unit = %q", got)
+					}
+				}
+			})
+		}
+	}
+}
+
+// testHub follows a hub's drop-in for wg-quick@IFACE through writes, the
+// undo timer and removal, and a hub without systemd.
+func testHub(t *testing.T, shell []string) {
+	nodetest.NeedStubbedIP(t, shell)
+	e := setup(t, shell, "systemd")
+	e.n.EnsureKey(ctx, "wg-lab")
+	hub, hub6, spoke := renderedHub(false), renderedHub(true), rendered(false)
+	write := func(e *env, iface string, config []byte, revert time.Duration) {
+		t.Helper()
+		if _, err := e.n.Write(ctx, Write{Iface: iface, Config: config, Mode: wgconf.Restart, Revert: revert}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forwarding := func(e *env, want4, want6 string) {
+		t.Helper()
+		if got4, got6 := e.Forwarding("wg-lab", "ipv4"), e.Forwarding("wg-lab", "ipv6"); got4 != want4 || got6 != want6 {
+			t.Errorf("forwarding %q, IPv6 %q; want %q, %q", got4, got6, want4, want6)
+		}
+	}
+	dir := filepath.Join(e.Units, "wg-quick@wg-lab.service.d")
+	conf := func() string { b, _ := os.ReadFile(filepath.Join(e.Dir, "wg-lab.conf")); return string(b) }
+
+	// A hub forwards, and systemd turns that on again each time the unit starts.
+	write(e, "wg-lab", hub6, 0)
+	forwarding(e, "1", "1")
+	v4 := filepath.Join(e.Sysctl, "net/ipv4/conf/wg-lab/forwarding")
+	v6 := filepath.Join(e.Sysctl, "net/ipv6/conf/wg-lab/force_forwarding")
+	withV6 := e.DropIn("wg-lab")
+	for _, want := range []string{
+		"\n[Service]\n",
+		"\nExecStartPost=-/bin/sh -c 'echo 1 > " + v4 + "'\n",
+		"\nExecStartPost=-/bin/sh -c 'if [ -e " + v6 + " ]; then echo 1 > " + v6 + "; fi'\n",
+	} {
+		if !strings.Contains(withV6, want) {
+			t.Errorf("drop-in lacks %q:\n%s", want, withV6)
+		}
+	}
+	if log := e.Log(); !strings.Contains(log, "systemctl daemon-reload\nsystemctl enable --quiet wg-quick@wg-lab\nsystemctl restart wg-quick@wg-lab\n") {
+		t.Errorf("systemd didn't load the drop-in before the restart:\n%s", log)
+	}
+	if strings.Contains(conf(), "PostUp") {
+		t.Errorf("config:\n%s", conf())
+	}
+	e.Systemctl("restart", "wg-quick@wg-lab")
+	forwarding(e, "1", "1")
+
+	// Unconfirmed changes put the drop-in back along with the config: one
+	// without IPv6, then one that is no hub at all.
+	before := conf()
+	write(e, "wg-lab", hub, time.Minute)
+	if d := e.DropIn("wg-lab"); d == "" || strings.Contains(d, "ipv6") {
+		t.Errorf("drop-in for IPv4 only:\n%s", d)
+	}
+	e.FireRevert("wg-lab")
+	if e.DropIn("wg-lab") != withV6 || conf() != before {
+		t.Errorf("after the undo, drop-in:\n%s\nconfig:\n%s", e.DropIn("wg-lab"), conf())
+	}
+	forwarding(e, "1", "1")
+	write(e, "wg-lab", spoke, time.Minute)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("a spoke kept the drop-in's directory: %v", err)
+	}
+	forwarding(e, "0", "0")
+	e.FireRevert("wg-lab")
+	if e.DropIn("wg-lab") != withV6 || conf() != before {
+		t.Errorf("after the undo, drop-in:\n%s\nconfig:\n%s", e.DropIn("wg-lab"), conf())
+	}
+	forwarding(e, "1", "1")
+
+	// And a hub's drop-in goes again when a change that made it one is undone.
+	write(e, "wg-lab", spoke, 0)
+	write(e, "wg-lab", hub, time.Minute)
+	e.FireRevert("wg-lab")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) || e.Forwarding("wg-lab", "ipv4") != "0" {
+		t.Errorf("after undoing the change to a hub: %v, forwarding %q", err, e.Forwarding("wg-lab", "ipv4"))
+	}
+
+	// A confirmed change keeps it; removing the interface removes it.
+	write(e, "wg-lab", hub, time.Minute)
+	if err := e.n.Confirm(ctx, "wg-lab"); err != nil {
+		t.Fatal(err)
+	}
+	if e.DropIn("wg-lab") == "" {
+		t.Error("confirming removed the drop-in")
+	}
+	if err := e.n.Remove(ctx, "wg-lab"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) || !strings.HasSuffix(e.Log(), "systemctl daemon-reload\n") {
+		t.Errorf("after removing the hub: %v\n%s", err, e.Log())
+	}
+
+	// A new hub that isn't confirmed is taken down, drop-in and all.
+	e.n.EnsureKey(ctx, "wg-new")
+	write(e, "wg-new", hub, 30*time.Second)
+	e.FireRevert("wg-new")
+	if entries, _ := os.ReadDir(e.Units); len(entries) != 0 {
+		t.Errorf("left in the unit directory: %v", entries)
+	}
+
+	// Without systemd, the write turns forwarding on each time it starts
+	// the interface, and leaves systemd's units alone.
+	none := setup(t, shell, "none")
+	none.n.EnsureKey(ctx, "wg-lab")
+	write(none, "wg-lab", hub6, 0)
+	forwarding(none, "1", "1")
+	write(none, "wg-lab", hub6, 0)
+	if !strings.HasSuffix(none.Log(), "wg-quick down wg-lab\nwg-quick up wg-lab\n") {
+		t.Errorf("not restarted:\n%s", none.Log())
+	}
+	forwarding(none, "1", "1")
+	if entries, _ := os.ReadDir(none.Units); len(entries) != 0 || strings.Contains(none.Log(), "systemctl") {
+		t.Errorf("used systemd: %v\n%s", entries, none.Log())
+	}
+	// A kernel without per-interface IPv6 forwarding is fine.
+	none.SetDown("wg-lab")
+	os.Remove(filepath.Join(none.Sysctl, "net/ipv6/conf/wg-lab/force_forwarding"))
+	none.SetUp("wg-lab", false)
+	os.Remove(filepath.Join(none.Sysctl, "net/ipv6/conf/wg-lab/force_forwarding"))
+	if _, err := none.n.Write(ctx, Write{Iface: "wg-lab", Config: hub6, Mode: wgconf.Live}); err != nil {
+		t.Fatal(err)
+	}
+	forwarding(none, "1", "")
 }
 
 func testKey(t *testing.T, shell []string) {

@@ -201,11 +201,14 @@ func TestCompare(t *testing.T) {
 func TestForwarding(t *testing.T) {
 	hub := Interface{Network: "lab", Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.1/24")}, Forward: true}
 	text := Render(hub)
-	if !strings.Contains(string(text), "\nPostUp = echo 1 > /proc/sys/net/ipv4/conf/%i/forwarding\n") {
+	// A hub is marked, and the node turns forwarding on: no hook for
+	// wg-quick, whose hooks may run under an AppArmor profile that can't
+	// write to /proc/sys.
+	if !strings.Contains(string(text), "\n"+HubLine+"\n") || strings.Contains(string(text), "PostUp") {
 		t.Fatalf("rendered:\n%s", text)
 	}
 	back, err := Parse(text)
-	if err != nil || !back.Forward {
+	if err != nil || !back.Forward || back.ForwardHooks {
 		t.Fatalf("parsed back: %+v, %v", back, err)
 	}
 	spoke := hub
@@ -213,17 +216,37 @@ func TestForwarding(t *testing.T) {
 	if c, why := Compare(spoke, hub); c != Restart || strings.Join(why, ",") != "forwarding on" {
 		t.Errorf("compare = %v %v", c, why)
 	}
-	// With IPv6, a second hook covers it where the kernel can.
 	hub.Addresses = append(hub.Addresses, netip.MustParsePrefix("fd00::1/64"))
 	text = Render(hub)
-	if !strings.Contains(string(text), "\nPostUp = "+Forward6Hook+"\n") {
+	if strings.Count(string(text), HubLine) != 1 || strings.Contains(string(text), "PostUp") {
 		t.Fatalf("rendered:\n%s", text)
 	}
 	if back, _ := Parse(text); !back.Forward || Hash(Render(back)) != Hash(text) {
 		t.Errorf("parsed back: %+v", back)
 	}
-	// Someone else's PostUp isn't wglink's forwarding hook.
-	other, _ := Parse([]byte("[Interface]\nAddress = 10.99.0.1/24\nPostUp = iptables -A FORWARD -i %i -j ACCEPT\n"))
+
+	// With hooks, for exports, wg-quick turns it on, as configs from
+	// wglink 0.4 and earlier did for every hub.
+	hub.ForwardHooks = true
+	text = Render(hub)
+	if !strings.Contains(string(text), "\nPostUp = "+ForwardHook+"\nPostUp = "+Forward6Hook+"\n") || strings.Contains(string(text), HubLine) {
+		t.Fatalf("rendered with hooks:\n%s", text)
+	}
+	old, err := Parse([]byte("# Managed by wglink (network lab). Edits here are replaced on the next apply.\n[Interface]\nAddress = 10.99.0.1/24, fd00::1/64\n" +
+		"PostUp = echo 1 > /proc/sys/net/ipv4/conf/%i/forwarding\n" +
+		"PostUp = if [ -e /proc/sys/net/ipv6/conf/%i/force_forwarding ]; then echo 1 > /proc/sys/net/ipv6/conf/%i/force_forwarding; fi\n"))
+	if err != nil || !old.Forward || !old.ForwardHooks || Hash(Render(old)) != Hash(text) {
+		t.Fatalf("a hub from wglink 0.4: %+v, %v", old, err)
+	}
+	// Such a hub moves its forwarding out of wg-quick without a restart.
+	hub.ForwardHooks = false
+	if c, why := Compare(old, hub); c != Live || strings.Join(why, ",") != "forwarding set outside wg-quick" {
+		t.Errorf("compare = %v %v", c, why)
+	}
+
+	// Someone else's PostUp isn't wglink's forwarding hook, and the hub
+	// line counts only in [Interface].
+	other, _ := Parse([]byte("[Interface]\nAddress = 10.99.0.1/24\nPostUp = iptables -A FORWARD -i %i -j ACCEPT\n\n[Peer]\n" + HubLine + "\nPublicKey = x\n"))
 	if other.Forward {
 		t.Error("a different PostUp counted as forwarding")
 	}

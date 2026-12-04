@@ -6,6 +6,18 @@ Notable changes to wglink. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Hubs start on Ubuntu 26.04. AppArmor confines wg-quick there, and the
+  `PostUp` hook that turned on a hub's forwarding can't write to
+  `/proc/sys`, so wg-quick deleted the interface again: when `apply`
+  created or restarted a hub, when the undo timer restarted it, and at
+  boot. wglink now turns forwarding on itself once the interface is up, and
+  under systemd a drop-in for `wg-quick@IFACE` turns it on each time the
+  unit starts. A hub's config marks it with a comment instead, and the next
+  `apply` moves older hubs over live. A manual hub's exported config keeps
+  the `PostUp` lines.
+
 ### Added
 
 - Full docs on the website: every part of the README on its own page, and a

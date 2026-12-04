@@ -54,8 +54,8 @@ func TestIPv6(t *testing.T) {
 	if c := l.conf("nas", "wg-lab"); !strings.Contains(c, "AllowedIPs = 10.99.0.0/24, "+sub.String()+"\n") {
 		t.Errorf("nas:\n%s", c)
 	}
-	if c := l.conf("pve1", "wg-lab"); !strings.Contains(c, "PostUp = "+wgconf.Forward6Hook+"\n") {
-		t.Errorf("pve1:\n%s", c)
+	if c := l.conf("pve1", "wg-lab"); !strings.Contains(c, wgconf.HubLine+"\n") || !strings.Contains(l.fakes["pve1"].DropIn("wg-lab"), "force_forwarding") || l.fakes["pve1"].Forwarding("wg-lab", "ipv6") != "1" {
+		t.Errorf("pve1:\n%s\n%s", c, l.fakes["pve1"].DropIn("wg-lab"))
 	}
 
 	// A rebuilt state keeps the subnet.
