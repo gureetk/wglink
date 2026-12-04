@@ -64,8 +64,14 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
       - name: install busybox
-        # Node scripts are tested under busybox sh too, as on Alpine.
-        run: command -v busybox || { sudo apt-get update -qq && sudo apt-get install -y -qq busybox; }
+        # Node scripts are tested under busybox sh too, as on Alpine. The
+        # runner comes with busybox-static, whose shell runs its own id, date
+        # and ip ahead of PATH, so the fake nodes' stubs can't stand in and
+        # those tests skip; Debian's busybox package replaces it.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox
+          dpkg -S "$(readlink -f "$(command -v busybox)")"
       - name: go test
         run: |
           status=0
@@ -78,10 +84,51 @@ jobs:
           fi
           exit "$status"
 
+  test-busybox:
+    # The tests again with only busybox's applets on the fake nodes' PATH
+    # (sed, awk, grep, coreutils), and busybox's shell for tests that use one
+    # shell, as on a busybox-only node such as Alpine. See internal/nodetest.
+    runs-on: ubuntu-latest
+    env:
+      WGLINK_TEST_USERLAND: busybox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: install busybox
+        # Not busybox-static: see the test job.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox
+          dpkg -S "$(readlink -f "$(command -v busybox)")"
+      - name: go test
+        run: |
+          status=0
+          go test -race -count=1 ./... > test.log 2>&1 || status=$?
+          cat test.log
+          if [ "$status" -ne 0 ]; then
+            msg=$(grep -v -e '^ok ' -e '^?  ' test.log | tail -n 150 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
+            echo "::error title=go test (busybox userland) failed::$msg"
+          fi
+          exit "$status"
+
   integration:
     # Real WireGuard: two nodes in network namespaces, one more over SSH, and
-    # this runner itself through systemd. See test/integration.
-    runs-on: ubuntu-latest
+    # this runner itself through systemd, locally and over SSH. See
+    # test/integration.
+    #
+    # Pinned to Ubuntu 24.04, the image main last passed on. On 26.04
+    # (ubuntu-latest since late November 2026) the AppArmor profiles for wg
+    # and wg-quick deny the hub's forwarding hook (PostUp writing to
+    # /proc/sys/net/ipv4/conf/IFACE/forwarding), and, wherever /run/wireguard
+    # exists, as on every lab node, they deny listing interfaces, which
+    # wg-quick down and the probe's port check need. Details:
+    # ubuntu-26.04-ci.md in the hardening plan's notes (Stage 0.3). Go back
+    # to ubuntu-latest once wglink copes with those profiles.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,15 +148,32 @@ jobs:
           WGLINK_INTEGRATION_HOST: "1"
         run: |
           status=0
-          go test -tags integration -count=1 -v ./test/integration/ > test.log 2>&1 || status=$?
-          cat test.log
+          go test -tags integration -count=1 -json ./test/integration/ > test.json 2> test.err || status=$?
+          # The same text as go test -v prints, with build errors; lines that
+          # aren't JSON are kept.
+          jq -Rj 'fromjson? // {Action: "output", Output: (. + "\n")} | select(.Action == "output" or .Action == "build-output") | .Output' test.json > test.log
+          cat test.log test.err
           if [ "$status" -ne 0 ]; then
-            msg=$(tail -n 150 test.log | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
+            msg=$(cat test.log test.err | tail -n 150 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
             echo "::error title=integration tests failed::$msg"
           fi
           # Show which nodes took part, and any tests skipped, on the run's summary.
           echo "::notice title=integration lab::$(grep -m 1 -o 'addresses: .*' test.log || echo 'no lab started')"
           echo "::notice title=skipped tests::$(grep -o -- '--- SKIP: [^ ]*' test.log | cut -d ' ' -f 3 | paste -sd ' ' - | grep . || echo none)"
+          # This runner has systemd, IPv6 and WGLINK_INTEGRATION_HOST, so every
+          # test can run here: a skip means one stopped running unnoticed,
+          # unless it is a declared known failure (internal/knownfail). Run
+          # locally, the tests that need what a machine lacks still skip.
+          undeclared=$(jq -Rrs '[split("\n")[] | fromjson? | select(.Test != null)]
+            | group_by(.Test)
+            | map(select(any(.[]; .Action == "skip"))
+                | select(any(.[]; (.Output // "") | test("known failure CF-[0-9]+ [(]Stage [0-9]+[)]")) | not)
+                | .[0].Test)
+            | join(" ")' test.json)
+          if [ -n "$undeclared" ]; then
+            echo "::error title=tests skipped in CI::These skipped without a declared known failure: $undeclared"
+            status=1
+          fi
           exit "$status"
 
   packages:
@@ -135,8 +199,14 @@ jobs:
             dpkg -L wglink | grep -qx /usr/share/bash-completion/completions/wglink
             command -v wg && command -v ssh'
       - name: install on Fedora
+        # Upgrade first, as on a maintained system. The image's packages lag
+        # the repositories: in December 2026 its systemd-libs was older than
+        # the systemd that wireguard-tools requires, and dnf then left out the
+        # recommended wireguard-tools without a word (weak dependencies were
+        # on). See ubuntu-26.04-ci.md in the hardening plan's notes.
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -ec '
+            dnf upgrade -y -q
             dnf install -y -q /dist/wglink-0.0.0-1.x86_64.rpm
             wglink version
             rpm -ql wglink | grep -qx /usr/share/zsh/site-functions/_wglink
