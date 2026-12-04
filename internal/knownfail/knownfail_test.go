@@ -127,6 +127,7 @@ func TestRun(t *testing.T) {
 // TestCleanupReportsReachTheTest: a leak check that runs as a cleanup, once
 // the marked check has returned, fails the real test.
 func TestCleanupReportsReachTheTest(t *testing.T) {
+	t.Setenv(Env, "")
 	o := &outcome{TB: t}
 	done := make(chan struct{})
 	go func() {

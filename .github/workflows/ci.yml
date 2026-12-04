@@ -149,8 +149,9 @@ jobs:
         run: |
           status=0
           go test -tags integration -count=1 -json ./test/integration/ > test.json 2> test.err || status=$?
-          # The same text as go test -v prints; lines that aren't JSON are kept.
-          jq -Rj 'fromjson? // {Action: "output", Output: (. + "\n")} | select(.Action == "output") | .Output' test.json > test.log
+          # The same text as go test -v prints, with build errors; lines that
+          # aren't JSON are kept.
+          jq -Rj 'fromjson? // {Action: "output", Output: (. + "\n")} | select(.Action == "output" or .Action == "build-output") | .Output' test.json > test.log
           cat test.log test.err
           if [ "$status" -ne 0 ]; then
             msg=$(cat test.log test.err | tail -n 150 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
