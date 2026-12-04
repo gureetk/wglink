@@ -1,0 +1,107 @@
+name: stage-0.2-experiments
+
+# Hardening plan Stage 0.2: experiments that need a real kernel module and
+# real systemd. Throwaway runner only; this branch is deleted afterwards.
+on:
+  push:
+    branches: [experiments/stage-0.2]
+
+permissions:
+  contents: read
+
+jobs:
+  kernel-netns:
+    # Items 1, 3 and 4 with the kernel module, each in its own network namespace.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: install WireGuard
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends wireguard-tools
+          sudo modprobe wireguard
+      - name: build
+        run: |
+          go build -o "$RUNNER_TEMP/stage02" ./experiments/stage02
+          go build -o "$RUNNER_TEMP/wglink" ./cmd/wglink
+      - name: item 1 names
+        run: |
+          sudo ip netns add s02-names
+          sudo ip netns exec s02-names sh experiments/stage02/names.sh "$RUNNER_TEMP/stage02" "$RUNNER_TEMP/wglink" || echo "STEP-RC=$?"
+      - name: item 3 duplicate keys
+        run: |
+          sudo ip netns add s02-dup
+          sudo ip netns exec s02-dup sh experiments/stage02/dupkeys.sh "$RUNNER_TEMP/stage02" || echo "STEP-RC=$?"
+      - name: item 4 error echo, no systemd
+        run: |
+          sudo ip netns add s02-echo
+          sudo ip netns exec s02-echo sh experiments/stage02/echo.sh "$RUNNER_TEMP/stage02" none || echo "STEP-RC=$?"
+
+  unit-names:
+    # Item 2 under real systemd.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: install WireGuard
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends wireguard-tools
+          sudo modprobe wireguard
+      - name: build
+        run: go build -o "$RUNNER_TEMP/stage02" ./experiments/stage02
+      - name: item 2 unit names
+        run: sudo sh experiments/stage02/unitnames.sh "$RUNNER_TEMP/stage02" || echo "STEP-RC=$?"
+
+  echo-systemd:
+    # Item 4 through wg-quick@ units and the journal.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: install WireGuard
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends wireguard-tools
+          sudo modprobe wireguard
+      - name: build
+        run: go build -o "$RUNNER_TEMP/stage02" ./experiments/stage02
+      - name: item 4 error echo with systemd
+        run: sudo sh experiments/stage02/echo.sh "$RUNNER_TEMP/stage02" systemd || echo "STEP-RC=$?"
+
+  race:
+    # Item 5: confirm.sh against the revert timer.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: install WireGuard
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends wireguard-tools
+          sudo modprobe wireguard
+      - name: build
+        run: go build -o "$RUNNER_TEMP/stage02" ./experiments/stage02
+      - name: item 5 confirm versus revert
+        run: sudo sh experiments/stage02/race.sh "$RUNNER_TEMP/stage02" 30 || echo "STEP-RC=$?"
