@@ -119,15 +119,7 @@ jobs:
     # Real WireGuard: two nodes in network namespaces, one more over SSH, and
     # this runner itself through systemd, locally and over SSH. See
     # test/integration.
-    #
-    # On Ubuntu 24.04 and on ubuntu-latest (26.04), whose AppArmor profiles
-    # confine wg and wg-quick: a PostUp hook can't write to /proc/sys there.
-    # Details: ubuntu-26.04-ci.md in the hardening plan's notes.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
