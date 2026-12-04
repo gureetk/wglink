@@ -23,13 +23,13 @@ var ctx = context.Background()
 
 // lab is a set of fake nodes sharing one inventory directory.
 type lab struct {
-	t     *testing.T
+	t     testing.TB
 	dir   string
 	fakes map[string]*nodetest.Fake
 	fresh func(node string) (runner.Runner, bool) // stands in for SSH's new connections
 }
 
-func newLab(t *testing.T, names ...string) *lab {
+func newLab(t testing.TB, names ...string) *lab {
 	shell := nodetest.Shell(t)
 	l := &lab{t: t, dir: t.TempDir(), fakes: map[string]*nodetest.Fake{}}
 	for i, n := range names {
