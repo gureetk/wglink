@@ -91,7 +91,12 @@ the change by itself. <code>--no-revert</code> turns this off.</li>
 </ol>
 <p>The scripts are embedded in the binary and fed to <code>sh -s</code> over stdin. They
 are tested under dash, bash and busybox. Only a few <code>WG_*</code> variables change
-between runs, and each is validated and quoted.</p>
+between runs, and each is validated and quoted. wglink counts a script as
+done only when it prints what it prints on success, such as its last line,
+not just when it exits with status 0. Where a node's answer can't
+be read, wglink takes the safe reading: a user id that isn't a number is
+not root, and <code>status</code> leaves out a ping whose time isn't a plain number of
+milliseconds.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="status.html"><span>Previous</span>Status</a>

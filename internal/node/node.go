@@ -304,8 +304,11 @@ func (n Node) Confirm(ctx context.Context, iface string) error {
 	if err := checkNewIface(iface); err != nil {
 		return err
 	}
-	_, err := n.run(ctx, "confirm", map[string]string{"WG_IFACE": iface})
-	return err
+	out, err := n.run(ctx, "confirm", map[string]string{"WG_IFACE": iface})
+	if err != nil {
+		return err
+	}
+	return finished(out, "confirmed", "%s: confirming the change to %s didn't finish", n.Runner, iface)
 }
 
 // Remove stops the interface and deletes wglink's files for it. It takes
@@ -314,8 +317,24 @@ func (n Node) Remove(ctx context.Context, iface string) error {
 	if err := checkIfaces([]string{iface}); err != nil {
 		return err
 	}
-	_, err := n.run(ctx, "remove", map[string]string{"WG_IFACE": iface})
-	return err
+	out, err := n.run(ctx, "remove", map[string]string{"WG_IFACE": iface})
+	if err != nil {
+		return err
+	}
+	return finished(out, "removed", "%s: removing %s didn't finish", n.Runner, iface)
+}
+
+// finished checks that a script printed its last line, "@" + last: a
+// transport that exits 0 without running the script, or cuts its output
+// short, must not count as done. Otherwise it returns the error format
+// describes.
+func finished(out []byte, last, format string, args ...any) error {
+	for _, d := range parse(out) {
+		if d.key == last {
+			return nil
+		}
+	}
+	return fmt.Errorf(format, args...)
 }
 
 // directive is one "@key arg" line from a script, with any "|" lines after it.

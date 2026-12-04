@@ -105,6 +105,8 @@ too. Every node needs:
   `wireguard-go`.
 - Optionally `ping` (for `status`) and systemd (so tunnels come back after a
   reboot).
+- For a network with preshared keys, `sha256sum` (from coreutils or
+  busybox) on each member wglink runs scripts on.
 
 ## Quick start
 
@@ -313,9 +315,11 @@ wglink net set lab --psk          # or for an existing network
 `/etc/wireguard/IFACE.psk.PEER` with mode 0600, before either config uses
 it. `plan` compares keys by their SHA-256 hashes, so it can tell when a pair
 doesn't match, or a new key isn't loaded yet, without the keys leaving the
-nodes. `wglink rotate` replaces a member's preshared keys along with its key
-pair. For a phone, each `wglink export` makes new keys: its peers store
-theirs, and the config carries the phone's.
+nodes. The nodes need `sha256sum` for that: `plan` reports a member without
+it as a problem, and `apply` makes no keys until it's installed.
+`wglink rotate` replaces a member's preshared keys along with its key pair.
+For a phone, each `wglink export` makes new keys: its peers store theirs,
+and the config carries the phone's.
 
 ## Rotating keys
 
@@ -551,7 +555,12 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
 
 The scripts are embedded in the binary and fed to `sh -s` over stdin. They
 are tested under dash, bash and busybox. Only a few `WG_*` variables change
-between runs, and each is validated and quoted.
+between runs, and each is validated and quoted. wglink counts a script as
+done only when it prints what it prints on success, such as its last line,
+not just when it exits with status 0. Where a node's answer can't
+be read, wglink takes the safe reading: a user id that isn't a number is
+not root, and `status` leaves out a ping whose time isn't a plain number of
+milliseconds.
 
 ## Security
 

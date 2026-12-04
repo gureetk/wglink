@@ -59,6 +59,15 @@ Notable changes to wglink. The format follows
   and `apply` crash, a `null` network or an address without a subnet made
   `status` and `net show` crash too, and an IPv4 subnet in the IPv6 field
   gave members IPv4 addresses as their IPv6 ones.
+- In a network with preshared keys, a member without `sha256sum` is a plan
+  problem naming the member, and `apply` refuses until it's installed.
+  Before, its probe reported no hashes, which read as "no key", so every
+  `apply` made new preshared keys for all its pairs and `plan` never
+  settled. With `--node`, a member outside the nodes named gets a warning,
+  and its pairs keep their keys.
+- A probe that reports no user id, or one that isn't a plain number, counts
+  as not root, a plan problem. Before, anything that didn't read as a
+  number read as 0, root.
 
 ### Changed
 
@@ -78,6 +87,18 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- `apply` counts confirming a change, and removing an interface from a
+  node, as done only when the node's script prints its last line. Before,
+  exit status 0 was enough, so a connection that ended early, or a wrapper
+  that exited 0 without running the script, passed for success: an
+  unconfirmed change could be undone by its timer after `apply` said it was
+  done, and a removal could be recorded while the interface kept running.
+- The second run of Proxmox discovery is checked for its last line, as the
+  first is. Before, output cut short gave guests without addresses.
+- `status` leaves out a ping reply whose time isn't a plain number of
+  milliseconds, such as `NaN`, an infinity, a negative number or an
+  exponent. Before, such times were read as they were, and could show as
+  negative or huge round trips.
 - `state rebuild` takes a member's IPv4 and IPv6 addresses from its config
   by family. It used to take the first address as the IPv4 one, so a config
   that listed the IPv6 address first, by hand or from a compromised node,

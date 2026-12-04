@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -111,9 +112,13 @@ func parseStatus(out []byte) (*Status, error) {
 			}
 			p := Ping{OK: f[2] == "ok"}
 			if p.OK && len(f) > 3 {
-				if ms, err := strconv.ParseFloat(f[3], 64); err == nil {
-					p.RTT = time.Duration(ms * float64(time.Millisecond))
+				// A time that isn't one leaves the line unread, as a
+				// line too short to read is.
+				rtt, ok := pingTime(f[3])
+				if !ok {
+					continue
 				}
+				p.RTT = rtt
 			}
 			s.Pings[PingTarget{Iface: f[0], Addr: a}] = p
 		case "end":
@@ -124,6 +129,21 @@ func parseStatus(out []byte) (*Status, error) {
 		return nil, fmt.Errorf("status output ended early")
 	}
 	return s, nil
+}
+
+// pingTime reads a round trip as status.sh prints it: milliseconds, in
+// decimal digits with at most one dot, as ping prints them. Anything else,
+// such as NaN, an infinity, a sign or an exponent, and a time too long for
+// a time.Duration, gives false.
+func pingTime(s string) (time.Duration, bool) {
+	if strings.Trim(s, "0123456789.") != "" {
+		return 0, false // such as NaN, Inf, -1 or 1e3, which ParseFloat takes
+	}
+	ms, err := strconv.ParseFloat(s, 64)
+	if err != nil || ms*float64(time.Millisecond) >= math.MaxInt64 {
+		return 0, false
+	}
+	return time.Duration(ms * float64(time.Millisecond)), true
 }
 
 // parseDump reads "wg show <iface> dump" output, with keys already masked:
