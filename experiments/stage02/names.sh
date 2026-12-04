@@ -46,6 +46,14 @@ wg set wgk private-key "$t/priv" listen-port 51940 peer "$peer" preshared-key "$
 ip addr add 198.18.51.1/24 dev wgk
 echo "RESULT test secrets: private key $priv ; preshared key $psk"
 echo "RESULT rename wgk -> all: $(r ip link set dev wgk name all)"
+if ! ip link show dev all >/dev/null 2>&1; then
+	# With IPv6 on, the rename is refused by addrconf's sysctl check. A link
+	# whose MTU is below 1280 has no IPv6 state, so try that way round.
+	echo "RESULT set wgk mtu 1200: $(r ip link set dev wgk mtu 1200)"
+	echo "RESULT rename wgk (mtu 1200) -> all: $(r ip link set dev wgk name all)"
+	echo "RESULT raise all mtu to 1420: $(r ip link set dev all mtu 1420)"
+	echo "RESULT ip -6 addr on all: $(ip -6 addr show dev all 2>&1 | tr '\n' '|')"
+fi
 ip link set dev all up 2>/dev/null
 echo "RESULT ip link: $(ip -br link | awk '{printf "%s ", $1}')"
 echo "RESULT wg show interfaces: $(wg show interfaces)"
