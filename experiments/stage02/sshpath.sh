@@ -1,9 +1,10 @@
 #!/bin/sh
 # Stage 0.2 item 6 (CF-31): wglink's ssh invocation with control sockets in
 # directories of growing length. Runs sshd on 127.0.0.1:2222 inside its own
-# network namespace. Run as root: sh sshpath.sh HARNESS
+# network namespace. Run as root: sh sshpath.sh HARNESS ["LENGTHS"]
 set -u
-h=${1:?usage: sshpath.sh path/to/stage02}
+h=${1:?usage: sshpath.sh path/to/stage02 [lengths]}
+lengths=${2:-$(seq 40 2 70) 71 72 73 74 75 76 77 78 79 80 90 100 110}
 ns=s02-ssh
 t=$(mktemp -d /tmp/s02ssh.XXXXXX)
 made_run_sshd=0
@@ -54,7 +55,7 @@ base="$t/m"
 mkdir -p "$base"
 last_ok=0
 first_fail=0
-for len in $(seq 40 2 70) 71 72 73 74 75 76 77 78 79 80 90 100 110; do
+for len in $lengths; do
 	pad=$((len - ${#base} - 1))
 	[ "$pad" -ge 1 ] || continue
 	d="$base/$(printf '%*s' "$pad" '' | tr ' ' 'd')"

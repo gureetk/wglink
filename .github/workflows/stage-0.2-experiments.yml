@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   kernel-netns:
+    if: false # done in earlier runs of this branch
     # Items 1, 3 and 4 with the kernel module, each in its own network namespace.
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -53,6 +54,7 @@ jobs:
         run: sudo dmesg | grep -i 'apparmor="DENIED"' | tail -n 20 || true
 
   unit-names:
+    if: false # done in earlier runs of this branch
     # Item 2 under real systemd.
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -74,6 +76,7 @@ jobs:
         run: sudo sh experiments/stage02/unitnames.sh "$RUNNER_TEMP/stage02" || echo "STEP-RC=$?"
 
   echo-systemd:
+    if: false # done in earlier runs of this branch
     # Item 4 through wg-quick@ units and the journal.
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -95,6 +98,7 @@ jobs:
         run: sudo sh experiments/stage02/echo.sh "$RUNNER_TEMP/stage02" systemd || echo "STEP-RC=$?"
 
   race:
+    if: false # done in earlier runs of this branch
     # Item 5: confirm.sh against the revert timer.
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -114,3 +118,31 @@ jobs:
         run: go build -o "$RUNNER_TEMP/stage02" ./experiments/stage02
       - name: item 5 confirm versus revert
         run: sudo sh experiments/stage02/race.sh "$RUNNER_TEMP/stage02" 15 50 || echo "STEP-RC=$?"
+
+  kernel-source:
+    # Item 1: where upstream Linux refuses "all" and "default" (read only).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: name checks in v6.18 and v7.0
+        run: |
+          uname -r; wg --version 2>/dev/null || true
+          for tag in v6.18 v7.0; do
+            mkdir -p "$RUNNER_TEMP/$tag"
+            for f in include/linux/netdevice.h net/core/dev.c net/ipv4/devinet.c net/ipv6/addrconf.c; do
+              curl -fsSL "https://raw.githubusercontent.com/torvalds/linux/$tag/$f" -o "$RUNNER_TEMP/$tag/$(basename "$f")" || echo "fetch failed: $tag $f"
+            done
+          done
+          for tag in v6.18 v7.0; do
+            echo "=================== $tag: sysctl_dev_name_is_allowed and \"all\"/\"default\""
+            grep -n -B3 -A8 -e 'sysctl_dev_name_is_allowed' -e 'strcmp(name, "all")' -e '"default")' "$RUNNER_TEMP/$tag"/*.h "$RUNNER_TEMP/$tag"/*.c | head -n 150 || true
+            echo "=================== $tag: dev_valid_name"
+            awk '/^bool dev_valid_name/,/^}/' "$RUNNER_TEMP/$tag/dev.c" || true
+            echo "=================== $tag: rename path"
+            awk '/^int netif_change_name|^int dev_change_name/,/^}/' "$RUNNER_TEMP/$tag/dev.c" | head -n 80 || true
+            echo "=================== $tag: NETDEV_CHANGENAME in devinet.c"
+            grep -n -B2 -A8 'case NETDEV_CHANGENAME' "$RUNNER_TEMP/$tag/devinet.c" || true
+          done
+          echo "=================== diff of the lines that mention all/default names"
+          diff <(grep -n -e 'sysctl_dev_name_is_allowed' -e '"all"' -e '"default"' "$RUNNER_TEMP/v6.18/dev.c" "$RUNNER_TEMP/v6.18/netdevice.h" | sed 's/^[^:]*://') \
+               <(grep -n -e 'sysctl_dev_name_is_allowed' -e '"all"' -e '"default"' "$RUNNER_TEMP/v7.0/dev.c" "$RUNNER_TEMP/v7.0/netdevice.h" | sed 's/^[^:]*://') || true
