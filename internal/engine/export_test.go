@@ -43,7 +43,7 @@ func TestManualNode(t *testing.T) {
 		"# Exported by wglink for phone (network lab).",
 		"[Interface]\nAddress = 10.99.0.3/24\n\n[Peer]\n# nas\n",
 		"Endpoint = 192.168.1.20:51820\nPersistentKeepalive = 25\n",
-		"# pve1\nPublicKey = pub0000000000000000000000000000000000000101=\nAllowedIPs = 10.99.0.1/32\nEndpoint = 192.168.1.10:51820",
+		"# pve1\nPublicKey = pub000000000000000000000000000000000000101A=\nAllowedIPs = 10.99.0.1/32\nEndpoint = 192.168.1.10:51820",
 	} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("config lacks %q:\n%s", want, conf)

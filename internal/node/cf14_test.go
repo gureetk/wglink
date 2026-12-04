@@ -83,7 +83,7 @@ func TestCreatingRefusesNames(t *testing.T) {
 				// Each later call finds the node as if the calls before it
 				// had worked: a key made some other way, and a change with
 				// a revert timer armed. Each must still refuse.
-				f.WriteFile(iface+".key", "priv000000000000000000000000000000000000001=\n")
+				f.WriteFile(iface+".key", "priv00000000000000000000000000000000000001A=\n")
 				if !refuse(t, f, iface, "Write", func() error {
 					_, err := n.Write(ctx, Write{Iface: iface, Config: rendered(false)})
 					return err

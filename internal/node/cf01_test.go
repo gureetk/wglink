@@ -23,9 +23,7 @@ import (
 // characters whose last character before "=" has bits set that 32 bytes
 // don't use.
 
-// Real, canonically encoded public keys, unlike the fakes' "pub000…1=".
-// The fakes' keys aren't canonical either, so the strict validator will
-// refuse them: making them canonical is the first commit of Stage 1 item 1.
+// Real, canonically encoded public keys, like the fakes' "pub000…1A=".
 const (
 	keyA = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
 	keyB = "q3F4sTqKG6c4kBxD7l6ZXpXwFfXoXJpPq2mWm3c1yE0="

@@ -42,7 +42,7 @@ func TestGenerateKey(t *testing.T) {
 
 func TestValidKey(t *testing.T) {
 	for k, want := range map[string]bool{
-		"pub0000000000000000000000000000000000000001=": true,
+		"pub000000000000000000000000000000000000001A=": true,
 		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=": true,
 		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk":  false,
 		"q3F4sTqKG6c4kBxD7l6ZXpXwFfXoXJpPq2mWm3c1y;0=": false,

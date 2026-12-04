@@ -52,13 +52,14 @@ func Userlands() []string {
 }
 
 // stubs stand in for system tools. They keep state in $STUB and log every
-// call to $STUB/log. Private keys look like "priv000…1=" and their public
-// keys like "pub0000…1=".
+// call to $STUB/log. Private keys look like "priv000…1A=" and their public
+// keys like "pub0000…1A=": canonical base64 of 32 bytes, as wg prints keys,
+// so that wglink's key validator takes them.
 var stubs = map[string]string{
 	"wg": `#!/bin/sh
 echo "wg $*" >> "$STUB/log"
 case $1 in
-genkey) n=$(cat "$STUB/keyseq" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB/keyseq"; printf 'priv%039d=\n' "$((n + ${STUB_KEYBASE:-0}))" ;;
+genkey) n=$(cat "$STUB/keyseq" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB/keyseq"; printf 'priv%038dA=\n' "$((n + ${STUB_KEYBASE:-0}))" ;;
 pubkey) sed 's/^priv/pub0/' ;;
 syncconf) cp "$3" "$STUB/synced.$2" ;;
 show)

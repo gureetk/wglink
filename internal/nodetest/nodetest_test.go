@@ -46,8 +46,8 @@ var leaky = map[string]string{
 	"one preshared key":   "WG_PSKS=" + runner.Quote([]string{"nas=" + psk}) + "\nprintf '%s\\n' \"${WG_PSKS#*=}\"\n",
 	"two preshared keys":  "WG_PSKS=" + runner.Quote([]string{"nas=" + psk + " pi=" + psk[1:] + "A"}) + "\nprintf '%s\\n' \"${WG_PSKS#*=}\"\n",
 	"key on stderr":       "WG_PSKS=" + runner.Quote([]string{"nas=" + psk}) + "\nprintf '%s\\n' \"${WG_PSKS#*=}\" >&2\n",
-	"private key":         "echo 'priv000000000000000000000000000000000000001='\n",
-	"private key, failed": "echo 'priv000000000000000000000000000000000000001=' >&2; exit 1\n",
+	"private key":         "echo 'priv00000000000000000000000000000000000001A='\n",
+	"private key, failed": "echo 'priv00000000000000000000000000000000000001A=' >&2; exit 1\n",
 }
 
 func TestSinglePeerIsUnquoted(t *testing.T) {

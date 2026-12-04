@@ -25,9 +25,8 @@ import (
 // The checks look for the injected value itself in what wglink wrote, not
 // at what wgconf.ValidKey thinks of it: ValidKey is what Stage 1 changes,
 // and today's decodes base64 laxly. Each table of bad keys has one that
-// lax decoding takes and wg refuses. The fakes' own keys ("pub000…1=")
-// aren't canonical either, so the strict validator will refuse them:
-// making them canonical is the first commit of Stage 1 item 1.
+// lax decoding takes and wg refuses. The fakes' own keys ("pub000…1A=")
+// are canonical, as wg's are.
 
 // lab3 is a network of all three fakes.
 const lab3 = base + "  lab: {members: [pve1, nas, pi]}\n"
