@@ -148,15 +148,31 @@ jobs:
           WGLINK_INTEGRATION_HOST: "1"
         run: |
           status=0
-          go test -tags integration -count=1 -v ./test/integration/ > test.log 2>&1 || status=$?
-          cat test.log
+          go test -tags integration -count=1 -json ./test/integration/ > test.json 2> test.err || status=$?
+          # The same text as go test -v prints; lines that aren't JSON are kept.
+          jq -Rj 'fromjson? // {Action: "output", Output: (. + "\n")} | select(.Action == "output") | .Output' test.json > test.log
+          cat test.log test.err
           if [ "$status" -ne 0 ]; then
-            msg=$(tail -n 150 test.log | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
+            msg=$(cat test.log test.err | tail -n 150 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
             echo "::error title=integration tests failed::$msg"
           fi
           # Show which nodes took part, and any tests skipped, on the run's summary.
           echo "::notice title=integration lab::$(grep -m 1 -o 'addresses: .*' test.log || echo 'no lab started')"
           echo "::notice title=skipped tests::$(grep -o -- '--- SKIP: [^ ]*' test.log | cut -d ' ' -f 3 | paste -sd ' ' - | grep . || echo none)"
+          # This runner has systemd, IPv6 and WGLINK_INTEGRATION_HOST, so every
+          # test can run here: a skip means one stopped running unnoticed,
+          # unless it is a declared known failure (internal/knownfail). Run
+          # locally, the tests that need what a machine lacks still skip.
+          undeclared=$(jq -Rrs '[split("\n")[] | fromjson? | select(.Test != null)]
+            | group_by(.Test)
+            | map(select(any(.[]; .Action == "skip"))
+                | select(any(.[]; (.Output // "") | test("known failure CF-[0-9]+ [(]Stage [0-9]+[)]")) | not)
+                | .[0].Test)
+            | join(" ")' test.json)
+          if [ -n "$undeclared" ]; then
+            echo "::error title=tests skipped in CI::These skipped without a declared known failure: $undeclared"
+            status=1
+          fi
           exit "$status"
 
   packages:

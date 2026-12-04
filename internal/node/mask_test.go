@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gureetk/wglink/internal/knownfail"
@@ -26,13 +27,18 @@ type maskCase struct {
 	config  string            // after the marker line, if any
 	secrets map[string]string // what each secret is -> the secret
 	// known names the finding whose fix makes this case pass, for the
-	// userlands and locales where it fails today; "" where it passes.
-	known func(userland, locale string) string
+	// shells, userlands and locales where it fails today; "" where it
+	// passes.
+	known func(t testing.TB, shell []string, userland, locale string) string
+	// today is how the case fails where known names a finding.
+	today knownfail.Want
 }
 
-func always(id string) func(string, string) string { return func(string, string) string { return id } }
+func always(id string) func(testing.TB, []string, string, string) string {
+	return func(testing.TB, []string, string, string) string { return id }
+}
 
-func never(string, string) string { return "" }
+func never(testing.TB, []string, string, string) string { return "" }
 
 // The keys in a config, and the ones the running interface reports in
 // every case's dump.
@@ -55,6 +61,9 @@ var maskCases = []maskCase{
 		config:  "[Interface]\n# old: PrivateKey = " + secret("old private") + "\n#PrivateKey=" + secret("older private") + "\nPrivateKey = " + confPriv + "\n\n[Peer]\n#PresharedKey = " + secret("old psk") + "\nPublicKey = " + pubOf1 + "\nAllowedIPs = 10.99.0.2/32\n",
 		secrets: map[string]string{"commented private key": secret("old private"), "second commented private key": secret("older private"), "commented preshared key": secret("old psk"), "private key": confPriv},
 		known:   always("CF-03"),
+		// The masks match only uncommented key lines, so keys in comments
+		// are printed as they are.
+		today: knownfail.Message("commented private key survived the mask", "commented preshared key survived the mask"),
 	},
 	{
 		name: "secrets in hooks",
@@ -63,6 +72,9 @@ var maskCases = []maskCase{
 			"postdown = /usr/local/bin/notify --token=" + secret("down token") + "\n",
 		secrets: map[string]string{"private key in PreUp": secret("hook private"), "token in PostUp": secret("api token"), "token in PostDown": secret("down token"), "private key": confPriv},
 		known:   always("CF-03"),
+		// The masks hide only PrivateKey and PresharedKey values, so hook
+		// commands are printed with whatever secrets they hold.
+		today: knownfail.Message("in PreUp survived the mask", "in PostUp survived the mask", "in PostDown survived the mask"),
 	},
 	{
 		// GNU sed under a UTF-8 locale doesn't match "." against a byte
@@ -70,12 +82,15 @@ var maskCases = []maskCase{
 		name:    "invalid UTF-8 in key lines",
 		config:  "[Interface]\nPrivateKey = " + confPriv[:20] + "\xe9" + confPriv[21:] + "\n\n[Peer]\nPublicKey = " + pubOf1 + "\nPresharedKey = " + secret("psk utf8")[:20] + "\xe9" + secret("psk utf8")[21:] + "\nAllowedIPs = 10.99.0.2/32\n",
 		secrets: map[string]string{"private key": confPriv[:20], "preshared key": secret("psk utf8")[:20]},
-		known: func(userland, locale string) string {
-			if userland == nodetest.System && locale == "C.utf8" {
+		known: func(t testing.TB, shell []string, userland, locale string) string {
+			if sedMissesInvalidUTF8(t, shell, userland, locale) {
 				return "CF-03"
 			}
 			return ""
 		},
+		// sed leaves the PresharedKey line unmasked, so the key is printed
+		// and the public form keeps a line wgconf.Public masks.
+		today: knownfail.Message("the preshared key survived the mask", "public form differs from wgconf.Public's"),
 	},
 	{
 		name:    "CRLF line ends",
@@ -115,7 +130,35 @@ var maskCases = []maskCase{
 		config:  "[Interface]\nPrivate Key = " + confPriv + "\n\n[Peer]\nPublicKey = " + pubOf1 + "\nPre Shared\tKey = " + confPSK + "\nAllowedIPs = 10.99.0.2/32\n",
 		secrets: map[string]string{"private key": confPriv, "preshared key": confPSK},
 		known:   always("CF-03"),
+		// The masks expect the key name in one word, so sed and
+		// wgconf.Public alike leave both lines unmasked.
+		today: knownfail.Message("the private key survived the mask", "the preshared key survived the mask"),
 	},
+}
+
+// sedProbes caches sedMissesInvalidUTF8 by shell, userland and locale.
+var sedProbes sync.Map
+
+// sedMissesInvalidUTF8 reports whether the sed that a fake's scripts run,
+// with this shell, userland and locale, fails to match "." against a byte
+// that isn't valid UTF-8, as GNU sed does under a UTF-8 locale. It asks
+// that sed rather than guessing from the userland, since a machine's own
+// sed need not be GNU sed, and C.utf8 need not exist.
+func sedMissesInvalidUTF8(t testing.TB, shell []string, userland, locale string) bool {
+	t.Helper()
+	key := strings.Join(shell, " ") + "|" + userland + "|" + locale
+	if v, ok := sedProbes.Load(key); ok {
+		return v.(bool)
+	}
+	f := nodetest.NewIn(t, shell, 0, userland)
+	f.SetEnv("LC_ALL", locale)
+	out, err := f.Runner().Run(ctx, []string{"sh", "-s"}, []byte("printf 'a\\351b\\n' | sed -n 's/a.b/matched/p'\n"))
+	if err != nil {
+		t.Fatalf("probing sed: %v\n%s", err, out)
+	}
+	misses := strings.TrimSpace(string(out)) != "matched"
+	sedProbes.Store(key, misses)
+	return misses
 }
 
 // stages are the plan stages that fix the findings the cases name.
@@ -127,6 +170,11 @@ var stages = map[string]int{"CF-03": 1, "CF-14": 1}
 // them, under every shell and userland and in the C and C.utf8 locales. No
 // secret may survive, and the public form must match wgconf.Public's, which
 // plan and status compare it with.
+//
+// The unmanaged rows expect the same bytes from the scripts as from
+// wgconf.Public. CF-03's direction is to print no config body at all for a
+// config wglink doesn't manage, so Stage 1 item 8 will rewrite those rows
+// to expect no body.
 func TestMasking(t *testing.T) {
 	shells := nodetest.Shells(t)
 	for _, c := range maskCases {
@@ -138,8 +186,8 @@ func TestMasking(t *testing.T) {
 						t.Run(name, func(t *testing.T) {
 							t.Parallel()
 							nodetest.NeedStubs(t, shell)
-							id := c.known(userland, locale)
-							knownfail.RunIf(t, id != "", id, stages[id], func(t testing.TB) {
+							id := c.known(t, shell, userland, locale)
+							knownfail.RunIf(t, id != "", id, stages[id], c.today, func(t testing.TB) {
 								checkMasking(t, c, managed, shell, userland, locale)
 							})
 						})
@@ -197,7 +245,10 @@ func TestMaskingAllDump(t *testing.T) {
 			t.Run(userland+"/"+shellName, func(t *testing.T) {
 				t.Parallel()
 				nodetest.NeedStubs(t, shell)
-				knownfail.Run(t, "CF-14", stages["CF-14"], func(t testing.TB) {
+				// The awk masks fields by position, and every line of
+				// "wg show all dump" has one more field in front.
+				want := knownfail.Message("of all survived the mask", "of wg0 survived the mask")
+				knownfail.Run(t, "CF-14", stages["CF-14"], want, func(t testing.TB) {
 					f := nodetest.NewIn(t, shell, 0, userland)
 					f.SetUp("all", false)
 					other, otherPSK := secret("other private key"), secret("other preshared key")
