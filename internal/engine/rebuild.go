@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/gureetk/wglink/internal/config"
@@ -21,19 +24,27 @@ type Rebuilt struct {
 	Port    uint16
 	Members []RebuiltMember
 	Notes   []string // disagreements between members' configs
+	// Problems are public keys rebuild couldn't trust, and so left out.
+	Problems []string
 }
 
 // RebuiltMember is one member's recovered address, and where it came from.
 type RebuiltMember struct {
 	Node string
 	Addr netip.Addr // zero if not found
-	From string     // "its config", "its peers' configs", or why it wasn't found
+	From string     // "its config", "its peers' configs, ...", or why it wasn't found
+	// KeyFromPeers: its public key came from its peers' configs, which all
+	// agree on it, as wglink couldn't read the member's own.
+	KeyFromPeers bool
 }
 
 // Rebuild puts the state file back together from the configs on the nodes,
 // for when it was lost or went out of date. A member wglink can't read
 // directly, such as a manual or unreachable one, is taken from its peers'
-// configs. Manual nodes are assumed to have their current config.
+// configs. Its public key is taken from them only if every peer that names
+// it gives the same valid key, and no other member has it; a manual node's
+// key comes from wglink.yaml. Manual nodes are assumed to have their
+// current config.
 func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, error) {
 	names := networks
 	if len(names) == 0 {
@@ -76,7 +87,7 @@ func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, e
 	}
 	for _, name := range names {
 		n := s.Inv.Networks[name]
-		r, sn := rebuildNetwork(n, facts, errs, s.manual)
+		r, sn := s.rebuildNetwork(n, facts, errs)
 		out = append(out, r)
 		if sn == nil {
 			delete(s.State.Networks, name)
@@ -105,7 +116,7 @@ func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, e
 }
 
 // rebuildNetwork reads one network's state out of its members' configs.
-func rebuildNetwork(n *config.Network, facts map[string]*node.Facts, errs map[string]error, manual func(string) bool) (*Rebuilt, *state.Network) {
+func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts, errs map[string]error) (*Rebuilt, *state.Network) {
 	iface := n.IfaceName()
 	r := &Rebuilt{Name: n.Name, Iface: iface}
 	sn := &state.Network{Iface: iface, Members: map[string]*state.Member{}}
@@ -132,31 +143,96 @@ func rebuildNetwork(n *config.Network, facts map[string]*node.Facts, errs map[st
 		case subnet != sn.Subnet || port != sn.Port:
 			r.Notes = append(r.Notes, fmt.Sprintf("%s has %s udp/%d, unlike the others; plan will change it", m.Name, subnet, port))
 		}
-		sn.Members[m.Name] = &state.Member{IP: c.Addresses[0].Addr(), PubKey: f.Ifaces[iface].PubKey, Applied: wgconf.Hash(f.Ifaces[iface].Config)}
+		i := f.Ifaces[iface]
+		if len(i.BadKeys) > 0 {
+			r.Problems = append(r.Problems, fmt.Sprintf("%s sent a public key for %s that isn't a valid WireGuard key (from its %s), so none was recorded for it; check %s on %s", m.Name, iface, andList(i.BadKeys), iface, m.Name))
+		}
+		sn.Members[m.Name] = &state.Member{IP: c.Addresses[0].Addr(), PubKey: i.PubKey, Applied: wgconf.Hash(i.Config)}
 	}
 	if len(configs) == 0 {
 		return r, nil
 	}
 	r.Subnet, r.Subnet6, r.Port = sn.Subnet, sn.Subnet6, sn.Port
+
+	// Members without a config of their own are taken from their peers'.
+	views := map[string]*peerView{}
+	for _, m := range n.Members {
+		if sn.Members[m.Name] == nil {
+			views[m.Name] = peersView(m.Name, configs, sn.Subnet)
+		}
+	}
+	// A key two members have can't be both's. One that peers give for a
+	// member is dropped; two members' own are left for plan to refuse.
+	owners := map[string][]string{}
+	for _, m := range n.Members {
+		key := ""
+		switch pv := views[m.Name]; {
+		case sn.Members[m.Name] != nil:
+			key = sn.Members[m.Name].PubKey
+		case s.manual(m.Name):
+			key = s.Inv.Nodes[m.Name].Manual.PubKey
+		case pv != nil:
+			key = pv.agreed
+		}
+		if key != "" {
+			owners[key] = append(owners[key], m.Name)
+		}
+	}
+	for _, k := range keys(owners) {
+		names := owners[k]
+		if len(names) < 2 {
+			continue
+		}
+		var dropped []string
+		for _, name := range names {
+			if pv := views[name]; pv != nil && pv.agreed != "" && !s.manual(name) {
+				pv.agreed, pv.shared = "", true
+				dropped = append(dropped, name)
+			}
+		}
+		msg := fmt.Sprintf("%s have the same public key", andList(names))
+		if len(dropped) > 0 {
+			msg += fmt.Sprintf(", so rebuild recorded none for %s, as it came from %s peers' configs", andList(dropped), plural(len(dropped), "its", "their"))
+		} else {
+			msg += "; plan will refuse until one of them gets a new key"
+		}
+		r.Problems = append(r.Problems, msg)
+	}
+
 	for _, m := range n.Members {
 		rm := RebuiltMember{Node: m.Name}
+		why := "it has no " + iface
+		switch {
+		case s.manual(m.Name):
+			why = "manual node"
+		case errs[m.Name] != nil:
+			why = "unreachable"
+		}
+		pv := views[m.Name]
 		switch {
 		case sn.Members[m.Name] != nil:
 			rm.Addr, rm.From = sn.Members[m.Name].IP, "its config"
+		case pv == nil:
+			rm.From = "not found (" + why + ")"
 		default:
-			if sm := fromPeers(m.Name, configs, sn.Subnet); sm != nil {
-				sn.Members[m.Name] = sm
-				rm.Addr, rm.From = sm.IP, "its peers' configs"
-			} else {
-				rm.From = "not found"
-			}
+			sm := &state.Member{IP: pv.addr}
+			sn.Members[m.Name] = sm
+			rm.Addr = pv.addr
 			switch {
-			case manual(m.Name):
-				rm.From += " (manual node)"
-			case errs[m.Name] != nil:
-				rm.From += " (unreachable)"
+			case s.manual(m.Name) && s.Inv.Nodes[m.Name].Manual.PubKey != "":
+				sm.PubKey = s.Inv.Nodes[m.Name].Manual.PubKey
+				rm.From = "its peers' configs, key from wglink.yaml (" + why + ")"
+			case s.manual(m.Name):
+				rm.From = "its peers' configs, no key (" + why + ")"
+			case pv.agreed != "":
+				sm.PubKey, rm.KeyFromPeers = pv.agreed, true
+				rm.From = "its peers' configs, key too (" + why + ")"
 			default:
-				rm.From += " (it has no " + iface + ")"
+				rm.From = "its peers' configs, no key (" + why + ")"
+				if !pv.shared {
+					r.Problems = append(r.Problems, fmt.Sprintf("%s: %s, so rebuild recorded no key for it; until %s is applied again, plan leaves it out of its peers' configs",
+						m.Name, pv.disagreement(), m.Name))
+				}
 			}
 		}
 		r.Members = append(r.Members, rm)
@@ -164,20 +240,69 @@ func rebuildNetwork(n *config.Network, facts map[string]*node.Facts, errs map[st
 	return r, sn
 }
 
-// fromPeers finds a member in its peers' configs by the name wglink writes
-// above each peer.
-func fromPeers(name string, configs map[string]wgconf.Interface, subnet netip.Prefix) *state.Member {
+// peerView is what a member's peers' configs say about it.
+type peerView struct {
+	addr   netip.Addr
+	agreed string              // the key every peer that names it gives, if valid
+	keys   map[string][]string // the peers that name it, by the key each gives
+	shared bool                // the agreed key is another member's too
+}
+
+// peersView finds a member in its peers' configs by the name wglink writes
+// above each peer. Its address is the first one found, in peer name order.
+// Its key counts only if every peer that names it gives the same valid key.
+func peersView(name string, configs map[string]wgconf.Interface, subnet netip.Prefix) *peerView {
+	pv := &peerView{keys: map[string][]string{}}
 	for _, owner := range keys(configs) {
 		for _, p := range configs[owner].Peers {
 			if p.Name != name {
 				continue
 			}
+			key := p.PublicKey
+			if !wgconf.ValidKey(key) {
+				key = ""
+			}
+			if !slices.Contains(pv.keys[key], owner) {
+				pv.keys[key] = append(pv.keys[key], owner)
+			}
 			for _, a := range p.AllowedIPs {
-				if a.IsSingleIP() && subnet.Contains(a.Addr()) {
-					return &state.Member{IP: a.Addr(), PubKey: p.PublicKey}
+				if !pv.addr.IsValid() && a.IsSingleIP() && subnet.Contains(a.Addr()) {
+					pv.addr = a.Addr()
 				}
 			}
 		}
 	}
-	return nil
+	if !pv.addr.IsValid() {
+		return nil
+	}
+	if len(pv.keys) == 1 {
+		for k := range pv.keys {
+			pv.agreed = k
+		}
+	}
+	return pv
+}
+
+// disagreement says what is wrong with the keys a member's peers give it.
+func (pv *peerView) disagreement() string {
+	if len(pv.keys) == 1 {
+		owners := pv.keys[""]
+		whose := make([]string, len(owners))
+		for i, o := range owners {
+			whose[i] = o + "'s"
+		}
+		return fmt.Sprintf("%s %s it no valid key", andList(whose), plural(len(owners), "config gives", "configs give"))
+	}
+	var parts []string
+	groups := keys(pv.keys)
+	sort.Slice(groups, func(i, j int) bool { return pv.keys[groups[i]][0] < pv.keys[groups[j]][0] })
+	for _, k := range groups {
+		owners := pv.keys[k]
+		what := "no valid key"
+		if k != "" {
+			what = shortKey(k)
+		}
+		parts = append(parts, fmt.Sprintf("%s %s %s", andList(owners), plural(len(owners), "gives", "give"), what))
+	}
+	return "its peers' configs disagree about its key: " + strings.Join(parts, ", ")
 }

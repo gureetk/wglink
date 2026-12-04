@@ -5,23 +5,23 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/gureetk/wglink/internal/knownfail"
 	"github.com/gureetk/wglink/internal/nodetest"
+	"github.com/gureetk/wglink/internal/runner"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
-// Red tests for CF-01: public keys from a node are taken without checking.
-// Each runs under knownfail until Stage 1 adds one strict key validator.
+// Tests for CF-01: public keys from a node must pass one strict key
+// validator, wgconf.ValidKey, before wglink uses them.
 //
 // The checks look for the injected value itself, not for what
-// wgconf.ValidKey thinks of it: ValidKey is what Stage 1 changes, and
-// today's decodes base64 laxly. Each table has a key that lax decoding
-// takes and wg refuses ("Key is not the correct length or format"): 44
-// characters whose last character before "=" has bits set that 32 bytes
-// don't use.
+// wgconf.ValidKey thinks of it, so that they don't depend on the function
+// they test. Each table has a key that Go's lax base64 decoding takes and
+// wg refuses ("Key is not the correct length or format"): 44 characters
+// whose last character before "=" has bits set that 32 bytes don't use.
 
 // Real, canonically encoded public keys, like the fakes' "pub000…1A=".
 const (
@@ -79,36 +79,45 @@ func TestProbeRejectsBadKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if i := f.Ifaces["wg-lab"]; i.PubKey != keyA || i.ConfPub != keyA || i.LivePub != keyA {
+	if i := f.Ifaces["wg-lab"]; i.PubKey != keyA || i.ConfPub != keyA || i.LivePub != keyA || len(i.BadKeys) > 0 || i.LiveKeyless {
 		t.Fatalf("good keys: %+v", i)
 	}
+	where := map[string]string{"pub": "key file", "confpub": "config", "livepub": "running interface"}
 	for _, field := range []string{"pub", "confpub", "livepub"} {
 		for name, bad := range badKeys {
 			t.Run(field+"/"+name, func(t *testing.T) {
-				knownfail.Run(t, "CF-01", 1, knownfail.Message("Probe took @"+field), func(t testing.TB) {
-					keys := map[string]string{"pub": keyA, "confpub": keyA, "livepub": keyA}
-					keys[field] = bad
-					f, err := Node{Runner: probeWith(keys["pub"], keys["confpub"], keys["livepub"])}.Probe(ctx, []string{"wg-lab"})
-					if err != nil {
-						return // refusing the whole answer is fine too
+				keys := map[string]string{"pub": keyA, "confpub": keyA, "livepub": keyA}
+				keys[field] = bad
+				f, err := Node{Runner: probeWith(keys["pub"], keys["confpub"], keys["livepub"])}.Probe(ctx, []string{"wg-lab"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := f.Ifaces["wg-lab"]
+				for what, got := range map[string]string{"PubKey": i.PubKey, "ConfPub": i.ConfPub, "LivePub": i.LivePub} {
+					if strings.Contains(got, trace(bad)) {
+						t.Errorf("Probe took @%s %q as a public key: %s is %q", field, bad, what, got)
 					}
-					i := f.Ifaces["wg-lab"]
-					for what, got := range map[string]string{"PubKey": i.PubKey, "ConfPub": i.ConfPub, "LivePub": i.LivePub} {
-						if strings.Contains(got, trace(bad)) {
-							t.Errorf("Probe took @%s %q as a public key: %s is %q", field, bad, what, got)
-						}
+				}
+				// The plan refuses on BadKeys. wg prints "(none)" for an
+				// interface without a private key, which is no key, not a
+				// bad one.
+				switch {
+				case field == "livepub" && bad == "(none)":
+					if !i.LiveKeyless || len(i.BadKeys) > 0 || !i.StaleKey() {
+						t.Errorf("@livepub (none): %+v", i)
 					}
-				})
+				case !slices.Equal(i.BadKeys, []string{where[field]}):
+					t.Errorf("@%s %q: BadKeys = %q, want %q", field, bad, i.BadKeys, where[field])
+				}
 			})
 		}
 	}
 }
 
 // TestWriteRefusesBadPublicKeys gives node.Write configs whose PublicKey
-// lines aren't keys. It checks only the marker and placeholder names, so
-// the config is installed and loaded; a key with a newline adds lines of
-// its own, such as a second [Interface] with a PostUp that wg-quick runs
-// as root.
+// lines aren't keys. A key with a newline would add lines of its own, such
+// as a second [Interface] with a PostUp that wg-quick runs as root. Write
+// must refuse each before anything runs on the node.
 func TestWriteRefusesBadPublicKeys(t *testing.T) {
 	shell := nodetest.Shell(t)
 	nodetest.NeedStubs(t, shell)
@@ -118,35 +127,121 @@ func TestWriteRefusesBadPublicKeys(t *testing.T) {
 		"multi-line":    keyA + "\n\n[Interface]\nPostUp = touch /tmp/wglink-cf01",
 		"43 characters": keyA[:43],
 		"non-canonical": nonCanonicalA,
+		"placeholder":   "(new key for nas)",
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := knownfail.Message("Write accepted a config with PublicKey", "the config was installed", "the config was loaded")
-			knownfail.Run(t, "CF-01", 1, want, func(t testing.TB) {
-				f := nodetest.New(t, shell, 0)
-				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
-				if _, _, err := n.EnsureKey(ctx, "wg-lab"); err != nil {
-					t.Fatal(err)
-				}
-				config := wgconf.Render(wgconf.Interface{
-					Network:    "lab",
-					Addresses:  []netip.Prefix{netip.MustParsePrefix("10.99.0.1/24")},
-					ListenPort: 51820,
-					Peers: []wgconf.Peer{{
-						Name: "nas", PublicKey: key,
-						AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.99.0.2/32")}, Endpoint: "nas.lan:51820",
-					}},
-				})
-				_, err := n.Write(ctx, Write{Iface: "wg-lab", Config: config, Mode: wgconf.Restart})
-				if err == nil {
-					t.Errorf("Write accepted a config with PublicKey = %q", key)
-				}
-				if _, statErr := os.Stat(filepath.Join(f.Dir, "wg-lab.conf")); statErr == nil {
-					t.Errorf("the config was installed:\n%s", wgconf.Public([]byte(readFile(f.Dir, "wg-lab.conf"))))
-				}
-				if strings.Contains(f.Log(), "wg-quick up wg-lab") {
-					t.Errorf("the config was loaded:\n%s", f.Log())
-				}
+			config := wgconf.Render(wgconf.Interface{
+				Network:    "lab",
+				Addresses:  []netip.Prefix{netip.MustParsePrefix("10.99.0.1/24")},
+				ListenPort: 51820,
+				Peers: []wgconf.Peer{{
+					Name: "nas", PublicKey: key,
+					AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.99.0.2/32")}, Endpoint: "nas.lan:51820",
+				}},
 			})
+			checkWriteRefuses(t, shell, config)
+		})
+	}
+}
+
+// counting is a runner that counts the scripts it runs.
+type counting struct {
+	runner.Runner
+	runs *int
+}
+
+func (c counting) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, error) {
+	*c.runs++
+	return c.Runner.Run(ctx, argv, stdin)
+}
+
+// checkWriteRefuses fails t unless Write refuses config for wg-lab before
+// it runs anything on the node, so that nothing is installed or loaded.
+// The node has every key the config could ask for, so a Write that does
+// run gets as far as loading it.
+func checkWriteRefuses(t *testing.T, shell []string, config []byte) {
+	t.Helper()
+	f := nodetest.New(t, shell, 0)
+	runs := 0
+	n := Node{Runner: counting{f.Runner(), &runs}, Dir: f.Dir, Service: "none"}
+	if _, _, err := n.EnsureKey(ctx, "wg-lab"); err != nil {
+		t.Fatal(err)
+	}
+	for _, peer := range []string{"nas", "pi"} {
+		f.WriteFile("wg-lab.psk."+peer, secret(peer+" psk")+"\n")
+	}
+	runs = 0
+	_, err := n.Write(ctx, Write{Iface: "wg-lab", Config: config, Mode: wgconf.Restart})
+	switch {
+	case err == nil:
+		t.Errorf("Write accepted this config:\n%s", wgconf.Public(config))
+	case runs > 0:
+		t.Errorf("Write ran a script on the node before it failed: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(f.Dir, "wg-lab.conf")); statErr == nil {
+		t.Errorf("the config was installed:\n%s", wgconf.Public([]byte(readFile(f.Dir, "wg-lab.conf"))))
+	}
+	if strings.Contains(f.Log(), "wg-quick up wg-lab") {
+		t.Errorf("the config was loaded:\n%s", f.Log())
+	}
+}
+
+// swapPeers puts a rendered config's two peer sections the other way round.
+func swapPeers(config string) string {
+	parts := strings.Split(config, "\n\n")
+	return parts[0] + "\n\n" + parts[2] + "\n" + strings.TrimSuffix(parts[1], "\n") + "\n"
+}
+
+// TestWriteRefusesOddShapes: Write takes only text in the exact form
+// wgconf.Render gives, so that no value can carry lines of its own and no
+// one can hand it settings wglink doesn't write.
+func TestWriteRefusesOddShapes(t *testing.T) {
+	shell := nodetest.Shell(t)
+	nodetest.NeedStubs(t, shell)
+	two := wgconf.Interface{
+		Network:    "lab",
+		Addresses:  []netip.Prefix{netip.MustParsePrefix("10.99.0.1/24")},
+		ListenPort: 51820,
+		Peers: []wgconf.Peer{
+			{Name: "nas", PublicKey: keyA, PresharedKey: true, AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.99.0.2/32")}, Endpoint: "nas.lan:51820"},
+			{Name: "pi", PublicKey: keyB, AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.99.0.3/32")}, Keepalive: 25},
+		},
+	}
+	good := string(wgconf.Render(two))
+	// Control: Render's own text goes through.
+	f := nodetest.New(t, shell, 0)
+	n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
+	if _, _, err := n.EnsureKey(ctx, "wg-lab"); err != nil {
+		t.Fatal(err)
+	}
+	f.WriteFile("wg-lab.psk.nas", secret("nas psk")+"\n")
+	if _, err := n.Write(ctx, Write{Iface: "wg-lab", Config: []byte(good)}); err != nil {
+		t.Fatalf("Render's own text: %v", err)
+	}
+	dup := two
+	dup.Peers = []wgconf.Peer{two.Peers[0], two.Peers[1]}
+	dup.Peers[1].PublicKey = keyA
+	for name, config := range map[string]string{
+		"PostUp":                 strings.Replace(good, "ListenPort = 51820\n", "ListenPort = 51820\nPostUp = touch /tmp/wglink-cf01\n", 1),
+		"second [Interface]":     good + "\n[Interface]\nPostUp = touch /tmp/wglink-cf01\n",
+		"lower-case postup":      strings.Replace(good, "[Peer]\n# pi\n", "[Peer]\n# pi\npostup = touch /tmp/wglink-cf01\n", 1),
+		"Table":                  strings.Replace(good, "ListenPort = 51820\n", "ListenPort = 51820\nTable = off\n", 1),
+		"extra comment":          strings.Replace(good, "[Interface]\n", "[Interface]\n# hello\n", 1),
+		"trailing space":         strings.Replace(good, "PersistentKeepalive = 25\n", "PersistentKeepalive = 25 \n", 1),
+		"CRLF":                   strings.ReplaceAll(good, "\n", "\r\n"),
+		"another peer's PSK":     strings.Replace(good, "PresharedKey = @nas", "PresharedKey = @pi", 1),
+		"no marker":              strings.SplitN(good, "\n", 2)[1],
+		"marker with more":       strings.Replace(good, "replaced on the next apply.", "replaced on the next apply. Also this.", 1),
+		"peers out of order":     swapPeers(good),
+		"two peers with one key": string(wgconf.Render(dup)),
+		"value after a comment":  strings.Replace(good, "Endpoint = nas.lan:51820", "Endpoint = nas.lan:51820 # PostUp = x", 1),
+		"peer name with a slash": strings.Replace(good, "# pi\n", "# ../pi\n", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if config == good {
+				t.Fatal("the case doesn't change the config")
+			}
+			checkWriteRefuses(t, shell, []byte(config))
 		})
 	}
 }

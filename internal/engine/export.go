@@ -65,10 +65,14 @@ func (s *Session) export(ctx context.Context, network, member string, fresh bool
 	if p.assigned == nil {
 		return &Exported{Plan: p}, fmt.Errorf("can't work out addresses for %s", network)
 	}
+	if len(p.keyProblems) > 0 {
+		return &Exported{Plan: p}, fmt.Errorf("members of %s have public keys wglink can't trust; fix that before exporting", network)
+	}
 
 	want := s.desired(ctx, p, n, member)
 	var missing []string
 	want.Peers = slices.DeleteFunc(want.Peers, func(peer wgconf.Peer) bool {
+		// A peer whose key apply is yet to make has a placeholder.
 		if !wgconf.ValidKey(peer.PublicKey) {
 			missing = append(missing, peer.Name)
 			return true

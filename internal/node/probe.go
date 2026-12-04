@@ -5,8 +5,11 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // Facts is what Probe learns about a node.
@@ -60,6 +63,12 @@ type Iface struct {
 	// The public keys of the private key in the config file and of the
 	// running interface; either can lag behind the key file.
 	ConfPub, LivePub string
+	// LiveKeyless: the running interface has no private key at all.
+	LiveKeyless bool
+	// BadKeys names where the node sent something that isn't a valid
+	// public key: "key file", "config" or "running interface". Probe leaves
+	// those keys empty; the plan refuses to go on.
+	BadKeys []string
 	// Hashes of preshared keys by peer name: in their files, and as the
 	// config file has them.
 	PSKFile, PSKConf map[string]string
@@ -68,7 +77,24 @@ type Iface struct {
 // StaleKey reports whether the config file or the running interface still
 // uses an older key than the key file.
 func (i *Iface) StaleKey() bool {
-	return i.PubKey != "" && (i.ConfPub != "" && i.ConfPub != i.PubKey || i.Up && i.LivePub != "" && i.LivePub != i.PubKey)
+	return i.PubKey != "" && (i.ConfPub != "" && i.ConfPub != i.PubKey || i.Up && (i.LiveKeyless || i.LivePub != "" && i.LivePub != i.PubKey))
+}
+
+// setKey records a public key the node reported: empty means it has none,
+// and anything else must be a valid key, or it is dropped and named in
+// BadKeys.
+func (i *Iface) setKey(dst *string, where, key string) {
+	switch {
+	case key == "":
+		*dst = ""
+	case wgconf.ValidKey(key):
+		*dst = key
+	default:
+		*dst = ""
+		if !slices.Contains(i.BadKeys, where) {
+			i.BadKeys = append(i.BadKeys, where)
+		}
+	}
 }
 
 // Probe gathers facts, including details for the given interfaces.
@@ -123,7 +149,7 @@ func parseProbe(out []byte) (*Facts, error) {
 			}
 		case "pub":
 			if cur != nil {
-				cur.PubKey = d.arg
+				cur.setKey(&cur.PubKey, "key file", d.arg)
 			}
 		case "up":
 			if cur != nil {
@@ -131,11 +157,15 @@ func parseProbe(out []byte) (*Facts, error) {
 			}
 		case "confpub":
 			if cur != nil {
-				cur.ConfPub = d.arg
+				cur.setKey(&cur.ConfPub, "config", d.arg)
 			}
 		case "livepub":
+			// wg prints "(none)" for an interface without a private key.
 			if cur != nil {
-				cur.LivePub = d.arg
+				cur.LiveKeyless = d.arg == "(none)"
+				if !cur.LiveKeyless {
+					cur.setKey(&cur.LivePub, "running interface", d.arg)
+				}
 			}
 		case "pskfile", "pskconf":
 			if peer, hash, ok := strings.Cut(d.arg, " "); cur != nil && ok {

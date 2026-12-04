@@ -37,7 +37,10 @@ as wglink.state.json.bak.
 
 Members wglink can't read, such as manual or unreachable ones, are taken from
 their peers' configs, and manual nodes are assumed to have their current
-config.`,
+config. Such a member's public key is taken from its peers only if every
+peer that names it gives the same valid key, and no other member has it;
+otherwise rebuild records no key for it and says why. A manual node's key
+comes from wglink.yaml.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			s, err := a.session()
@@ -77,6 +80,9 @@ config.`,
 				tw.Flush()
 				for _, n := range r.Notes {
 					fmt.Fprintf(out, "  %s %s\n", st.Yellow("note:"), n)
+				}
+				for _, p := range r.Problems {
+					fmt.Fprintf(out, "  %s %s\n", st.Red("problem:"), p)
 				}
 				fmt.Fprintln(out)
 			}

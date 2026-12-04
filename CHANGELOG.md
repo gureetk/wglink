@@ -6,6 +6,39 @@ Notable changes to wglink. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Public keys are checked wherever wglink takes one: from a node's probe and
+  status, from `wglink.state.json`, from peers' configs during
+  `state rebuild`, and from `wglink.yaml`. A key must be the canonical
+  base64 of 32 bytes, as `wg` requires. Before, keys from nodes and the
+  state file weren't checked at all, so a compromised node or an edited
+  state file could put any text into its peers' configs, including lines
+  such as a `PostUp` that wg-quick runs as root. A bad key from a node is
+  now a plan problem naming the node and the network; a bad key in the
+  state file stops wglink with an error naming the network and the member.
+  The last check before a config goes to a node refuses anything but
+  exactly what wglink renders.
+- Two members of a network with the same public key are a plan problem, and
+  `export` refuses too. A node could report another member's key, and cut
+  that member off from the others, which kept only one peer for the key.
+  `apply` also stops if a node reports another member's key when it makes
+  a new one.
+- `state rebuild` takes a member's public key from its peers' configs only
+  if every reachable peer that names it gives the same valid key and no
+  other member has it. Otherwise it records no key for that member and
+  reports a problem naming the member and its peers, and plan leaves the
+  member out of its peers' configs until it is applied again. Before, the
+  first peer's config won, so a peer could vouch for its own key and
+  receive an unreachable member's traffic. Rebuild's output now says when a
+  key came from peers; a manual node's key comes from `wglink.yaml`.
+
+### Changed
+
+- A manual node's `pubkey` must be the canonical form `wg` takes. A
+  non-canonical one, which `wg` refuses on its peers anyway, used to pass
+  `wglink.yaml` validation and `node add --pubkey`.
+
 ### Fixed
 
 - Hubs start on Ubuntu 26.04. AppArmor confines wg-quick there, and the

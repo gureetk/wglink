@@ -553,7 +553,10 @@ as wglink.state.json.bak.
 
 Members wglink can&#39;t read, such as manual or unreachable ones, are taken from
 their peers&#39; configs, and manual nodes are assumed to have their current
-config.
+config. Such a member&#39;s public key is taken from its peers only if every
+peer that names it gives the same valid key, and no other member has it;
+otherwise rebuild records no key for it and says why. A manual node&#39;s key
+comes from wglink.yaml.
 
 Usage:
   wglink state rebuild [flags]

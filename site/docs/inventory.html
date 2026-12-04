@@ -199,7 +199,12 @@ where <code>ip</code> can be left out.</p>
 addresses don't move when you add members later. The state file holds public
 keys, addresses and hashes, and no secrets. Keep both files together, for
 example in a private git repository. If the state file is lost,
-<code>wglink state rebuild</code> recovers it from the configs on the nodes.</p>
+<code>wglink state rebuild</code> recovers it from the configs on the nodes. A member it
+can't read, such as an unreachable one, is taken from its peers' configs, and
+its public key only if every peer that names it gives the same valid key and
+no other member has it. Otherwise rebuild records no key for it and says which
+peers disagree, and plan leaves it out of its peers' configs until it can be
+reached and applied again.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="quick-start.html"><span>Previous</span>Quick start</a>

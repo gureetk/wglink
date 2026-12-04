@@ -238,8 +238,8 @@ func TestLocalStatus(t *testing.T) {
 	f.WriteStub("pingable", "10.99.0.2\n")
 	// wg0 is someone else's, with one peer.
 	f.SetUp("wg0", false)
-	f.WriteStub("dump.wg0", "priv00000000000000000000000000000000000009A=\tpub0wg0\t51000\toff\n"+
-		"peerkeyAAAAAAAA=\t(none)\t203.0.113.5:51820\t10.8.0.0/24,10.8.0.1/32\t1700000090\t10\t20\t25\n")
+	f.WriteStub("dump.wg0", "priv00000000000000000000000000000000000009A=\tpub000000000000000000000000000000000000009A=\t51000\toff\n"+
+		"peerkeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\t(none)\t203.0.113.5:51820\t10.8.0.0/24,10.8.0.1/32\t1700000090\t10\t20\t25\n")
 
 	nd, _ := l.session(labNet).Node("pve1")
 	ifaces, err := LocalStatus(ctx, nd, true)

@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/gureetk/wglink/internal/atomicfile"
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // FileName is the state file kept beside wglink.yaml.
@@ -77,7 +80,25 @@ func Load(dir string) (*State, error) {
 			n.Members = map[string]*Member{}
 		}
 	}
+	if err := st.checkKeys(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return st, nil
+}
+
+// checkKeys refuses a member's public key that isn't a valid WireGuard key.
+// wglink writes these keys into the member's peers' configs, so a bad one
+// would end up there; a key with a newline would add lines of its own.
+func (st *State) checkKeys() error {
+	for _, name := range slices.Sorted(maps.Keys(st.Networks)) {
+		n := st.Networks[name]
+		for _, member := range n.MemberNames() {
+			if m := n.Members[member]; m != nil && m.PubKey != "" && !wgconf.ValidKey(m.PubKey) {
+				return fmt.Errorf("network %s, member %s: pubkey isn't a valid WireGuard public key; correct it, or move the file aside and run \"wglink state rebuild\"", name, member)
+			}
+		}
+	}
+	return nil
 }
 
 // Save writes the state to dir atomically.

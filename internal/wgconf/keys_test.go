@@ -50,9 +50,46 @@ func TestValidKey(t *testing.T) {
 		"not a key": false,
 		"":          false,
 		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk==": false,
+		// Go's lax decoder takes these as the same 32 bytes; wg refuses them.
+		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBml=": false,
+		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmn=": false,
+		// wg takes trailing whitespace; wglink doesn't, so that one key
+		// can't be two strings.
+		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\r": false,
+		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk= ":  false,
+		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\n": false,
+		// Go's decoder skips newlines, even in strict mode.
+		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBm\nk=":                                     false,
+		"\nyAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk":                                      false,
+		"yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\n\n[Interface]\nPostUp = touch /tmp/x": false,
+		"yAnz5TF-lXXJte14tji3zlMNq_hd2rYUIgJBgB3fBmk=":                                       false, // URL alphabet
+		"(none)": false,
 	} {
 		if ValidKey(k) != want {
 			t.Errorf("ValidKey(%q) = %v", k, !want)
+		}
+	}
+}
+
+// TestValidKeyAgreesWithWg: where wg is installed, ValidKey takes exactly
+// the keys wg takes, apart from the trailing whitespace wg ignores.
+func TestValidKeyAgreesWithWg(t *testing.T) {
+	if _, err := exec.LookPath("wg"); err != nil {
+		t.Skip("wg is not installed")
+	}
+	good := "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
+	keys := []string{good, good[:43], good[:43] + "==", "not a key", strings.Repeat("A", 43) + "=", strings.Repeat("/", 43) + "="}
+	// Every last character before "=": 16 of the 64 leave the unused bits clear.
+	for _, c := range "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" {
+		keys = append(keys, good[:42]+string(c)+"=")
+	}
+	for _, k := range keys {
+		// wg pubkey takes a private key; every 32 bytes are one.
+		cmd := exec.Command("wg", "pubkey")
+		cmd.Stdin = strings.NewReader(k + "\n")
+		wgTakes := cmd.Run() == nil
+		if got := ValidKey(k); got != wgTakes {
+			t.Errorf("ValidKey(%q) = %v, but wg pubkey %s it", k, got, map[bool]string{true: "takes", false: "refuses"}[wgTakes])
 		}
 	}
 }

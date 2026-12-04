@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // Status is a node's live WireGuard state.
@@ -132,13 +134,23 @@ func (st *IfaceStatus) parseDump(raw []byte) error {
 			if len(f) < 3 {
 				return fmt.Errorf("short interface line %q", l)
 			}
-			st.PublicKey = f[1]
+			// wg prints "(none)" for an interface without a private key.
+			switch {
+			case f[1] == "(none)":
+			case wgconf.ValidKey(f[1]):
+				st.PublicKey = f[1]
+			default:
+				return fmt.Errorf("the interface's public key in wg's dump isn't a valid key")
+			}
 			p, _ := strconv.ParseUint(f[2], 10, 16)
 			st.ListenPort = uint16(p)
 			continue
 		}
 		if len(f) < 8 {
 			return fmt.Errorf("short peer line %q", l)
+		}
+		if !wgconf.ValidKey(f[0]) {
+			return fmt.Errorf("peer %d's public key in wg's dump isn't a valid key", i)
 		}
 		p := PeerStatus{PublicKey: f[0], PresharedKey: f[1] != "(none)"}
 		if f[2] != "(none)" {

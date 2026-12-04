@@ -526,8 +526,8 @@ func testStatus(t *testing.T, shell []string) {
 	e := setup(t, shell, "none")
 	e.SetUp("wg-lab", false)
 	e.WriteStub("dump.wg-lab", "priv00000000000000000000000000000000000001A=\t"+pubOf1+"\t51820\toff\n"+
-		"peerkeyA\tpriv00000000000000000000000000000000000002A=\t192.168.1.20:51820\t10.99.0.2/32\t1700000000\t1024\t2048\t25\n"+
-		"peerkeyB\t(none)\t(none)\t10.99.0.3/32,192.168.50.0/24\t0\t0\t0\toff\n")
+		keyA+"\tpriv00000000000000000000000000000000000002A=\t192.168.1.20:51820\t10.99.0.2/32\t1700000000\t1024\t2048\t25\n"+
+		keyB+"\t(none)\t(none)\t10.99.0.3/32,192.168.50.0/24\t0\t0\t0\toff\n")
 	e.WriteStub("pingable", "10.99.0.2\n")
 	e.WriteStub("now", "1700000100\n")
 	two, three := PingTarget{"wg-lab", netip.MustParseAddr("10.99.0.2")}, PingTarget{"wg-lab", netip.MustParseAddr("10.99.0.3")}
@@ -576,7 +576,7 @@ func TestStatusAllInterfaces(t *testing.T) {
 			}
 			e.SetDown("wg-lab")
 			e.SetUp("wg0", false)
-			e.WriteStub("dump.wg0", "priv00000000000000000000000000000000000009A=\tpub0wg0\t51000\toff\n")
+			e.WriteStub("dump.wg0", "priv00000000000000000000000000000000000009A=\tpub000000000000000000000000000000000000009A=\t51000\toff\n")
 			os.WriteFile(filepath.Join(e.Dir, "other.conf"), []byte("[Interface]\n"), 0o600)
 			st, err := e.n.Status(ctx, AllInterfaces, nil)
 			if err != nil {
