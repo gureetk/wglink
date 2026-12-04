@@ -211,6 +211,50 @@ func TestUnitSuffixName(t *testing.T) {
 	})
 }
 
+// systemdUnit is the unit systemctl takes an argument to name: the
+// argument as it is if it ends in a unit type, else with ".service" added.
+func systemdUnit(arg string) string {
+	for _, typ := range []string{".service", ".socket", ".device", ".mount", ".automount", ".swap", ".target", ".path", ".timer", ".slice", ".scope"} {
+		if strings.HasSuffix(arg, typ) {
+			return arg
+		}
+	}
+	return arg + ".service"
+}
+
+// TestRemoveUnitSuffixName: an interface named "wg9.service", made before
+// D1, is removed, as renaming it to a name D1 allows does. remove.sh runs
+// "systemctl disable --now wg-quick@wg9.service", which stops and disables
+// the admin's own wg-quick@wg9 (Stage 0.2, item 2). Removing keeps today's
+// pattern, so it can't refuse the name: every systemctl call must name the
+// unit in full, with the whole interface name as the instance, such as
+// wg-quick@wg9.service.service (Stage 1 decision 5a). The stubs don't
+// resolve unit names; the test does, as systemctl would.
+func TestRemoveUnitSuffixName(t *testing.T) {
+	shell := nodetest.Shell(t)
+	nodetest.NeedStubs(t, shell)
+	knownfail.Run(t, "CF-14", 1, knownfail.Message("which systemd applies to the admin's wg-quick@wg9"), func(t testing.TB) {
+		f := nodetest.New(t, shell, 0)
+		f.SetUp("wg9", true)         // the admin's own
+		f.SetUp("wg9.service", true) // wglink's, from before D1
+		f.WriteFile("wg9.service.conf", string(rendered(false)))
+		n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "systemd"}
+		if err := n.Remove(ctx, "wg9.service"); err != nil {
+			t.Errorf("Remove: %v", err)
+		}
+		for _, l := range strings.Split(f.Log(), "\n") {
+			if !strings.HasPrefix(l, "systemctl ") {
+				continue
+			}
+			for _, arg := range strings.Fields(l)[1:] {
+				if systemdUnit(arg) == "wg-quick@wg9.service" {
+					t.Errorf("Remove ran %q, which systemd applies to the admin's wg-quick@wg9", l)
+				}
+			}
+		}
+	})
+}
+
 // TestLeadingHyphen: with iface "-x" the revert script runs
 // "mv -f '-x.conf.revert' '-x.conf'", which mv reads as options, so an
 // unconfirmed change is never undone (Stage 0.2, item 2).
