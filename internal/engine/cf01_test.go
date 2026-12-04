@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -292,6 +293,14 @@ func TestHostileStateKey(t *testing.T) {
 // nas's key from the first peer config that names it. pi lies, and a later
 // "apply --node pve1" makes pve1 trust pi's key for nas's address: pi can
 // then receive nas's traffic and send as nas (Stage 0.2, item 3).
+//
+// The rule Stage 1 implements (decision 5b, reused for CF-08 in Stage 3):
+// a key for an unreachable member is taken from peers only when every
+// reachable peer that names the member gives the same, valid key.
+// Otherwise rebuild records no key for that member and reports a problem
+// naming the member and the peers that disagree. Here pve1 and pi disagree
+// about nas, so rebuild must record no key for nas, and say so naming nas,
+// pi and pve1, as an error or in what it returns.
 func TestRebuildTrustsPeers(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -301,7 +310,8 @@ func TestRebuildTrustsPeers(t *testing.T) {
 		{"pi's own key", func(keys map[string]string) string { return keys["pi"] }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			knownfail.Run(t, "CF-01", 1, knownfail.Message("pve1 took pi's word for nas's key"), func(t testing.TB) {
+			want := knownfail.Message("rebuild didn't report that pi and pve1 disagree", "rebuild recorded", "pve1 took pi's word for nas's key")
+			knownfail.Run(t, "CF-01", 1, want, func(t testing.TB) {
 				l := newLab(t, "pve1", "nas", "pi")
 				l.apply(lab3, Options{})
 				keys := stateKeys(t, l.dir)["lab"]
@@ -316,8 +326,22 @@ func TestRebuildTrustsPeers(t *testing.T) {
 				l.fakes["pi"].WriteFile("wg-lab.conf", edited)
 				l.fakes["nas"].Fail("ssh: connect to host nas port 22: Connection refused")
 				os.Remove(filepath.Join(l.dir, state.FileName))
-				if _, err := l.session(lab3).Rebuild(ctx, nil); err != nil {
-					return // refused
+				rebuilt, err := l.session(lab3).Rebuild(ctx, nil)
+				var report []string
+				if err != nil {
+					report = append(report, err.Error())
+				}
+				for _, r := range rebuilt {
+					report = append(report, r.Notes...)
+					for _, m := range r.Members {
+						report = append(report, m.Node+": "+m.From)
+					}
+				}
+				if !slices.ContainsFunc(report, namesAll("nas", "pi", "pve1")) {
+					t.Errorf("rebuild didn't report that pi and pve1 disagree about nas's key: %q", report)
+				}
+				if got := stateKeys(t, l.dir)["lab"]["nas"]; got != "" {
+					t.Errorf("rebuild recorded %s as nas's key, which pi and pve1 disagree about", got)
 				}
 				tryApply(t, l.session(lab3), Options{Nodes: []string{"pve1"}})
 				got := l.conf("pve1", "wg-lab")
@@ -326,5 +350,17 @@ func TestRebuildTrustsPeers(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// namesAll matches text that names every one of the nodes, as words.
+func namesAll(nodes ...string) func(string) bool {
+	return func(text string) bool {
+		for _, n := range nodes {
+			if !regexp.MustCompile(`\b` + regexp.QuoteMeta(n) + `\b`).MatchString(text) {
+				return false
+			}
+		}
+		return true
 	}
 }
