@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +55,7 @@ jobs:
       fail-fast: false
       matrix:
         go: ["1.26.x", "1.27.x"]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,8 +64,14 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
       - name: install busybox
-        # Node scripts are tested under busybox sh too, as on Alpine.
-        run: command -v busybox || { sudo apt-get update -qq && sudo apt-get install -y -qq busybox; }
+        # Node scripts are tested under busybox sh too, as on Alpine. The
+        # runner comes with busybox-static, whose shell runs its own id, date
+        # and ip ahead of PATH, so the fake nodes' stubs can't stand in and
+        # those tests skip; Debian's busybox package replaces it.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox
+          dpkg -S "$(readlink -f "$(command -v busybox)")"
       - name: go test
         run: |
           status=0
@@ -78,10 +84,42 @@ jobs:
           fi
           exit "$status"
 
+  test-busybox:
+    # The tests again with only busybox's applets on the fake nodes' PATH
+    # (sed, awk, grep, coreutils), and busybox's shell for tests that use one
+    # shell, as on a busybox-only node such as Alpine. See internal/nodetest.
+    runs-on: ubuntu-24.04
+    env:
+      WGLINK_TEST_USERLAND: busybox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: install busybox
+        # Not busybox-static: see the test job.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox
+          dpkg -S "$(readlink -f "$(command -v busybox)")"
+      - name: go test
+        run: |
+          status=0
+          go test -race -count=1 ./... > test.log 2>&1 || status=$?
+          cat test.log
+          if [ "$status" -ne 0 ]; then
+            msg=$(grep -v -e '^ok ' -e '^?  ' test.log | tail -n 150 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
+            echo "::error title=go test (busybox userland) failed::$msg"
+          fi
+          exit "$status"
+
   integration:
     # Real WireGuard: two nodes in network namespaces, one more over SSH, and
-    # this runner itself through systemd. See test/integration.
-    runs-on: ubuntu-latest
+    # this runner itself through systemd, locally and over SSH. See
+    # test/integration.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,7 +151,7 @@ jobs:
           exit "$status"
 
   packages:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

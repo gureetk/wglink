@@ -28,6 +28,16 @@ func TestRevertTimer(t *testing.T) {
 		out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
+	// What the node sent back, checked for its private keys at the end.
+	var seen strings.Builder
+	var keys []string
+	t.Cleanup(func() {
+		for _, k := range keys {
+			if strings.Contains(seen.String(), k) {
+				t.Error("a private key leaked into what the node sent back")
+			}
+		}
+	})
 	for _, iface := range []string{"wgl-revert", "wgl-revert2"} {
 		cleanup := func() {
 			root("systemctl", "stop", "wglink-revert-"+iface+".timer")
@@ -39,6 +49,26 @@ func TestRevertTimer(t *testing.T) {
 		if _, _, err := host.EnsureKey(ctx, iface); err != nil {
 			t.Fatal(err)
 		}
+		key, err := root("cat", "/etc/wireguard/"+iface+".key")
+		if err != nil || len(key) != 44 {
+			t.Fatalf("reading the key of %s: %v", iface, err)
+		}
+		keys = append(keys, key)
+	}
+	write := func(w node.Write) error {
+		got, err := host.Write(ctx, w)
+		seen.Write(got)
+		if err != nil {
+			seen.WriteString(err.Error())
+		}
+		return err
+	}
+	confirm := func(iface string) error {
+		err := host.Confirm(ctx, iface)
+		if err != nil {
+			seen.WriteString(err.Error())
+		}
+		return err
 	}
 	config := func(addr string, port uint16) []byte {
 		return wgconf.Render(wgconf.Interface{Network: "revert", Addresses: []netip.Prefix{netip.MustParsePrefix(addr)}, ListenPort: port})
@@ -56,7 +86,7 @@ func TestRevertTimer(t *testing.T) {
 		}
 	}
 
-	if _, err := host.Write(ctx, node.Write{Iface: "wgl-revert", Config: config("198.18.5.1/24", 51990)}); err != nil {
+	if err := write(node.Write{Iface: "wgl-revert", Config: config("198.18.5.1/24", 51990)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := port("wgl-revert"); got != "51990" {
@@ -64,22 +94,22 @@ func TestRevertTimer(t *testing.T) {
 	}
 
 	// Not confirmed: systemd puts the old config back.
-	if _, err := host.Write(ctx, node.Write{Iface: "wgl-revert", Config: config("198.18.5.1/24", 51991), Revert: 3 * time.Second}); err != nil {
+	if err := write(node.Write{Iface: "wgl-revert", Config: config("198.18.5.1/24", 51991), Revert: 3 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
 	if got := port("wgl-revert"); got != "51991" {
 		t.Fatalf("listen port after the change %q", got)
 	}
 	waitFor("the timer to undo the change", func() bool { return port("wgl-revert") == "51990" })
-	if err := host.Confirm(ctx, "wgl-revert"); err == nil || !strings.Contains(err.Error(), "already undid") {
+	if err := confirm("wgl-revert"); err == nil || !strings.Contains(err.Error(), "already undid") {
 		t.Errorf("confirm after the timer: %v", err)
 	}
 
 	// Confirmed: the timer is gone and the change stays.
-	if _, err := host.Write(ctx, node.Write{Iface: "wgl-revert", Config: config("198.18.5.1/24", 51992), Revert: 3 * time.Second}); err != nil {
+	if err := write(node.Write{Iface: "wgl-revert", Config: config("198.18.5.1/24", 51992), Revert: 3 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
-	if err := host.Confirm(ctx, "wgl-revert"); err != nil {
+	if err := confirm("wgl-revert"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Second)
@@ -91,7 +121,7 @@ func TestRevertTimer(t *testing.T) {
 	}
 
 	// A new interface that isn't confirmed is taken down again.
-	if _, err := host.Write(ctx, node.Write{Iface: "wgl-revert2", Config: config("198.18.6.1/24", 51993), Revert: 3 * time.Second}); err != nil {
+	if err := write(node.Write{Iface: "wgl-revert2", Config: config("198.18.6.1/24", 51993), Revert: 3 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
 	// The script removes the config just after the interface goes.

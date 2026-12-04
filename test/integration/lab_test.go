@@ -6,10 +6,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +35,9 @@ type lab struct {
 	env   *[]string
 	nodes map[string]*machine
 	seen  *bytes.Buffer // everything wglink printed, to check for leaked keys
+	// keys holds every private and preshared key that has been on a node,
+	// with where it was first seen, for the leak check.
+	keys map[string]string
 }
 
 // machine is one node in the lab.
@@ -40,10 +46,19 @@ type machine struct {
 	lan   string   // its LAN address
 	run   []string // runs a command as root on it
 	wgDir string   // its /etc/wireguard, as the host sees it
+	iface string   // if set, the only interface of the lab's in wgDir
 }
 
 func newLab(t *testing.T) *lab {
-	l := &lab{t: t, dir: t.TempDir(), work: t.TempDir(), env: &[]string{}, nodes: map[string]*machine{}, seen: &bytes.Buffer{}}
+	l := &lab{t: t, dir: t.TempDir(), work: t.TempDir(), env: &[]string{}, nodes: map[string]*machine{}, seen: &bytes.Buffer{}, keys: map[string]string{}}
+	// At the end of every test, after all its subtests: no key that was on
+	// a node may appear in anything wglink printed or wrote beside the
+	// inventory.
+	t.Cleanup(l.checkLeaks)
+	// ssh's shared connections live in a directory of the lab's own, so no
+	// test reuses one another test left open, and end with the test.
+	*l.env = append(*l.env, "XDG_RUNTIME_DIR="+l.work)
+	t.Cleanup(func() { exec.Command("pkill", "-f", "^ssh: "+l.work+"/wglink-ssh/").Run() })
 	l.removeNetns(lanNS)
 	l.root("ip", "netns", "add", lanNS)
 	t.Cleanup(func() { l.removeNetns(lanNS) })
@@ -149,34 +164,41 @@ func (l *lab) addExecNode(name string, n int) {
 func (l *lab) addSSHNode(name string, n int) {
 	l.t.Helper()
 	nd := l.netnsNode(name, n)
-	home := filepath.Join(l.work, name)
-	id := filepath.Join(l.work, "id_ed25519")
-	if _, err := os.Stat(id); err != nil {
-		l.run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "wglink-test", "-f", id)
+	sshd := l.startSSHD(name, nd.run, nd.lan, 22)
+	l.t.Cleanup(func() {
+		l.removeNetns("wgl-" + name)
+		if !sshd.wait() {
+			l.t.Errorf("sshd on %s didn't stop", name)
+		}
+	})
+	l.wglink("node", "add", name, "--ssh", "root@"+nd.lan, "--service", "none")
+}
+
+// sshServer is an sshd the lab started for one node.
+type sshServer struct {
+	run     []string // the prefix that starts it as root where the node is
+	config  string
+	pidFile string
+	logFile string // a file, not a pipe: sessions outlive the listener
+	addr    string
+	done    chan struct{}
+}
+
+// sshClient makes the key and ssh config wglink logs in with, once per lab.
+func (l *lab) sshClient() (id string) {
+	l.t.Helper()
+	id = filepath.Join(l.work, "id_ed25519")
+	if _, err := os.Stat(id); err == nil {
+		return id
 	}
-	l.run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", filepath.Join(home, "host_key"))
+	l.run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "wglink-test", "-f", id)
 	pub, err := os.ReadFile(id + ".pub")
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	write := func(path, text string) {
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			l.t.Fatal(err)
-		}
-	}
-	write(filepath.Join(l.work, "authorized_keys"), string(pub))
-	write(filepath.Join(home, "sshd_config"), fmt.Sprintf(`ListenAddress %s:22
-HostKey %s/host_key
-PidFile %s/sshd.pid
-AuthorizedKeysFile %s/authorized_keys
-PermitRootLogin prohibit-password
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-UsePAM no
-StrictModes no
-`, nd.lan, home, home, l.work))
+	l.writeFile(filepath.Join(l.work, "authorized_keys"), string(pub))
 	cfg := filepath.Join(l.work, "ssh_config")
-	write(cfg, fmt.Sprintf(`Host *
+	l.writeFile(cfg, fmt.Sprintf(`Host *
     User root
     IdentityFile %s
     IdentitiesOnly yes
@@ -184,28 +206,104 @@ StrictModes no
     StrictHostKeyChecking accept-new
 `, id, l.work))
 	*l.env = append(*l.env, "WGLINK_SSH_CONFIG="+cfg)
+	return id
+}
 
-	sshd := exec.Command(nd.run[0], "/usr/sbin/sshd", "-D", "-e", "-f", filepath.Join(home, "sshd_config"))
-	var log bytes.Buffer
-	sshd.Stdout, sshd.Stderr = &log, &log
-	if err := sshd.Start(); err != nil {
+func (l *lab) writeFile(path, text string) {
+	l.t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		l.t.Fatal(err)
 	}
-	l.t.Cleanup(func() {
-		l.removeNetns("wgl-" + name)
-		sshd.Wait()
-	})
+}
+
+// startSSHD starts an sshd for node name on addr:port, as root through run,
+// that lets the lab's key in as root, and waits until it accepts connections.
+func (l *lab) startSSHD(name string, run []string, addr string, port int) *sshServer {
+	l.t.Helper()
+	l.sshClient()
+	home := filepath.Join(l.work, name)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		l.t.Fatal(err)
+	}
+	l.run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", filepath.Join(home, "host_key"))
+	s := &sshServer{run: run, config: filepath.Join(home, "sshd_config"), pidFile: filepath.Join(home, "sshd.pid"), logFile: filepath.Join(home, "sshd.log"), addr: net.JoinHostPort(addr, fmt.Sprint(port))}
+	l.writeFile(s.config, fmt.Sprintf(`ListenAddress %s
+HostKey %s/host_key
+PidFile %s
+AuthorizedKeysFile %s/authorized_keys
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+`, s.addr, home, s.pidFile, l.work))
+	s.start(l)
+	return s
+}
+
+// start starts sshd and waits until it accepts connections.
+func (s *sshServer) start(l *lab) {
+	l.t.Helper()
+	argv := append(slices.Clone(s.run), "/usr/sbin/sshd", "-D", "-e", "-f", s.config)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	log, err := os.OpenFile(s.logFile, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer log.Close()
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		l.t.Fatal(err)
+	}
+	s.done = make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(s.done)
+	}()
 	for start := time.Now(); ; time.Sleep(100 * time.Millisecond) {
-		if c, err := net.DialTimeout("tcp", nd.lan+":22", time.Second); err == nil {
+		if c, err := net.DialTimeout("tcp", s.addr, time.Second); err == nil {
 			c.Close()
-			break
+			return
 		}
 		if time.Since(start) > 10*time.Second {
-			l.t.Fatalf("sshd on %s didn't start:\n%s", name, log.String())
+			l.t.Fatalf("sshd on %s didn't start:\n%s", s.addr, s.log())
 		}
 	}
-	l.wglink("node", "add", name, "--ssh", "root@"+nd.lan, "--service", "none")
 }
+
+// stopListening stops the sshd that accepts new connections. Connections
+// it already handed off, such as ssh's shared master, keep working.
+func (s *sshServer) stopListening(l *lab) {
+	l.t.Helper()
+	pid := strings.TrimSpace(l.root("cat", s.pidFile))
+	l.root("kill", pid)
+	if !s.wait() {
+		l.t.Fatalf("sshd on %s didn't stop", s.addr)
+	}
+	if c, err := net.DialTimeout("tcp", s.addr, time.Second); err == nil {
+		c.Close()
+		l.t.Fatalf("sshd on %s still accepts connections", s.addr)
+	}
+}
+
+// wait waits a while for the sshd process to end, and reports whether it did.
+func (s *sshServer) wait() bool {
+	select {
+	case <-s.done:
+		return true
+	case <-time.After(10 * time.Second):
+		return false
+	}
+}
+
+// log returns what sshd has logged.
+func (s *sshServer) log() string {
+	b, _ := os.ReadFile(s.logFile)
+	return string(b)
+}
+
+// logins counts the SSH connections sshd has accepted.
+func (s *sshServer) logins() int { return strings.Count(s.log(), "Accepted publickey for root") }
 
 // addHostNode adds the machine running the tests as a local node that uses
 // systemd, when WGLINK_INTEGRATION_HOST=1 allows it.
@@ -213,17 +311,56 @@ func (l *lab) addHostNode(name, iface string) bool {
 	if os.Getenv("WGLINK_INTEGRATION_HOST") != "1" {
 		return false
 	}
-	nd := &machine{name: name, lan: lanHost, run: sudo(), wgDir: "/etc/wireguard"}
+	l.hostMachine(name, iface)
+	l.wglink("node", "add", name, "--local", "--sudo", "--endpoint", lanHost, "--service", "systemd")
+	return true
+}
+
+// addSSHHostNode adds the machine running the tests, with its real systemd,
+// as a node reached over SSH: an sshd on the lab's LAN address of the host,
+// port 2222, lets wglink in as root. So apply arms the undo timer there and
+// confirms each change over a new connection, as with any SSH node. Only
+// with WGLINK_INTEGRATION_HOST=1.
+func (l *lab) addSSHHostNode(name, iface string) (*sshServer, bool) {
+	l.t.Helper()
+	if os.Getenv("WGLINK_INTEGRATION_HOST") != "1" {
+		return nil, false
+	}
+	return l.sshHostNode(name, iface, "systemd"), true
+}
+
+// sshHostNode adds this machine as a node reached over SSH, with the given
+// service setting.
+func (l *lab) sshHostNode(name, iface, service string) *sshServer {
+	l.t.Helper()
+	l.hostMachine(name, iface)
+	l.root("mkdir", "-p", "/run/sshd")
+	sshd := l.startSSHD(name, sudo(), lanHost, 2222)
+	l.t.Cleanup(func() {
+		if out, err := l.tryRoot("cat", sshd.pidFile); err == nil {
+			l.tryRoot("kill", strings.TrimSpace(out))
+			sshd.wait()
+		}
+	})
+	l.wglink("node", "add", name, "--ssh", "ssh://root@"+lanHost+":2222", "--service", service)
+	return sshd
+}
+
+// hostMachine adds this machine as a lab node with one interface, and puts
+// its systemd units and files for that interface back as they were after
+// the test.
+func (l *lab) hostMachine(name, iface string) {
+	l.t.Helper()
+	nd := &machine{name: name, lan: lanHost, run: sudo(), wgDir: "/etc/wireguard", iface: iface}
 	l.nodes[name] = nd
 	cleanup := func() {
+		l.tryRoot("systemctl", "stop", "wglink-revert-"+iface+".timer")
 		l.tryRoot("systemctl", "disable", "--now", "wg-quick@"+iface)
 		l.tryRoot("ip", "link", "del", iface)
-		l.tryRoot("sh", "-c", "rm -f /etc/wireguard/"+iface+".*")
+		l.tryRoot("sh", "-c", "rm -f /etc/wireguard/"+iface+".* /etc/wireguard/."+iface+".*")
 	}
 	cleanup()
 	l.t.Cleanup(cleanup)
-	l.wglink("node", "add", name, "--local", "--sudo", "--endpoint", lanHost, "--service", "systemd")
-	return true
 }
 
 // run runs a host command as the test user.
@@ -247,18 +384,82 @@ func (l *lab) wglink(args ...string) string {
 }
 
 func (l *lab) tryWglink(args ...string) (string, error) {
+	l.collectKeys()
 	cmd := exec.Command(bin, append([]string{"--dir", l.dir}, args...)...)
 	cmd.Env = append(os.Environ(), *l.env...)
 	out, err := cmd.CombinedOutput()
 	l.seen.Write(out)
+	l.collectKeys()
 	return string(out), err
 }
 
 // on runs a command as root on a node.
 func (l *lab) on(name string, argv ...string) (string, error) {
+	isWglink := argv[0] == bin
 	argv = append(append([]string{}, l.nodes[name].run...), argv...)
 	out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+	if isWglink {
+		l.seen.Write(out)
+		l.collectKeys()
+	}
 	return string(out), err
+}
+
+// keyLine finds keys in configs: wglink's own, hand-written or exported.
+var keyLine = regexp.MustCompile(`(?im)^[ \t]*(?:PrivateKey|PresharedKey)[ \t]*=[ \t]*([A-Za-z0-9+/]{43}=)`)
+
+// collectKeys records every private and preshared key now on a node: in key
+// files, and in configs and their backups.
+func (l *lab) collectKeys() {
+	l.t.Helper()
+	for _, name := range slices.Sorted(maps.Keys(l.nodes)) {
+		nd := l.nodes[name]
+		out, err := l.tryRoot("sh", "-c", `for f in "$1"/* "$1"/.*; do if [ -f "$f" ]; then printf '\n==> %s\n' "${f##*/}"; cat "$f"; fi; done`, "sh", nd.wgDir)
+		if err != nil {
+			l.t.Errorf("reading the keys on %s: %v\n%s", name, err, out)
+			continue
+		}
+		for _, file := range strings.Split(out, "\n==> ")[1:] {
+			fname, body, _ := strings.Cut(file, "\n")
+			if nd.iface != "" && !strings.HasPrefix(fname, nd.iface+".") && !strings.HasPrefix(fname, "."+nd.iface+".") {
+				continue
+			}
+			var found []string
+			if strings.HasSuffix(fname, ".key") || strings.Contains(fname, ".psk.") {
+				found = append(found, strings.TrimSpace(body))
+			}
+			for _, m := range keyLine.FindAllStringSubmatch(body, -1) {
+				found = append(found, m[1])
+			}
+			for _, k := range found {
+				if len(k) == 44 && k != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" && l.keys[k] == "" {
+					l.keys[k] = name + ":" + fname
+				}
+			}
+		}
+	}
+}
+
+// checkLeaks fails the test if a key that was on any node appears in what
+// wglink printed, the state file, its backup or the inventory.
+func (l *lab) checkLeaks() {
+	l.collectKeys()
+	places := map[string]string{"wglink's output": l.seen.String()}
+	for _, f := range []string{"wglink.state.json", "wglink.state.json.bak", "wglink.yaml"} {
+		if b, err := os.ReadFile(filepath.Join(l.dir, f)); err == nil {
+			places[f] = string(b)
+		}
+	}
+	if len(l.keys) == 0 && len(l.nodes) > 0 && !l.t.Failed() {
+		l.t.Errorf("the leak check found no keys on %d nodes; is it reading their files?", len(l.nodes))
+	}
+	for key, from := range l.keys {
+		for where, text := range places {
+			if strings.Contains(text, key) {
+				l.t.Errorf("the key from %s is in %s", from, where)
+			}
+		}
+	}
 }
 
 // mustOn is on, failing the test if the command fails.

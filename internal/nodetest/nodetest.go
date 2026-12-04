@@ -1,21 +1,54 @@
 // Package nodetest fakes nodes for tests: wglink's real scripts run under a
 // real shell, with stub WireGuard, systemd and iproute2 tools that keep their
 // state in temp directories.
+//
+// Everything else the scripts run (sed, awk, grep, coreutils) comes from a
+// userland: this machine's own tools, or with WGLINK_TEST_USERLAND=busybox
+// only busybox's applets, as on a busybox-only node such as Alpine.
 package nodetest
 
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gureetk/wglink/internal/runner"
 )
+
+// UserlandEnv names the variable that picks the default userland for fakes:
+// "system" (the default) or "busybox".
+const UserlandEnv = "WGLINK_TEST_USERLAND"
+
+// The userlands a fake can run with.
+const (
+	System  = "system"  // this machine's tools from /usr/bin and /bin
+	Busybox = "busybox" // only busybox applets
+)
+
+// Userland returns the userland fakes use unless a test picks one.
+func Userland() string {
+	if os.Getenv(UserlandEnv) == Busybox {
+		return Busybox
+	}
+	return System
+}
+
+// Userlands lists the userlands this machine can run fakes with, for tests
+// that cover every one whatever the default.
+func Userlands() []string {
+	if _, err := exec.LookPath("busybox"); err == nil {
+		return []string{System, Busybox}
+	}
+	return []string{System}
+}
 
 // stubs stand in for system tools. They keep state in $STUB and log every
 // call to $STUB/log. Private keys look like "priv000…1=" and their public
@@ -28,7 +61,7 @@ genkey) n=$(cat "$STUB/keyseq" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >
 pubkey) sed 's/^priv/pub0/' ;;
 syncconf) cp "$3" "$STUB/synced.$2" ;;
 show)
-	if [ "$2" = all ]; then cat "$STUB/listen" 2>/dev/null; exit 0; fi
+	if [ "$2" = all ] && [ "$3" = listen-port ]; then cat "$STUB/listen" 2>/dev/null; exit 0; fi
 	if [ "$2" = interfaces ]; then ls "$STUB/up" 2>/dev/null | tr '\n' ' '; echo; exit 0; fi
 	if [ "$3" = public-key ]; then
 		# The running key: the dump's if there is one, else the config's.
@@ -116,9 +149,9 @@ echo "64 bytes from $ip: icmp_seq=1 ttl=64 time=0.42 ms"
 `,
 	"journalctl": "#!/bin/sh\necho 'journal: handshake failed'\n",
 	// The clock reads $STUB/now when set.
-	"date": "#!/bin/sh\nif [ \"$1\" = +%s ] && [ -e \"$STUB/now\" ]; then cat \"$STUB/now\"; exit 0; fi\nPATH=/usr/bin:/bin\nexec date \"$@\"\n",
+	"date": "#!/bin/sh\nif [ \"$1\" = +%s ] && [ -e \"$STUB/now\" ]; then cat \"$STUB/now\"; exit 0; fi\nPATH=$STUB_SYSPATH\nexec date \"$@\"\n",
 	// Pretend to be root, as wglink requires.
-	"id": "#!/bin/sh\nif [ \"$1\" = -u ]; then echo 0; else exec /usr/bin/id \"$@\"; fi\n",
+	"id": "#!/bin/sh\nif [ \"$1\" = -u ]; then echo 0; else PATH=$STUB_SYSPATH; exec id \"$@\"; fi\n",
 }
 
 // Shells lists the shells scripts must work under, by name.
@@ -140,16 +173,78 @@ func Shells(t testing.TB) map[string][]string {
 }
 
 // Shell returns one shell whose commands come from PATH, for tests that
-// aren't about shell differences.
+// aren't about shell differences: dash or bash, or busybox's own shell when
+// the default userland is busybox.
 func Shell(t testing.TB) []string {
-	for _, argv := range [][]string{{"dash"}, {"bash", "--posix"}} {
+	candidates := [][]string{{"dash"}, {"bash", "--posix"}}
+	if Userland() == Busybox {
+		candidates = [][]string{{"busybox", "sh"}}
+	}
+	for _, argv := range candidates {
 		if _, err := exec.LookPath(argv[0]); err == nil {
+			if Userland() == Busybox {
+				if own := ownTools(t, argv); len(own) > 0 {
+					t.Fatalf("%s=busybox, but this busybox's shell runs its own %s ahead of PATH, so the stubs can't stand in. "+
+						"It was built with FEATURE_SH_STANDALONE, as Debian's busybox-static is; install a busybox built without it, such as Debian's busybox package.",
+						UserlandEnv, strings.Join(own, ", "))
+				}
+			}
 			return argv
 		}
+	}
+	if Userland() == Busybox {
+		t.Fatalf("%s=busybox, but busybox is not installed", UserlandEnv)
 	}
 	t.Skip("no dash or bash")
 	return nil
 }
+
+// NeedStubs skips a test when the shell runs its own version of a stubbed
+// tool instead of the stub. Busybox built with FEATURE_SH_STANDALONE, such
+// as Debian's busybox-static, runs its applets ahead of PATH, so id, date
+// and ip would be the real ones and the fake would neither be root nor have
+// its interfaces.
+func NeedStubs(t testing.TB, shell []string) {
+	t.Helper()
+	if own := ownTools(t, shell); len(own) > 0 {
+		t.Skipf("%s runs its own %s ahead of PATH, so the stubs can't stand in", shell[0], strings.Join(own, ", "))
+	}
+}
+
+// ownTools lists the stubbed tools that shell runs from somewhere other
+// than PATH.
+func ownTools(t testing.TB, shell []string) []string {
+	t.Helper()
+	key := strings.Join(shell, " ")
+	if own, ok := shellTools.Load(key); ok {
+		return own.([]string)
+	}
+	bin := t.TempDir()
+	names := slices.Sorted(maps.Keys(stubs))
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "for c in " + strings.Join(names, " ") + "; do command -v \"$c\" || echo none; done"
+	cmd := exec.Command(shell[0], append(shell[1:], "-c", script)...)
+	cmd.Env = []string{"PATH=" + bin}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%s: looking up the stubs: %v", key, err)
+	}
+	var own []string
+	for i, got := range strings.Fields(string(out)) {
+		if i < len(names) && got != filepath.Join(bin, names[i]) {
+			own = append(own, names[i])
+		}
+	}
+	shellTools.Store(key, own)
+	return own
+}
+
+// shellTools caches ownTools by shell.
+var shellTools sync.Map
 
 // NeedStubbedIP skips tests that rely on the ip stub when the shell runs a
 // built-in ip instead, as some busybox builds do.
@@ -161,47 +256,120 @@ func NeedStubbedIP(t testing.TB, shell []string) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(shell[0], append(shell[1:], "-c", "command -v ip")...)
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	cmd.Env = []string{"PATH=" + bin + ":" + sysPath(t, Userland())}
 	if out, _ := cmd.Output(); strings.TrimSpace(string(out)) != stub {
 		t.Skipf("%s runs its own ip, so the stub can't stand in", shell[0])
 	}
 }
 
-// Fake is one pretend node.
-type Fake struct {
-	t     testing.TB
-	shell []string
-	env   []string
-	Stub  string // stub tool state
-	Dir   string // stands in for /etc/wireguard
+// sysPath returns the PATH that gives a userland's tools.
+func sysPath(t testing.TB, userland string) string {
+	t.Helper()
+	switch userland {
+	case System:
+		return "/usr/bin:/bin"
+	case Busybox:
+		return busyboxDir(t)
+	}
+	t.Fatalf("unknown userland %q", userland)
+	return ""
 }
 
-// New makes a fake node. keyBase offsets generated keys so that fakes in
-// one test don't share keys.
+var busybox struct {
+	once    sync.Once
+	path    string
+	applets []string
+	err     error
+}
+
+// busyboxDir returns a new directory holding a link to busybox for each of
+// its applets.
+func busyboxDir(t testing.TB) string {
+	t.Helper()
+	busybox.once.Do(func() {
+		if busybox.path, busybox.err = exec.LookPath("busybox"); busybox.err != nil {
+			return
+		}
+		var list []byte
+		list, busybox.err = exec.Command(busybox.path, "--list").Output()
+		for _, applet := range strings.Fields(string(list)) {
+			if !strings.Contains(applet, "/") {
+				busybox.applets = append(busybox.applets, applet)
+			}
+		}
+	})
+	if busybox.err != nil {
+		t.Fatalf("the busybox userland needs busybox: %v", busybox.err)
+	}
+	dir := t.TempDir()
+	for _, applet := range busybox.applets {
+		if err := os.Symlink(busybox.path, filepath.Join(dir, applet)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// Fake is one pretend node.
+type Fake struct {
+	t        testing.TB
+	shell    []string
+	env      []string
+	Userland string // System or Busybox
+	Stub     string // stub tool state
+	Dir      string // stands in for /etc/wireguard
+
+	mu      sync.Mutex
+	checked map[string]bool // exec-wrapper runs already checked for leaks
+	execed  bool
+}
+
+// New makes a fake node with the default userland. keyBase offsets
+// generated keys so that fakes in one test don't share keys.
 func New(t testing.TB, shell []string, keyBase int) *Fake {
 	t.Helper()
-	f := &Fake{t: t, shell: shell, Stub: t.TempDir(), Dir: t.TempDir()}
+	return NewIn(t, shell, keyBase, Userland())
+}
+
+// NewIn makes a fake node whose tools come from the given userland.
+func NewIn(t testing.TB, shell []string, keyBase int, userland string) *Fake {
+	t.Helper()
+	f := &Fake{t: t, shell: shell, Userland: userland, Stub: t.TempDir(), Dir: t.TempDir(), checked: map[string]bool{}}
 	bin := t.TempDir()
 	for name, body := range stubs {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	sys := sysPath(t, userland)
 	f.env = []string{
-		"PATH=" + bin + ":/usr/bin:/bin",
+		"PATH=" + bin + ":" + sys,
 		"STUB=" + f.Stub,
 		"STUB_WGDIR=" + f.Dir,
 		"STUB_KEYBASE=" + strconv.Itoa(keyBase),
+		"STUB_SYSPATH=" + sys,
 	}
 	return f
 }
 
+// SetEnv sets a variable the fake's scripts see, such as LC_ALL. Call it
+// before Exec.
+func (f *Fake) SetEnv(key, value string) {
+	f.env = slices.DeleteFunc(f.env, func(e string) bool { return strings.HasPrefix(e, key+"=") })
+	f.env = append(f.env, key+"="+value)
+}
+
 // Exec writes a wrapper that runs wglink's scripts as if on this fake and
-// returns it as an exec prefix for wglink.yaml.
+// returns it as an exec prefix for wglink.yaml. The wrapper keeps each
+// script and what it printed, and at the end of the test the fake fails it
+// if a private or preshared key appears in that output.
 func (f *Fake) Exec() []string {
 	f.t.Helper()
 	shell, err := exec.LookPath(f.shell[0])
 	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.Stub, "runs"), 0o755); err != nil {
 		f.t.Fatal(err)
 	}
 	var b strings.Builder
@@ -211,13 +379,54 @@ func (f *Fake) Exec() []string {
 		b.WriteString("export " + k + "=" + runner.Quote([]string{v}) + "\n")
 	}
 	b.WriteString(`if [ -e "$STUB/unreachable" ]; then cat "$STUB/unreachable" >&2; exit 255; fi` + "\n")
-	// wglink runs "sh -s" with the script on stdin; aim it at this fake's directory.
-	b.WriteString(`sed "s|^WG_DIR=.*|WG_DIR='$STUB_WGDIR'|" | exec ` + runner.Quote(append([]string{shell}, f.shell[1:]...)) + " -s\n")
+	// wglink runs "sh -s" with the script on stdin; aim it at this fake's
+	// directory, and keep the script and its output for the leak check.
+	b.WriteString(`run=$(mktemp "$STUB/runs/XXXXXX") || exit 1` + "\n")
+	b.WriteString(`cat >"$run.script"` + "\n")
+	b.WriteString(`sed "s|^WG_DIR=.*|WG_DIR='$STUB_WGDIR'|" "$run.script" | ` + runner.Quote(append([]string{shell}, f.shell[1:]...)) + ` -s >"$run.out" 2>"$run.err"` + "\n")
+	b.WriteString(`status=$?` + "\n")
+	b.WriteString(`cat "$run.out"; cat "$run.err" >&2` + "\n")
+	b.WriteString(`exit "$status"` + "\n")
 	path := filepath.Join(f.Stub, "node.sh")
 	if err := os.WriteFile(path, []byte(b.String()), 0o755); err != nil {
 		f.t.Fatal(err)
 	}
+	f.mu.Lock()
+	if !f.execed {
+		f.execed = true
+		f.t.Cleanup(f.CheckLeaks)
+	}
+	f.mu.Unlock()
 	return []string{path}
+}
+
+// CheckLeaks fails the test for each run through the Exec wrapper that
+// printed a private key, or a preshared key the fake was given or holds.
+// It runs by itself at the end of a test that called Exec.
+func (f *Fake) CheckLeaks() {
+	f.t.Helper()
+	scripts, _ := filepath.Glob(filepath.Join(f.Stub, "runs", "*.script"))
+	var keys [][]byte
+	for _, s := range scripts {
+		if b, err := os.ReadFile(s); err == nil {
+			keys = append(keys, f.psks(b)...)
+		}
+	}
+	for _, s := range scripts {
+		run := strings.TrimSuffix(s, ".script")
+		f.mu.Lock()
+		done := f.checked[run]
+		f.checked[run] = true
+		f.mu.Unlock()
+		if done {
+			continue
+		}
+		stdout, _ := os.ReadFile(run + ".out")
+		stderr, _ := os.ReadFile(run + ".err")
+		if what := leaked(stdout, stderr, keys); what != "" {
+			f.t.Errorf("%s leaked into the output of %s:\n%s\n%s", what, filepath.Base(run), stdout, stderr)
+		}
+	}
 }
 
 // Runner runs scripts on the fake and fails the test if a private or
@@ -237,6 +446,14 @@ func (f *Fake) Log() string {
 func (f *Fake) WriteStub(name, content string) {
 	f.t.Helper()
 	if err := os.WriteFile(filepath.Join(f.Stub, name), []byte(content), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// WriteFile writes a file in the fake's /etc/wireguard, as a hand edit would.
+func (f *Fake) WriteFile(name, content string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.Dir, name), []byte(content), 0o600); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -296,13 +513,8 @@ func (r fakeRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byt
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
-	if bytes.Contains(stdout.Bytes(), []byte("priv0")) || bytes.Contains(stderr.Bytes(), []byte("priv0")) {
-		f.t.Errorf("a private key leaked into script output:\n%s\n%s", stdout.String(), stderr.String())
-	}
-	for _, key := range f.psks(stdin) {
-		if bytes.Contains(stdout.Bytes(), key) || bytes.Contains(stderr.Bytes(), key) {
-			f.t.Errorf("a preshared key leaked into script output:\n%s\n%s", stdout.String(), stderr.String())
-		}
+	if what := leaked(stdout.Bytes(), stderr.Bytes(), f.psks(stdin)); what != "" {
+		f.t.Errorf("%s leaked into script output:\n%s\n%s", what, stdout.String(), stderr.String())
 	}
 	if err != nil {
 		return stdout.Bytes(), &runner.ExitError{Target: "fake", Code: cmd.ProcessState.ExitCode(), Stderr: stderr.String()}
@@ -310,16 +522,30 @@ func (r fakeRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byt
 	return stdout.Bytes(), nil
 }
 
-var pskVar = regexp.MustCompile(`(?m)^WG_PSKS='([^']*)'$`)
+// leaked names the kind of secret found in a script's output, if any: a
+// fake private key ("priv0…"), or one of the preshared keys.
+func leaked(stdout, stderr []byte, psks [][]byte) string {
+	for _, out := range [][]byte{stdout, stderr} {
+		if bytes.Contains(out, []byte("priv0")) {
+			return "a private key"
+		}
+		for _, key := range psks {
+			if bytes.Contains(out, key) {
+				return "a preshared key"
+			}
+		}
+	}
+	return ""
+}
 
 // psks are the preshared keys a script was given and the ones the fake has
 // stored.
 func (f *Fake) psks(script []byte) [][]byte {
 	var out [][]byte
-	if m := pskVar.FindSubmatch(script); m != nil {
-		for _, w := range bytes.Fields(m[1]) {
-			if _, key, ok := bytes.Cut(w, []byte("=")); ok {
-				out = append(out, key)
+	if v, ok := Assignment(script, "WG_PSKS"); ok {
+		for _, w := range strings.Fields(v) {
+			if _, key, ok := strings.Cut(w, "="); ok && key != "" {
+				out = append(out, []byte(key))
 			}
 		}
 	}
@@ -330,4 +556,43 @@ func (f *Fake) psks(script []byte) [][]byte {
 		}
 	}
 	return out
+}
+
+// Assignment returns the value a script gives a variable on a line of its
+// own, "NAME=value", with the value as runner.Quote writes one: a plain word,
+// or a single-quoted string in which each quote is closed, escaped and
+// reopened.
+func Assignment(script []byte, name string) (string, bool) {
+	prefix := []byte(name + "=")
+	var rest []byte
+	switch i := bytes.Index(script, append([]byte("\n"), prefix...)); {
+	case bytes.HasPrefix(script, prefix):
+		rest = script[len(prefix):]
+	case i >= 0:
+		rest = script[i+1+len(prefix):]
+	default:
+		return "", false
+	}
+	var b strings.Builder
+	for j := 0; j < len(rest); j++ {
+		switch c := rest[j]; c {
+		case '\'':
+			k := bytes.IndexByte(rest[j+1:], '\'')
+			if k < 0 {
+				return "", false
+			}
+			b.Write(rest[j+1 : j+1+k])
+			j += k + 1
+		case '\\':
+			if j+1 < len(rest) {
+				b.WriteByte(rest[j+1])
+				j++
+			}
+		case '\n', ' ', '\t', ';':
+			return b.String(), true
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), true
 }
