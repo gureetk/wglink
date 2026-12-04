@@ -76,16 +76,20 @@ func TestHubSystemd(t *testing.T) {
 			t.Errorf("forwarding on the host's %s = %q, want %s", iface, strings.TrimSpace(got), want)
 		}
 	}
-	// The spokes reach the hub. Each other through it needs this machine's
-	// firewall to pass forwarded packets, which wglink leaves alone, and
-	// Docker, as on CI runners, drops them. TestHub covers that, with the
-	// hub in a namespace of its own.
+	// The hub and the spokes reach each other; the hub pings first, as
+	// a spoke would wait for its old session to time out after the hub
+	// restarted. The spokes reaching each other through the hub needs this
+	// machine's firewall to pass forwarded packets, which wglink leaves
+	// alone, and Docker, as on CI runners, drops them. TestHub covers that,
+	// with the hub in a namespace of its own.
 	var addrs map[string]string
 	reached := func(t *testing.T) {
 		t.Helper()
 		l := l.in(t)
-		l.ping("alpha", addrs["host"])
-		l.ping("bravo", addrs["host"])
+		for _, spoke := range []string{"alpha", "bravo"} {
+			l.ping("host", addrs[spoke])
+			l.ping(spoke, addrs["host"])
+		}
 	}
 
 	if out := l.wglink("apply", "--yes"); !strings.Contains(out, "host: created "+iface) {
@@ -124,6 +128,6 @@ func TestHubSystemd(t *testing.T) {
 		l.root("systemctl", "restart", "wg-quick@"+iface)
 		forwards(t, "0")
 		l.ping("alpha", addrs["bravo"]) // directly now
-		l.ping("alpha", addrs["host"])
+		reached(t)
 	})
 }
