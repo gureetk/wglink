@@ -143,7 +143,8 @@ func TestHostileProbedKey(t *testing.T) {
 		"43 characters": freshKey[:43],
 	} {
 		t.Run(name, func(t *testing.T) {
-			knownfail.Run(t, "CF-01", 1, func(t testing.TB) {
+			want := knownfail.Message("config has PublicKey =", "the state file has nas's key as")
+			knownfail.Run(t, "CF-01", 1, want, func(t testing.TB) {
 				l := newLab(t, "pve1", "nas", "pi")
 				l.apply(lab3, Options{})
 				tryApply(t, l.lyingSession(lab3, "nas", bad), Options{})
@@ -169,8 +170,9 @@ func duplicates(conf string) []string {
 // member then has two peers with one key, so one of them silently loses
 // its tunnel (Stage 0.2, item 3), and pve1 lists its own key as a peer.
 func TestDuplicateKeys(t *testing.T) {
+	want := knownfail.Message("pi has two peers with key", "pve1 lists its own key as a peer's")
 	t.Run("from a probe", func(t *testing.T) {
-		knownfail.Run(t, "CF-01", 1, func(t testing.TB) {
+		knownfail.Run(t, "CF-01", 1, want, func(t testing.TB) {
 			l := newLab(t, "pve1", "nas", "pi")
 			l.apply(lab3, Options{})
 			pve1Key := stateKeys(t, l.dir)["lab"]["pve1"]
@@ -186,7 +188,7 @@ func TestDuplicateKeys(t *testing.T) {
 		})
 	})
 	t.Run("from the state file", func(t *testing.T) {
-		knownfail.Run(t, "CF-01", 1, func(t testing.TB) {
+		knownfail.Run(t, "CF-01", 1, want, func(t testing.TB) {
 			l := newLab(t, "pve1", "nas", "pi")
 			l.apply(lab3, Options{})
 			st, err := state.Load(l.dir)
@@ -226,7 +228,8 @@ func TestHostileStateKey(t *testing.T) {
 		"not a key":  "not-a-key",
 	} {
 		t.Run(name, func(t *testing.T) {
-			knownfail.Run(t, "CF-01", 1, func(t testing.TB) {
+			want := knownfail.Message("pve1's config took lines from the state file", "config has PublicKey =", "the state file has nas's key as")
+			knownfail.Run(t, "CF-01", 1, want, func(t testing.TB) {
 				l := newLab(t, "pve1", "nas", "pi")
 				l.apply(lab3, Options{})
 				st, err := state.Load(l.dir)
@@ -265,7 +268,7 @@ func TestRebuildTrustsPeers(t *testing.T) {
 		{"pi's own key", func(keys map[string]string) string { return keys["pi"] }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			knownfail.Run(t, "CF-01", 1, func(t testing.TB) {
+			knownfail.Run(t, "CF-01", 1, knownfail.Message("pve1 took pi's word for nas's key"), func(t testing.TB) {
 				l := newLab(t, "pve1", "nas", "pi")
 				l.apply(lab3, Options{})
 				keys := stateKeys(t, l.dir)["lab"]

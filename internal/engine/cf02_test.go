@@ -15,7 +15,7 @@ import (
 // no warning, and apply replaces that tunnel without --adopt.
 func TestUpWithoutConfig(t *testing.T) {
 	t.Run("without --adopt", func(t *testing.T) {
-		knownfail.Run(t, "CF-02", 2, func(t testing.TB) {
+		knownfail.Run(t, "CF-02", 2, knownfail.Message("no problem with nas's wg-lab"), func(t testing.TB) {
 			l := newLab(t, "pve1", "nas")
 			l.fakes["nas"].SetUp("wg-lab", false)
 			_, p := l.plan(labNet, Options{})

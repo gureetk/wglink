@@ -30,7 +30,8 @@ func TestCreatingRefusesNames(t *testing.T) {
 	nodetest.NeedStubs(t, shell)
 	for _, iface := range d1Refused {
 		t.Run(iface, func(t *testing.T) {
-			knownfail.Run(t, "CF-14", 1, func(t testing.TB) {
+			want := knownfail.Message("EnsureKey made a key for", "Write installed a config for")
+			knownfail.Run(t, "CF-14", 1, want, func(t testing.TB) {
 				f := nodetest.New(t, shell, 0)
 				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
 				if _, _, err := n.EnsureKey(ctx, iface); err == nil {
@@ -54,7 +55,8 @@ func TestProbeAndRemoveNames(t *testing.T) {
 	nodetest.NeedStubs(t, shell)
 	for _, iface := range []string{"-x", ".", ".."} {
 		t.Run(iface, func(t *testing.T) {
-			knownfail.Run(t, "CF-14", 1, func(t testing.TB) {
+			want := knownfail.Message("Probe asked about", "Remove ran for")
+			knownfail.Run(t, "CF-14", 1, want, func(t testing.TB) {
 				f := nodetest.New(t, shell, 0)
 				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
 				if _, err := n.Probe(ctx, []string{iface}); err == nil {
@@ -86,7 +88,7 @@ func TestProbeAndRemoveNames(t *testing.T) {
 func TestDottedNameSharesFiles(t *testing.T) {
 	shell := nodetest.Shell(t)
 	nodetest.NeedStubs(t, shell)
-	knownfail.Run(t, "CF-14", 1, func(t testing.TB) {
+	knownfail.Run(t, "CF-14", 1, knownfail.Message("writing wg0 deleted"), func(t testing.TB) {
 		f := nodetest.New(t, shell, 0)
 		n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
 		if _, _, err := n.EnsureKey(ctx, "wg0.psk"); err != nil {
@@ -117,7 +119,7 @@ func TestDottedNameSharesFiles(t *testing.T) {
 func TestUnitSuffixName(t *testing.T) {
 	shell := nodetest.Shell(t)
 	nodetest.NeedStubs(t, shell)
-	knownfail.Run(t, "CF-14", 1, func(t testing.TB) {
+	knownfail.Run(t, "CF-14", 1, knownfail.Message("which systemd applies to the admin's wg-quick@wg9"), func(t testing.TB) {
 		f := nodetest.New(t, shell, 0)
 		f.SetUp("wg9", true) // the admin's own
 		n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "systemd"}
@@ -141,7 +143,7 @@ func TestUnitSuffixName(t *testing.T) {
 func TestLeadingHyphen(t *testing.T) {
 	shell := nodetest.Shell(t)
 	nodetest.NeedStubs(t, shell)
-	knownfail.Run(t, "CF-14", 1, func(t testing.TB) {
+	knownfail.Run(t, "CF-14", 1, knownfail.Message("the revert timer left the unconfirmed change"), func(t testing.TB) {
 		f := nodetest.New(t, shell, 0)
 		n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "systemd"}
 		if _, _, err := n.EnsureKey(ctx, "-x"); err != nil {
@@ -193,7 +195,7 @@ func TestParseDumpFieldCount(t *testing.T) {
 		}
 		masked = append(masked, strings.Join(f, "\t"))
 	}
-	knownfail.Run(t, "CF-14", 1, func(t testing.TB) {
+	knownfail.Run(t, "CF-14", 1, knownfail.Message("parseDump read a dump with 5- and 9-field lines"), func(t testing.TB) {
 		st := &IfaceStatus{}
 		if err := st.parseDump([]byte(strings.Join(masked, "\n") + "\n")); err == nil {
 			t.Errorf("parseDump read a dump with 5- and 9-field lines: %+v", *st)
@@ -221,7 +223,7 @@ func TestStatusOfAll(t *testing.T) {
 		{"every interface", AllInterfaces},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			knownfail.Run(t, "CF-14", 1, func(t testing.TB) {
+			knownfail.Run(t, "CF-14", 1, knownfail.Message("Status returned"), func(t testing.TB) {
 				f := nodetest.New(t, shell, 0)
 				f.SetUp("all", false)
 				f.WriteStub("dump.all", allDump)

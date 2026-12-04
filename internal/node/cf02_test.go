@@ -24,7 +24,8 @@ func TestWriteLeavesForeignInterface(t *testing.T) {
 	for _, mode := range []wgconf.Change{wgconf.Restart, wgconf.Live} {
 		name := map[wgconf.Change]string{wgconf.Restart: "restart", wgconf.Live: "live"}[mode]
 		t.Run(name, func(t *testing.T) {
-			knownfail.Run(t, "CF-02", 2, func(t testing.TB) {
+			want := knownfail.Message("Write took over a running wg-lab", "Write ran", "Write installed wg-lab.conf")
+			knownfail.Run(t, "CF-02", 2, want, func(t testing.TB) {
 				f := nodetest.New(t, shell, 0)
 				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
 				if _, _, err := n.EnsureKey(ctx, "wg-lab"); err != nil {
@@ -68,7 +69,7 @@ func TestRemoveLeavesOtherLinks(t *testing.T) {
 	for _, managed := range []bool{false, true} {
 		name := map[bool]string{false: "no config", true: "a managed config"}[managed]
 		t.Run(name, func(t *testing.T) {
-			knownfail.Run(t, "CF-02", 2, func(t testing.TB) {
+			knownfail.Run(t, "CF-02", 2, knownfail.Message("Remove deleted tun0"), func(t testing.TB) {
 				f := nodetest.New(t, shell, 0)
 				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
 				if managed {

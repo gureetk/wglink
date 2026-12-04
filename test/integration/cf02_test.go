@@ -33,7 +33,7 @@ func TestForeignInterface(t *testing.T) {
 	l.wglink("connect", "alpha", "bravo", "--name", "lab")
 
 	t.Run("plan", func(t *testing.T) {
-		knownfail.Run(t, "CF-02", 2, func(t testing.TB) {
+		knownfail.Run(t, "CF-02", 2, knownfail.Message("plan found nothing wrong with alpha's wg-lab"), func(t testing.TB) {
 			out, err := l.tryWglink("plan")
 			if err == nil || !strings.Contains(out, "alpha") {
 				t.Errorf("plan found nothing wrong with alpha's wg-lab, which is up and not wglink's (%v):\n%s", err, out)

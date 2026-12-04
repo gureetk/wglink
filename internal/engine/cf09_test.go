@@ -16,7 +16,10 @@ import (
 // saves an IPv6 subnet there, and with no pinned subnet every later plan
 // panics in the allocator.
 func TestRebuildIPv6First(t *testing.T) {
-	knownfail.Run(t, "CF-09", 1, func(t testing.TB) {
+	// Today rebuild records the IPv6 subnet and address in the IPv4
+	// fields, and the next plan panics in the allocator.
+	want := knownfail.Message("rebuild recorded").OrPanic("As4 called on IPv6 address")
+	knownfail.Run(t, "CF-09", 1, want, func(t testing.TB) {
 		yaml := base + "  lab: {ipv6: auto, members: [pve1, nas, pi]}\n"
 		l := newLab(t, "pve1", "nas", "pi")
 		l.apply(yaml, Options{})

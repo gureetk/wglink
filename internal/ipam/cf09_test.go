@@ -23,7 +23,11 @@ func TestBadRecordedSubnets(t *testing.T) {
 		{"IPv4 subnet as the IPv6 one", true, Assigned{Subnet: pfx("10.99.0.0/24"), Subnet6: pfx("10.98.0.0/24"), Port: 51820}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			knownfail.Run(t, "CF-09", 1, func(t testing.TB) {
+			// Today an IPv6 subnet in the IPv4 field panics in the
+			// allocator, and an IPv4 one in the IPv6 field gives out
+			// IPv4-mapped addresses.
+			want := knownfail.Message("Resolve kept subnets", "got IPv4 address", "got IPv6 address").OrPanic("As4 called on IPv6 address")
+			knownfail.Run(t, "CF-09", 1, want, func(t testing.TB) {
 				res, err := Resolve(base(Net{Name: "lab", IPv6: c.ipv6, Members: members("a", "b"), Prev: c.prev}))
 				if err != nil {
 					return

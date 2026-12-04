@@ -38,7 +38,7 @@ func TestInterfaceNamesD1(t *testing.T) {
 	// Accepted today; D1 refuses them.
 	for _, iface := range []string{"-x", "_x", ".", "..", "a.b", "wg0.psk", "wg9.service", "a+b", "a=b", "all", "default", "interfaces"} {
 		t.Run(iface, func(t *testing.T) {
-			knownfail.Run(t, "CF-14", 1, func(t testing.TB) { refused(t, iface) })
+			knownfail.Run(t, "CF-14", 1, knownfail.Message("was accepted"), func(t testing.TB) { refused(t, iface) })
 		})
 	}
 }

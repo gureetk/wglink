@@ -62,7 +62,7 @@ func TestProbeRejectsBadKeys(t *testing.T) {
 	for _, field := range []string{"pub", "confpub", "livepub"} {
 		for name, bad := range badKeys {
 			t.Run(field+"/"+name, func(t *testing.T) {
-				knownfail.Run(t, "CF-01", 1, func(t testing.TB) {
+				knownfail.Run(t, "CF-01", 1, knownfail.Message("Probe took @"+field), func(t testing.TB) {
 					keys := map[string]string{"pub": keyA, "confpub": keyA, "livepub": keyA}
 					keys[field] = bad
 					f, err := Node{Runner: probeWith(keys["pub"], keys["confpub"], keys["livepub"])}.Probe(ctx, []string{"wg-lab"})
@@ -95,7 +95,8 @@ func TestWriteRefusesBadPublicKeys(t *testing.T) {
 		"43 characters": keyA[:43],
 	} {
 		t.Run(name, func(t *testing.T) {
-			knownfail.Run(t, "CF-01", 1, func(t testing.TB) {
+			want := knownfail.Message("Write accepted a config with PublicKey", "the config was installed", "the config was loaded")
+			knownfail.Run(t, "CF-01", 1, want, func(t testing.TB) {
 				f := nodetest.New(t, shell, 0)
 				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
 				if _, _, err := n.EnsureKey(ctx, "wg-lab"); err != nil {

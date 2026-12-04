@@ -47,7 +47,7 @@ func TestLoadRejectsBadKeys(t *testing.T) {
 		"43 characters": `"` + goodKey[:43] + `"`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			knownfail.Run(t, "CF-01", 1, func(t testing.TB) {
+			knownfail.Run(t, "CF-01", 1, knownfail.Message("Load kept pubkey"), func(t testing.TB) {
 				st, err := loadJSON(t, lab(key))
 				if err != nil {
 					return
@@ -73,7 +73,10 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"member address with a zone", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "fd00:1:2::/64", "members": {"pve1": {"ip": "fe80::1%eth0"}}}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			knownfail.Run(t, "CF-09", 1, func(t testing.TB) {
+			// Today Load accepts each one, and a null entry then panics
+			// in Addrs or NodeName.
+			want := knownfail.Message("Load accepted").OrPanic("invalid memory address or nil pointer dereference")
+			knownfail.Run(t, "CF-09", 1, want, func(t testing.TB) {
 				st, err := loadJSON(t, c.networks)
 				if err == nil {
 					t.Errorf("Load accepted %s", c.networks)
