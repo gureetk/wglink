@@ -13,7 +13,32 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
+
+// What wglink keeps of a command's output. A command that prints more is
+// stopped and its call fails, so a node can't make wglink hold more than
+// this, however long it streams. Honest nodes print far less: the most a
+// script prints is the probe on a host with a large routing table, about
+// 70 bytes a route, and a status of a hub, about 300 bytes a peer, so 32
+// MiB is room for some 400,000 routes or 100,000 peers. It is also twice
+// the 16 MiB the QEMU guest agent itself passes back, so a VM reached
+// through qm meets the agent's limit first. Scripts print errors in a line
+// or two, a wg-quick trace or 15 lines of the unit's journal; 1 MiB is
+// hundreds of times that.
+const (
+	MaxStdout = 32 << 20
+	MaxStderr = 1 << 20
+)
+
+// waitDelay is how long run waits for a command's output to close once the
+// command has exited or been stopped. Something it started, such as an
+// ssh ProxyCommand that outlives ssh, can hold the output open; run stops
+// waiting for it then.
+const waitDelay = 5 * time.Second
+
+// ErrOutputLimit reports a command that printed more than wglink keeps.
+var ErrOutputLimit = errors.New("printed more than wglink takes from a node, so it was stopped")
 
 // Runner runs commands on one node.
 type Runner interface {
@@ -90,29 +115,69 @@ func PCT(host Runner, vmid int) Via {
 	return Via{Host: host, Prefix: []string{"pct", "exec", id, "--"}, Name: fmt.Sprintf("pct %s on %s", id, host)}
 }
 
-// run executes argv locally and wraps failures in ExitError.
+// run executes argv locally and wraps failures in ExitError. It keeps at
+// most MaxStdout and MaxStderr of output, stopping the command at once if
+// it prints more, and doesn't wait more than waitDelay for the output to
+// close after the command has exited or ctx has ended.
 func run(ctx context.Context, target string, argv []string, stdin []byte) ([]byte, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("empty command")
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	var stdout, stderr bytes.Buffer
+	cmdCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd := exec.CommandContext(cmdCtx, argv[0], argv[1:]...)
+	stdout := &capped{limit: MaxStdout, stop: stop}
+	stderr := &capped{limit: MaxStderr, stop: stop}
 	cmd.Stdin = bytes.NewReader(stdin)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
-	if ctx.Err() != nil {
+	switch {
+	case stdout.over:
+		return nil, fmt.Errorf("%s: %w (more than %d MiB of output)", target, ErrOutputLimit, MaxStdout>>20)
+	case stderr.over:
+		return nil, fmt.Errorf("%s: %w (more than %d MiB of messages)", target, ErrOutputLimit, MaxStderr>>20)
+	case ctx.Err() != nil:
 		return stdout.Bytes(), fmt.Errorf("%s: %w", target, ctx.Err())
 	}
 	var xe *exec.ExitError
 	if errors.As(err, &xe) {
 		return stdout.Bytes(), &ExitError{Target: target, Code: xe.ExitCode(), Stderr: stderr.String()}
 	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The command exited 0, but its output stayed open: whatever
+		// still holds it could still be printing.
+		return nil, fmt.Errorf("%s: exited, but something it started kept its output open; stopped waiting after %s", target, waitDelay)
+	}
 	if err != nil {
 		return stdout.Bytes(), fmt.Errorf("%s: %w", target, err)
 	}
 	return stdout.Bytes(), nil
 }
+
+// capped keeps what a command prints, up to limit bytes. Past that it
+// keeps nothing more, stops the command and fails the write, which also
+// closes the pipe the command writes to. It has only Write, so io.Copy
+// can't go around it through a ReadFrom.
+type capped struct {
+	buf   bytes.Buffer
+	limit int
+	over  bool
+	stop  func()
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if c.over || c.buf.Len()+len(p) > c.limit {
+		c.over = true
+		c.stop()
+		return 0, ErrOutputLimit
+	}
+	return c.buf.Write(p)
+}
+
+func (c *capped) Bytes() []byte  { return c.buf.Bytes() }
+func (c *capped) String() string { return c.buf.String() }
 
 // Quote quotes argv for a POSIX shell. Plain words stay unquoted, which also
 // keeps them safe under shells like fish.

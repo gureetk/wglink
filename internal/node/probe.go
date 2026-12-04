@@ -2,7 +2,9 @@ package node
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -119,6 +121,7 @@ func parseProbe(out []byte) (*Facts, error) {
 	f := &Facts{UID: -1, Have: map[string]bool{}, WGPorts: map[string]uint16{}, Managed: map[string]string{}, Ifaces: map[string]*Iface{}}
 	var cur *Iface
 	sawEnd := false
+	var err error
 	for _, d := range parse(out) {
 		switch d.key {
 		case "hostname":
@@ -176,13 +179,23 @@ func parseProbe(out []byte) (*Facts, error) {
 		case "section":
 			switch d.arg {
 			case "addr":
-				f.Addrs = parseAddrs(d.raw)
+				if f.Addrs, err = parseAddrs(d.raw); err != nil {
+					return nil, fmt.Errorf("addresses: %w", err)
+				}
 			case "route":
-				f.Routes = parseRoutes(d.raw)
+				if f.Routes, err = parseRoutes(d.raw); err != nil {
+					return nil, fmt.Errorf("routes: %w", err)
+				}
 			case "udp":
-				f.UDPPorts = parseUDP(d.raw)
+				if f.UDPPorts, err = parseUDP(d.raw); err != nil {
+					return nil, fmt.Errorf("UDP ports: %w", err)
+				}
 			case "wgports":
-				for _, l := range lines(d.raw) {
+				ls, err := lines(d.raw)
+				if err != nil {
+					return nil, fmt.Errorf("WireGuard ports: %w", err)
+				}
+				for _, l := range ls {
 					fields := strings.Fields(l)
 					if len(fields) == 2 {
 						if p, err := strconv.ParseUint(fields[1], 10, 16); err == nil {
@@ -216,20 +229,40 @@ func parseUID(s string) int {
 	return int(uid)
 }
 
-func lines(b []byte) []string {
+// maxLine is the longest line lines reads. Lines of command output are
+// short, but one can be long and honest, such as a peer's allowed IPs in
+// wg's dump, which for 3,000 routes passes bufio's default of 64 KiB.
+// All of a node's output is capped at runner.MaxStdout anyway.
+const maxLine = 1 << 20
+
+// lines splits a section of command output into lines. A line longer than
+// maxLine is an error: the section can't be read whole, and a section read
+// only up to there would look complete.
+func lines(b []byte) ([]string, error) {
 	var out []string
-	sc := bufio.NewScanner(strings.NewReader(string(b)))
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(nil, maxLine)
 	for sc.Scan() {
 		out = append(out, sc.Text())
 	}
-	return out
+	if err := sc.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			return nil, fmt.Errorf("line %d is longer than %d KiB", len(out)+1, maxLine>>10)
+		}
+		return nil, err
+	}
+	return out, nil
 }
 
 // parseAddrs reads "ip -o addr show" lines such as
 // "2: eth0    inet 192.168.1.10/24 brd 192.168.1.255 scope global eth0".
-func parseAddrs(raw []byte) []Addr {
+func parseAddrs(raw []byte) ([]Addr, error) {
+	ls, err := lines(raw)
+	if err != nil {
+		return nil, err
+	}
 	var out []Addr
-	for _, l := range lines(raw) {
+	for _, l := range ls {
 		f := strings.Fields(l)
 		if len(f) < 4 || (f[2] != "inet" && f[2] != "inet6") {
 			continue
@@ -239,7 +272,7 @@ func parseAddrs(raw []byte) []Addr {
 			out = append(out, Addr{Iface: iface, Prefix: p})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // Route types that describe local addresses, which parseAddrs already covers.
@@ -249,9 +282,13 @@ var skipRouteTypes = map[string]bool{"local": true, "broadcast": true, "anycast"
 var routeTypes = map[string]bool{"unicast": true, "unreachable": true, "prohibit": true, "blackhole": true, "throw": true}
 
 // parseRoutes reads "ip -o route show table all" lines.
-func parseRoutes(raw []byte) []Route {
+func parseRoutes(raw []byte) ([]Route, error) {
+	ls, err := lines(raw)
+	if err != nil {
+		return nil, err
+	}
 	var out []Route
-	for _, l := range lines(raw) {
+	for _, l := range ls {
 		f := strings.Fields(l)
 		if len(f) == 0 || skipRouteTypes[f[0]] {
 			continue
@@ -277,14 +314,18 @@ func parseRoutes(raw []byte) []Route {
 		}
 		out = append(out, r)
 	}
-	return out
+	return out, nil
 }
 
 // parseUDP reads local ports from /proc/net/udp and udp6.
-func parseUDP(raw []byte) []uint16 {
+func parseUDP(raw []byte) ([]uint16, error) {
+	ls, err := lines(raw)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[uint16]bool{}
 	var out []uint16
-	for _, l := range lines(raw) {
+	for _, l := range ls {
 		f := strings.Fields(l)
 		if len(f) < 2 || f[0] == "sl" {
 			continue
@@ -300,5 +341,5 @@ func parseUDP(raw []byte) []uint16 {
 		seen[uint16(p)] = true
 		out = append(out, uint16(p))
 	}
-	return out
+	return out, nil
 }

@@ -68,6 +68,17 @@ Notable changes to wglink. The format follows
 - A probe that reports no user id, or one that isn't a plain number, counts
   as not root, a plan problem. Before, anything that didn't read as a
   number read as 0, root.
+- wglink keeps at most 32 MiB of what a command on a node prints and 1 MiB
+  of its messages. A command that prints more is stopped at once, and the
+  call fails with an error that says so; in `plan` it's a problem, as an
+  unreachable node is. Before, wglink kept everything, so a compromised node could
+  stream output for the whole two-minute timeout on every connection and
+  run the controller out of memory.
+- After a command exits or times out, wglink waits at most 5 seconds for
+  its output to close. Before, something the command left running with
+  the output open, such as an SSH `ProxyCommand` that outlived a killed
+  `ssh`, held wglink up for as long as it ran, timeout or not. A command
+  that exits 0 but leaves its output open counts as failed.
 
 ### Changed
 
@@ -87,6 +98,11 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- A line over 64 KiB in a node's report, such as its routes or `wg`'s dump,
+  ended that part of the report without a word, so what followed was lost
+  and, for example, addresses in use could go unseen when picking a subnet.
+  Lines up to 1 MiB are now read, and a longer one makes the probe or
+  status fail with an error naming the part.
 - `apply` counts confirming a change, and removing an interface from a
   node, as done only when the node's script prints its last line. Before,
   exit status 0 was enough, so a connection that ended early, or a wrapper
