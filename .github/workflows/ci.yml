@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, experiments/stage-0.3-main-ci]
   pull_request:
 
 permissions:
