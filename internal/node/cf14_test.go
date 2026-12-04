@@ -2,7 +2,9 @@ package node
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,24 +25,77 @@ import (
 // wglink creates.
 var d1Refused = []string{"-x", "_x", ".", "..", "a.b", "wg0.psk", "wg9.service", "a+b", "a=b", "all", "default", "interfaces"}
 
-// TestCreatingRefusesNames: EnsureKey and Write must refuse names outside
-// D1.
+// footprint is what a call can leave on a fake for iface: the stub log,
+// the stubs' state files, and the files for iface in its config directory.
+func footprint(f *nodetest.Fake, iface string) string {
+	var b strings.Builder
+	b.WriteString(f.Log())
+	filepath.WalkDir(f.Stub, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && path != filepath.Join(f.Stub, "log") {
+			b.WriteString("\nstub state " + strings.TrimPrefix(path, f.Stub))
+		}
+		return nil
+	})
+	entries, _ := os.ReadDir(f.Dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), iface+".") || strings.HasPrefix(e.Name(), "."+iface+".") {
+			data, _ := os.ReadFile(filepath.Join(f.Dir, e.Name()))
+			fmt.Fprintf(&b, "\nfile %s %x", e.Name(), sha256.Sum256(data))
+		}
+	}
+	return b.String()
+}
+
+// refuse runs call, which should refuse iface, and reports whether it
+// returned an error. A refusal means nothing ran on the node: no stub was
+// called, and no file for iface was added, changed or removed. An error
+// after something did run is not a refusal (a broken stub, or a script
+// that choked on the name), and fails t.
+func refuse(t testing.TB, f *nodetest.Fake, iface, what string, call func() error) bool {
+	t.Helper()
+	before := footprint(f, iface)
+	err := call()
+	if err == nil {
+		return false
+	}
+	if after := footprint(f, iface); after != before {
+		t.Errorf("%s for %q failed after running on the node, so it wasn't a refusal: %v\nbefore:\n%s\nafter:\n%s", what, iface, err, before, after)
+	}
+	return true
+}
+
+// TestCreatingRefusesNames: every call that creates or changes something
+// for a name, EnsureKey, Write, SetPSKs and Confirm, must refuse names
+// outside D1 before anything runs on the node. Probe, Status and Remove
+// are on the other side: see TestProbeAndRemoveNames.
 func TestCreatingRefusesNames(t *testing.T) {
 	shell := nodetest.Shell(t)
 	nodetest.NeedStubs(t, shell)
 	for _, iface := range d1Refused {
 		t.Run(iface, func(t *testing.T) {
-			want := knownfail.Message("EnsureKey made a key for", "Write installed a config for")
+			want := knownfail.Message("EnsureKey made a key for", "Write installed a config for", "SetPSKs stored preshared keys for", "Confirm ran for")
 			knownfail.Run(t, "CF-14", 1, want, func(t testing.TB) {
 				f := nodetest.New(t, shell, 0)
 				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
-				if _, _, err := n.EnsureKey(ctx, iface); err == nil {
+				if !refuse(t, f, iface, "EnsureKey", func() error { _, _, err := n.EnsureKey(ctx, iface); return err }) {
 					t.Errorf("EnsureKey made a key for %q", iface)
 				}
-				// A key made some other way: Write must still refuse.
+				// Each later call finds the node as if the calls before it
+				// had worked: a key made some other way, and a change with
+				// a revert timer armed. Each must still refuse.
 				f.WriteFile(iface+".key", "priv000000000000000000000000000000000000001=\n")
-				if _, err := n.Write(ctx, Write{Iface: iface, Config: rendered(false)}); err == nil {
+				if !refuse(t, f, iface, "Write", func() error {
+					_, err := n.Write(ctx, Write{Iface: iface, Config: rendered(false)})
+					return err
+				}) {
 					t.Errorf("Write installed a config for %q", iface)
+				}
+				if !refuse(t, f, iface, "SetPSKs", func() error { return n.SetPSKs(ctx, iface, map[string]string{"nas": keyB}) }) {
+					t.Errorf("SetPSKs stored preshared keys for %q", iface)
+				}
+				f.WriteFile("."+iface+".revert", "#!/bin/sh\n")
+				if !refuse(t, f, iface, "Confirm", func() error { return n.Confirm(ctx, iface) }) {
+					t.Errorf("Confirm ran for %q", iface)
 				}
 			})
 		})
@@ -50,19 +105,27 @@ func TestCreatingRefusesNames(t *testing.T) {
 // TestProbeAndRemoveNames: so that existing odd names can be cleaned up,
 // probing and removing keep today's pattern, minus a leading "-" (an option
 // to every tool) and "." and ".." (not device names).
+//
+// D1 doesn't say which side Status is on. It only reads, and is how an
+// admin looks at an interface with an old name before removing it, so it
+// is on the probing side here, as the Stage 0 sign-off suggested; Stage 1
+// item 2 confirms or changes that.
 func TestProbeAndRemoveNames(t *testing.T) {
 	shell := nodetest.Shell(t)
 	nodetest.NeedStubs(t, shell)
 	for _, iface := range []string{"-x", ".", ".."} {
 		t.Run(iface, func(t *testing.T) {
-			want := knownfail.Message("Probe asked about", "Remove ran for")
+			want := knownfail.Message("Probe asked about", "Status asked about", "Remove ran for")
 			knownfail.Run(t, "CF-14", 1, want, func(t testing.TB) {
 				f := nodetest.New(t, shell, 0)
 				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
-				if _, err := n.Probe(ctx, []string{iface}); err == nil {
+				if !refuse(t, f, iface, "Probe", func() error { _, err := n.Probe(ctx, []string{iface}); return err }) {
 					t.Errorf("Probe asked about %q", iface)
 				}
-				if err := n.Remove(ctx, iface); err == nil {
+				if !refuse(t, f, iface, "Status", func() error { _, err := n.Status(ctx, []string{iface}, nil); return err }) {
+					t.Errorf("Status asked about %q", iface)
+				}
+				if !refuse(t, f, iface, "Remove", func() error { return n.Remove(ctx, iface) }) {
 					t.Errorf("Remove ran for %q", iface)
 				}
 			})
@@ -79,6 +142,11 @@ func TestProbeAndRemoveNames(t *testing.T) {
 			t.Errorf("Remove %q: %v", iface, err)
 		}
 	}
+	for _, iface := range []string{"a.b", "a+b"} {
+		if _, err := n.Status(ctx, []string{iface}, nil); err != nil {
+			t.Errorf("Status %q: %v", iface, err)
+		}
+	}
 }
 
 // TestDottedNameSharesFiles: networks with iface wg0 and wg0.psk on one
@@ -91,10 +159,13 @@ func TestDottedNameSharesFiles(t *testing.T) {
 	knownfail.Run(t, "CF-14", 1, knownfail.Message("writing wg0 deleted"), func(t testing.TB) {
 		f := nodetest.New(t, shell, 0)
 		n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
-		if _, _, err := n.EnsureKey(ctx, "wg0.psk"); err != nil {
+		if refuse(t, f, "wg0.psk", "EnsureKey", func() error { _, _, err := n.EnsureKey(ctx, "wg0.psk"); return err }) {
 			return // refused, as D1 does
 		}
-		if _, err := n.Write(ctx, Write{Iface: "wg0.psk", Config: rendered(false)}); err != nil {
+		if refuse(t, f, "wg0.psk", "Write", func() error {
+			_, err := n.Write(ctx, Write{Iface: "wg0.psk", Config: rendered(false)})
+			return err
+		}) {
 			return
 		}
 		if _, _, err := n.EnsureKey(ctx, "wg0"); err != nil {
@@ -123,10 +194,13 @@ func TestUnitSuffixName(t *testing.T) {
 		f := nodetest.New(t, shell, 0)
 		f.SetUp("wg9", true) // the admin's own
 		n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "systemd"}
-		if _, _, err := n.EnsureKey(ctx, "wg9.service"); err != nil {
+		if refuse(t, f, "wg9.service", "EnsureKey", func() error { _, _, err := n.EnsureKey(ctx, "wg9.service"); return err }) {
 			return
 		}
-		if _, err := n.Write(ctx, Write{Iface: "wg9.service", Config: rendered(false)}); err != nil {
+		if refuse(t, f, "wg9.service", "Write", func() error {
+			_, err := n.Write(ctx, Write{Iface: "wg9.service", Config: rendered(false)})
+			return err
+		}) {
 			return
 		}
 		for _, l := range strings.Split(f.Log(), "\n") {
@@ -146,14 +220,17 @@ func TestLeadingHyphen(t *testing.T) {
 	knownfail.Run(t, "CF-14", 1, knownfail.Message("the revert timer left the unconfirmed change"), func(t testing.TB) {
 		f := nodetest.New(t, shell, 0)
 		n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "systemd"}
-		if _, _, err := n.EnsureKey(ctx, "-x"); err != nil {
+		if refuse(t, f, "-x", "EnsureKey", func() error { _, _, err := n.EnsureKey(ctx, "-x"); return err }) {
 			return
 		}
 		v1, v2 := rendered(false), bytes.Replace(rendered(false), []byte("51820"), []byte("51821"), 1)
-		if _, err := n.Write(ctx, Write{Iface: "-x", Config: v1}); err != nil {
+		if refuse(t, f, "-x", "Write", func() error { _, err := n.Write(ctx, Write{Iface: "-x", Config: v1}); return err }) {
 			return
 		}
-		if _, err := n.Write(ctx, Write{Iface: "-x", Config: v2, Revert: time.Minute}); err != nil {
+		if refuse(t, f, "-x", "Write with a revert timer", func() error {
+			_, err := n.Write(ctx, Write{Iface: "-x", Config: v2, Revert: time.Minute})
+			return err
+		}) {
 			return
 		}
 		f.FireRevert("-x")
