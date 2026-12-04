@@ -1,0 +1,159 @@
+//go:build integration
+
+package integration
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestSSHSystemd drives this machine as an SSH node with its real systemd:
+// apply arms the undo timer, then confirms each change over a new SSH
+// connection; a change it can't confirm that way is undone by the timer.
+// It adds a wg-quick unit and timers to this machine, so it runs only with
+// WGLINK_INTEGRATION_HOST=1 (in CI), where systemd is PID 1.
+func TestSSHSystemd(t *testing.T) {
+	if os.Getenv("WGLINK_INTEGRATION_HOST") != "1" {
+		t.Skip("set WGLINK_INTEGRATION_HOST=1 to run: it adds wg-quick and timer units to this machine")
+	}
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		t.Skip("systemd is not running this machine")
+	}
+	const iface = "wg-sys"
+	l := newLab(t)
+	l.addExecNode("alpha", 1)
+	sshd, _ := l.addSSHHostNode("host", iface)
+	l.wglink("connect", "alpha", "host", "--name", "sys", "--keepalive", "25")
+
+	// applied checks a change reached the host and was confirmed there: the
+	// unit runs, and the undo timer and its files are gone.
+	applied := func(t *testing.T) {
+		t.Helper()
+		l := l.in(t)
+		if out, _ := l.tryRoot("systemctl", "is-active", "wg-quick@"+iface); strings.TrimSpace(out) != "active" {
+			t.Errorf("wg-quick@%s is %s", iface, out)
+		}
+		if out, _ := l.tryRoot("systemctl", "is-enabled", "wg-quick@"+iface); strings.TrimSpace(out) != "enabled" {
+			t.Errorf("wg-quick@%s is %s", iface, out)
+		}
+		if out, _ := l.tryRoot("systemctl", "is-active", "wglink-revert-"+iface+".timer"); strings.TrimSpace(out) == "active" {
+			t.Error("the undo timer is still armed after apply")
+		}
+		for _, f := range []string{"." + iface + ".revert", iface + ".conf.revert"} {
+			if _, err := l.tryRoot("test", "-e", "/etc/wireguard/"+f); err == nil {
+				t.Errorf("%s was left behind", f)
+			}
+		}
+	}
+	// apply applies and checks that the host's changes were confirmed over
+	// connections of their own, not the shared one the rest used.
+	apply := func(t *testing.T, want string) {
+		t.Helper()
+		l := l.in(t)
+		l.wglink("plan") // opens the shared connection
+		before := sshd.logins()
+		out := l.wglink("apply", "--yes")
+		if !strings.Contains(out, want) {
+			t.Errorf("apply lacks %q:\n%s", want, out)
+		}
+		if sshd.logins() == before {
+			t.Errorf("apply confirmed without a new connection:\n%s", sshd.log())
+		}
+		applied(t)
+	}
+	keepalive := func(t *testing.T) string {
+		t.Helper()
+		return strings.TrimSpace(l.in(t).mustOn("host", "wg", "show", iface, "persistent-keepalive"))
+	}
+
+	apply(t, "host: created "+iface)
+	addrs := l.addrs("sys")
+	l.pingAll([]string{"alpha", "host"}, addrs)
+
+	t.Run("a live change is confirmed", func(t *testing.T) {
+		l := l.in(t)
+		before := l.ifindex("host", iface)
+		l.wglink("net", "set", "sys", "--keepalive", "30")
+		apply(t, "host: updated live "+iface)
+		if got := keepalive(t); !strings.HasSuffix(got, "\t30") {
+			t.Errorf("keepalive on the host: %q", got)
+		}
+		if after := l.ifindex("host", iface); after != before {
+			t.Errorf("the host's interface was recreated (%s, then %s)", before, after)
+		}
+		l.pingAll([]string{"alpha", "host"}, addrs)
+	})
+
+	t.Run("a restart is confirmed", func(t *testing.T) {
+		l := l.in(t)
+		l.wglink("ip", "sys", "host", ".50")
+		apply(t, "host: restarted "+iface)
+		addrs = l.addrs("sys")
+		if addrs["host"] != "10.99.0.50" {
+			t.Fatalf("host = %s", addrs["host"])
+		}
+		l.pingAll([]string{"alpha", "host"}, addrs)
+	})
+
+	t.Run("a change that can't be confirmed is undone", func(t *testing.T) {
+		l := l.in(t)
+		l.wglink("net", "set", "sys", "--keepalive", "35")
+		// The plan leaves ssh's shared connection open; with the listener
+		// gone, apply still writes over it, but the confirmation needs a
+		// new connection and fails.
+		l.wglink("plan")
+		sshd.stopListening(l)
+		out, err := l.tryWglink("apply", "--yes")
+		if err == nil || !strings.Contains(out, "couldn't confirm the change to "+iface+" on host") {
+			t.Fatalf("apply without a way back in: %v\n%s", err, out)
+		}
+		if got := keepalive(t); !strings.HasSuffix(got, "\t35") {
+			t.Errorf("the change wasn't made: keepalive %q", got)
+		}
+		// The timer fires a minute after the write.
+		for start := time.Now(); ; time.Sleep(2 * time.Second) {
+			_, err := l.tryRoot("test", "-e", "/etc/wireguard/."+iface+".revert")
+			if err != nil && strings.HasSuffix(keepalive(t), "\t30") {
+				break
+			}
+			if time.Since(start) > 100*time.Second {
+				out, _ := l.tryRoot("journalctl", "-u", "wglink-revert-"+iface, "--no-pager", "-n", "20")
+				t.Fatalf("the change wasn't undone: keepalive %q\n%s", keepalive(t), out)
+			}
+		}
+		if conf := l.nodeFile("host", iface+".conf"); !strings.Contains(conf, "PersistentKeepalive = 30") {
+			t.Errorf("config after the undo:\n%s", conf)
+		}
+		l.pingAll([]string{"alpha", "host"}, addrs)
+
+		// Once wglink can get in again, apply makes the change for good.
+		sshd.start(l)
+		if plan := l.wglink("plan"); !strings.Contains(plan, "host") || strings.Contains(plan, "Everything is up to date.") {
+			t.Errorf("plan after the undo:\n%s", plan)
+		}
+		apply(t, "host: updated live "+iface)
+		if got := keepalive(t); !strings.HasSuffix(got, "\t35") {
+			t.Errorf("keepalive: %q", got)
+		}
+		if plan := l.wglink("plan"); !strings.Contains(plan, "Everything is up to date.") {
+			t.Errorf("plan:\n%s", plan)
+		}
+	})
+
+	t.Run("removing the network removes the unit", func(t *testing.T) {
+		l := l.in(t)
+		l.wglink("net", "rm", "sys")
+		l.wglink("apply", "--yes")
+		if out, _ := l.tryRoot("systemctl", "is-enabled", "wg-quick@"+iface); strings.TrimSpace(out) == "enabled" {
+			t.Errorf("wg-quick@%s is still enabled", iface)
+		}
+		if _, err := l.tryRoot("ip", "link", "show", iface); err == nil {
+			t.Errorf("%s is still there", iface)
+		}
+		if out, err := l.tryRoot("sh", "-c", "ls -A /etc/wireguard | grep -F "+iface); err == nil {
+			t.Errorf("files left behind:\n%s", out)
+		}
+	})
+}
