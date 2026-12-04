@@ -124,25 +124,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: name checks in v6.18 and v7.0
+      - name: name checks on rename, IPv6 side
         run: |
-          uname -r; wg --version 2>/dev/null || true
           for tag in v6.18 v7.0; do
             mkdir -p "$RUNNER_TEMP/$tag"
-            for f in include/linux/netdevice.h net/core/dev.c net/ipv4/devinet.c net/ipv6/addrconf.c; do
+            for f in net/ipv6/addrconf.c include/linux/netdevice.h include/linux/sysctl.h include/linux/inetdevice.h include/net/addrconf.h include/net/net_namespace.h include/net/ip.h; do
               curl -fsSL "https://raw.githubusercontent.com/torvalds/linux/$tag/$f" -o "$RUNNER_TEMP/$tag/$(basename "$f")" || echo "fetch failed: $tag $f"
             done
+            echo "=================== $tag: definition of sysctl_dev_name_is_allowed"
+            grep -n -A4 'sysctl_dev_name_is_allowed' "$RUNNER_TEMP/$tag"/*.h || true
+            echo "=================== $tag: NETDEV_CHANGENAME in addrconf.c"
+            grep -n -B2 -A16 'case NETDEV_CHANGENAME' "$RUNNER_TEMP/$tag/addrconf.c" || true
           done
-          for tag in v6.18 v7.0; do
-            echo "=================== $tag: sysctl_dev_name_is_allowed and \"all\"/\"default\""
-            grep -n -B3 -A8 -e 'sysctl_dev_name_is_allowed' -e 'strcmp(name, "all")' -e '"default")' "$RUNNER_TEMP/$tag"/*.h "$RUNNER_TEMP/$tag"/*.c | head -n 150 || true
-            echo "=================== $tag: dev_valid_name"
-            awk '/^bool dev_valid_name/,/^}/' "$RUNNER_TEMP/$tag/dev.c" || true
-            echo "=================== $tag: rename path"
-            awk '/^int netif_change_name|^int dev_change_name/,/^}/' "$RUNNER_TEMP/$tag/dev.c" | head -n 80 || true
-            echo "=================== $tag: NETDEV_CHANGENAME in devinet.c"
-            grep -n -B2 -A8 'case NETDEV_CHANGENAME' "$RUNNER_TEMP/$tag/devinet.c" || true
-          done
-          echo "=================== diff of the lines that mention all/default names"
-          diff <(grep -n -e 'sysctl_dev_name_is_allowed' -e '"all"' -e '"default"' "$RUNNER_TEMP/v6.18/dev.c" "$RUNNER_TEMP/v6.18/netdevice.h" | sed 's/^[^:]*://') \
-               <(grep -n -e 'sysctl_dev_name_is_allowed' -e '"all"' -e '"default"' "$RUNNER_TEMP/v7.0/dev.c" "$RUNNER_TEMP/v7.0/netdevice.h" | sed 's/^[^:]*://') || true
