@@ -307,6 +307,21 @@ Notable changes to wglink. The format follows
   ports out of the check until `wg` lists its interfaces again. The same
   goes for a node whose `wg` is gone: the plan says to install
   wireguard-tools, without a port clash next to it.
+- A confirmation that reaches a node at the moment its undo timer runs out
+  no longer crosses the timer. The confirmation checked that the timer's
+  service wasn't running and then deleted the timer's backup of the old
+  config; a service that systemd had queued or was starting passed that
+  check, and the timer's script decided what to do from whether the backup
+  was still there. So `apply` could report a change as confirmed while the
+  node put the old config back, or, with the backup deleted under it, the
+  script took an interface that had been there all along for a new one:
+  it disabled `wg-quick@IFACE` and deleted the config. The window was a
+  fraction of a millisecond, once per change, a minute after it. Now what
+  the script does is fixed when the change is written; the confirmation
+  and the script each rename `/etc/wireguard/.IFACE.pending` before they
+  act, and only the one whose rename works goes on; and the confirmation
+  leaves a change alone whose timer's service is queued, starting or
+  running, and reports that the timer is undoing it.
 - Hubs start on Ubuntu 26.04. AppArmor confines wg-quick there, and the
   `PostUp` hook that turned on a hub's forwarding can't write to
   `/proc/sys`, so wg-quick deleted the interface again: when `apply`

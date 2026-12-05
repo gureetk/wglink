@@ -165,48 +165,77 @@ zero_unset() {
 	' "$1"
 }
 
-# arm_revert sets a systemd timer that puts the current config back, or
-# takes a new interface down, if wglink loses contact and can't confirm.
+# arm_revert sets a systemd timer that undoes this change if wglink loses
+# contact and can't confirm it: it puts the current config back, or takes a
+# new interface down. Which of the two is decided here and written into the
+# script the timer runs, so the script never has to work it out from the
+# files it finds when it runs.
+#
+# .IFACE.pending marks the change as neither confirmed nor undone yet.
+# confirm.sh and the timer's script each rename it before they act, and
+# only the one whose rename works acts: a file can be renamed away once.
 arm_revert() {
 	if ! use_systemd || ! have systemd-run; then
 		die "undoing a change needs systemd; apply with --no-revert to go ahead without it"
 	fi
 	timer=$WG_REVERT_UNIT
+	script="$WG_DIR/.$WG_IFACE.revert"
+	pending="$WG_DIR/.$WG_IFACE.pending"
 	systemctl stop "$timer.timer" 2>/dev/null || true
 	systemctl reset-failed "$timer.timer" "$timer.service" 2>/dev/null || true
-	if [ -f "$conf" ]; then cp -p -- "$conf" "$conf.revert"; else rm -f -- "$conf.revert"; fi
-	revert_script >"$WG_DIR/.$WG_IFACE.revert"
+	rm -f -- "$pending" "$WG_DIR/.$WG_IFACE.confirming" "$WG_DIR/.$WG_IFACE.reverting"
+	if [ -f "$conf" ]; then
+		cp -p -- "$conf" "$conf.revert"
+		revert_script restore >"$script"
+	else
+		rm -f -- "$conf.revert"
+		revert_script remove >"$script"
+	fi
+	: >"$pending"
 	# Named in full: systemd-run names the timer after the service.
-	systemd-run --quiet --collect --unit="$timer.service" --on-active="${WG_REVERT}s" \
-		--timer-property=AccuracySec=1s /bin/sh "$WG_DIR/.$WG_IFACE.revert" ||
+	if ! systemd-run --quiet --collect --unit="$timer.service" --on-active="${WG_REVERT}s" \
+		--timer-property=AccuracySec=1s /bin/sh "$script"; then
+		rm -f -- "$pending" "$script" "$conf.revert"
 		die "couldn't set the timer that undoes this change; apply with --no-revert to go ahead without it"
+	fi
 	out "@revert ${WG_REVERT}s"
 }
 
-# revert_script prints what the timer runs. Interface and unit names need no
-# escaping: wglink writes only names of letters, digits, "-" and "_". File
-# names get "--" all the same, since they are relative here.
+# revert_script MODE prints what the timer runs: for "restore", put the
+# config kept as IFACE.conf.revert back and load it; for "remove", take
+# down the interface this change creates and delete its config. Interface
+# and unit names need no escaping: wglink writes only names of letters,
+# digits, "-" and "_". File names get "--" all the same, since they are
+# relative here.
 revert_script() {
 	undo=$(revert_dropin)
 	cat <<EOF
 #!/bin/sh
 # Written by wglink: undoes a change to $WG_IFACE that wasn't confirmed.
 cd "\$(dirname "\$0")" || exit 1
-if [ -f '$WG_IFACE.conf.revert' ]; then
-	mv -f -- '$WG_IFACE.conf.revert' '$WG_IFACE.conf'
+# Only one of this script and wglink's confirmation acts on the change: the
+# one that renames this file first. If it is gone, there is nothing to undo.
+mv -f -- '.$WG_IFACE.pending' '.$WG_IFACE.reverting' 2>/dev/null || exit 0
 EOF
-	if [ -n "$undo" ]; then out "$undo"; fi
-	cat <<EOF
-	systemctl restart '$WG_UNIT'
-else
-	systemctl disable --now '$WG_UNIT'
-	rm -f -- '$WG_IFACE.conf'
+	case $1 in
+	restore)
+		cat <<EOF
+# The change replaced a config. Put that config back and load it.
+mv -f -- '$WG_IFACE.conf.revert' '$WG_IFACE.conf' || exit 1
 EOF
-	if [ -n "$undo" ]; then out "$undo"; fi
-	cat <<EOF
-fi
-rm -f -- "\$0"
+		if [ -n "$undo" ]; then out "$undo"; fi
+		out "systemctl restart '$WG_UNIT'"
+		;;
+	remove)
+		cat <<EOF
+# The change created $WG_IFACE. Take it down and delete its config.
+systemctl disable --now '$WG_UNIT'
+rm -f -- '$WG_IFACE.conf'
 EOF
+		if [ -n "$undo" ]; then out "$undo"; fi
+		;;
+	esac
+	out "rm -f -- '.$WG_IFACE.reverting' \"\$0\""
 }
 
 # revert_dropin prints the revert script's lines that put the drop-in back
@@ -217,15 +246,15 @@ revert_dropin() {
 	if [ -f "$file" ]; then old=$(cat -- "$file"); fi
 	if [ "$old" = "$(dropin_text)" ]; then return 0; fi
 	if [ -n "$old" ]; then
-		out "	mkdir -p -- '${file%/*}'"
-		out "	cat >'$file' <<'WGLINK_EOF'"
+		out "mkdir -p -- '${file%/*}'"
+		out "cat >'$file' <<'WGLINK_EOF'"
 		out "$old"
 		out "WGLINK_EOF"
 	else
-		out "	rm -f -- '$file'"
-		out "	rmdir -- '${file%/*}' 2>/dev/null"
+		out "rm -f -- '$file'"
+		out "rmdir -- '${file%/*}' 2>/dev/null"
 	fi
-	out "	systemctl daemon-reload"
+	out "systemctl daemon-reload"
 }
 
 # invocation UNIT prints the id systemd gave the unit's latest start, or

@@ -126,6 +126,15 @@ set_dropin() {
 	if use_systemd; then systemctl daemon-reload; fi
 }
 
+# fired UNIT: systemd is running the service UNIT, is starting or stopping
+# it, or has it queued to start. That is how a revert timer's service is
+# from the moment its timer runs out: at first only queued, which
+# "systemctl is-active" doesn't show.
+fired() {
+	systemctl show -p ActiveState -p Job "$1" 2>/dev/null |
+		grep -Eqx 'ActiveState=(active|activating|deactivating|reloading)|Job=.+'
+}
+
 # check_key FILE WHAT refuses a key file wg can't read, naming the file
 # but not what is in it. wg quotes a key it can't read when it reads a
 # config ("Key is not the correct length or format: `KEY'"), so a damaged

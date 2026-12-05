@@ -40,7 +40,8 @@ main() {
 		fi
 	fi
 	psk_peers "$WG_IFACE" | while read -r peer; do rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"; done
-	rm -f -- "$conf" "$conf.prev" "$conf.new" "$conf.revert" "$WG_DIR/.$WG_IFACE.revert" "$WG_DIR/$WG_IFACE.key"
+	rm -f -- "$conf" "$conf.prev" "$conf.new" "$conf.revert" "$WG_DIR/$WG_IFACE.key" \
+		"$WG_DIR/.$WG_IFACE.revert" "$WG_DIR/.$WG_IFACE.pending" "$WG_DIR/.$WG_IFACE.confirming" "$WG_DIR/.$WG_IFACE.reverting"
 	set_dropin ''
 	if [ -n "$kept" ]; then out "@kept"; fi
 	out "@removed"
