@@ -51,10 +51,13 @@ trap 'exit 143' TERM
 # whatever else is stuck here. write, remove and confirm keep it apart by
 # renaming its pending file, as before.
 #
-# Where there is no flock, or flock says it can't lock WG_DIR at all (any
-# status but 1, which is its "held by another": util-linux's on a
-# filesystem that can't lock a directory), the script goes on without a
-# lock, as every script did before.
+# Where there is no flock, or flock says it can't lock WG_DIR at all, the
+# script goes on without a lock, as every script did before. "Held by
+# another" is a status of 1 with nothing on standard error, from
+# util-linux's flock and from busybox's alike. Anything else says it
+# can't lock: util-linux's flock exits with another status (65 on a
+# filesystem that can't lock a directory), and busybox's exits 1 too but
+# says why ("flock: Bad file descriptor").
 node_lock() {
 	if ! have flock || [ ! -d "$WG_DIR" ] || [ ! -r "$WG_DIR" ]; then return 0; fi
 	exec 9<"$WG_DIR"
@@ -62,10 +65,10 @@ node_lock() {
 	lock_wait=$WG_LOCK_WAIT
 	while :; do
 		lock_rc=0
-		flock -n 9 2>/dev/null || lock_rc=$?
-		case $lock_rc in
-		0) break ;;
-		1) ;;
+		lock_err=$(flock -n 9 2>&1) || lock_rc=$?
+		case $lock_rc:$lock_err in
+		0:*) break ;;
+		1:) ;;
 		*)
 			exec 9<&-
 			break

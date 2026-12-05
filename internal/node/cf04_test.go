@@ -126,7 +126,7 @@ func TestOneScriptAtATimeOnANode(t *testing.T) {
 				}
 				e.LockWait(0)
 				for _, c := range changers {
-					err := c.run(e.n)
+					err := within(t, 30*time.Second, c.name, func() error { return c.run(e.n) })
 					if err == nil || !strings.Contains(err.Error(), lockedMsg) {
 						t.Errorf("%s while another script changes the node: %v", c.name, err)
 					}
@@ -158,6 +158,23 @@ func TestOneScriptAtATimeOnANode(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// within runs fn and returns its error, or fails the test if fn takes
+// longer than d: a script that a node lock should have stopped at once,
+// and that went on instead, can wait for ever at a hold that the first
+// script's test releases only later (Stage 3 sign-off, suggestion 5).
+func within(t *testing.T, d time.Duration, what string, fn func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(d):
+		t.Fatalf("%s didn't end within %s while another script held the node's lock: the lock didn't keep it out", what, d)
+		return nil
 	}
 }
 
@@ -389,29 +406,59 @@ func TestANodeWithoutFlock(t *testing.T) {
 	}
 }
 
-// TestAFlockThatCannotLock: a status other than 1 from flock says it can't
-// lock the directory at all, as util-linux's says on a filesystem without
-// locks for directories. The node is then one without a lock, not one that
-// is busy for ever.
+// TestAFlockThatCannotLock: flock can say that it can't lock the
+// directory at all: util-linux's with a status other than 1, as on a
+// filesystem without locks for directories, and busybox's with a status
+// of 1, the one it gives for a lock that is held, and a message, which it
+// prints only for an error (Stage 3 sign-off, suggestion 1). The node is
+// then one without a lock, not one that is busy for ever.
 func TestAFlockThatCannotLock(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		for _, flock := range []struct{ name, script string }{
+			{"util-linux", "#!/bin/sh\necho 'flock: 9: Bad file descriptor' >&2\nexit 65\n"},
+			{"busybox", "#!/bin/sh\necho 'flock: Bad file descriptor' >&2\nexit 1\n"},
+		} {
+			t.Run(name+"/"+flock.name, func(t *testing.T) {
+				e := confirmedAt(t, shell, "51820")
+				e.SetTool("flock", flock.script)
+				e.LockWait(0)
+				for _, c := range changers {
+					if c.name == "confirm" {
+						change(t, e, "51821")
+					}
+					if c.name == "remove" {
+						continue
+					}
+					if err := c.run(e.n); err != nil {
+						t.Errorf("%s where flock can't lock: %v", c.name, err)
+					}
+				}
+				if _, err := e.n.Remove(ctx, "wg-lab"); err != nil {
+					t.Errorf("remove where flock can't lock: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// TestAFlockThatSaysNothingIsHeld: a status of 1 with nothing on standard
+// error is a lock that another script holds, from util-linux's flock and
+// busybox's alike, and the script changes nothing.
+func TestAFlockThatSaysNothingIsHeld(t *testing.T) {
 	for name, shell := range nodetest.Shells(t) {
 		t.Run(name, func(t *testing.T) {
 			e := confirmedAt(t, shell, "51820")
-			e.SetTool("flock", "#!/bin/sh\necho 'flock: 9: Bad file descriptor' >&2\nexit 65\n")
+			change(t, e, "51821")
+			e.SetTool("flock", "#!/bin/sh\nexit 1\n")
 			e.LockWait(0)
+			before := content(t, e)
 			for _, c := range changers {
-				if c.name == "confirm" {
-					change(t, e, "51821")
-				}
-				if c.name == "remove" {
-					continue
-				}
-				if err := c.run(e.n); err != nil {
-					t.Errorf("%s where flock can't lock: %v", c.name, err)
+				if err := c.run(e.n); err == nil || !strings.Contains(err.Error(), lockedMsg) {
+					t.Errorf("%s where flock says the lock is held: %v", c.name, err)
 				}
 			}
-			if _, err := e.n.Remove(ctx, "wg-lab"); err != nil {
-				t.Errorf("remove where flock can't lock: %v", err)
+			if now := content(t, e); !maps.Equal(now, before) {
+				t.Errorf("files changed: %v, before %v", names(now), names(before))
 			}
 		})
 	}

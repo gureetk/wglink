@@ -75,7 +75,10 @@ Notable changes to wglink. The format follows
   ask for `--adopt`. A config's listen port is sent as a number, also from
   a line wglink hides, so that where `wg` reports port 0 (`wireguard-go` on
   a host without IPv6) `plan` still knows the interface's own port and
-  doesn't call it taken.
+  doesn't call it taken. This holds for every WireGuard interface on the
+  node, also one of a network that `--net` leaves out of the run: before,
+  `plan --net lab` on such a host warned that another network's port was
+  already in use on a node the two share, and to pin a different one.
   Preshared key hashes are named only by a peer name in the form wglink
   writes. Every node script now runs in the C locale. Hashes of configs
   wglink wrote, and of exports, are unchanged, so nothing reads as edited
@@ -144,6 +147,10 @@ Notable changes to wglink. The format follows
   and removing the interface didn't delete them. Every script now deletes
   what it has on the way when it ends on HUP, INT, TERM or PIPE as well,
   and removing an interface deletes every file name wglink uses for it.
+  When wglink itself gets SIGINT or SIGTERM, a script it runs on a local or
+  `exec` node now gets SIGTERM, so that it cleans up, and is killed only if
+  it still runs five seconds later. Before, it was killed at once. (Over
+  SSH the remote shell gets a hang-up, as before.)
 - Removing an interface deletes its config last. Since wglink removes only
   what a config it wrote marks as its own, a removal that was cut off after
   the config had gone left the key, the preshared keys and a hub's drop-in
@@ -261,6 +268,12 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- Standard input from `/dev/null`, as in a cron job or a CI step, passed
+  for a terminal, being a character device: `apply`, `rotate` and
+  `state rebuild` asked, read the end of the file as "no", said
+  "Nothing changed." or "Nothing saved." and exited 0, and `wglink ui`
+  started. They now stop with an error that names `--yes`, as they did
+  with input from a pipe.
 - One inventory no longer removes or rewrites what another inventory set up
   on a node they share. wglink's marker names a network, not an inventory,
   and wglink went by the marker alone:
@@ -517,8 +530,8 @@ Notable changes to wglink. The format follows
   that another wglink run is changing the node. The kernel drops the lock
   when the script ends, however it ends, so nothing can be left locked,
   and programs that outlive the script, such as wireguard-go, don't get
-  it. The script a revert timer runs takes no lock. A node without `flock`
-  has none, as before.
+  it. The script a revert timer runs takes no lock. A node without `flock`,
+  or whose `flock` says it can't lock that directory, has none, as before.
 - `apply` created an interface over a config that had appeared on the node
   since the plan, such as one another inventory wrote for a network of the
   same name: one with wglink's marker without asking, and with `--adopt`,
@@ -526,7 +539,12 @@ Notable changes to wglink. The format follows
   interface only if it still has no config for it; otherwise it changes
   nothing, `apply` stops and drops the record it had just made of the
   member, and the next `plan` shows the config as one this inventory has
-  no record of.
+  no record of. `apply` also stops, before it records anything of the
+  member, where the node has a key for the interface that wasn't there
+  when wglink planned: `apply` makes keys before any config, and a member
+  recorded with the other inventory's key made that inventory's interface
+  this one's to the next `plan` if the `apply` stopped before it got to
+  the node's config, as at another node that couldn't be reached.
 - `state rebuild` replaced the state file with what the nodes said at that
   moment, so one run with a node down, or with one edited config, could
   lose what the file was there to keep. It now merges, member by member

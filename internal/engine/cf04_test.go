@@ -12,6 +12,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/edit"
+	"github.com/gureetk/wglink/internal/node"
 	"github.com/gureetk/wglink/internal/runner"
 	"github.com/gureetk/wglink/internal/state"
 )
@@ -583,6 +584,7 @@ func TestTwoInventoriesOnOneNode(t *testing.T) {
 // writes: by that record the next plan would take the config for this
 // inventory's own.
 func TestApplyAfterAConfigAppearedOnANode(t *testing.T) {
+	const atKey = "pve1 has a key for wg-lab that wasn't there when wglink planned to create wg-lab"
 	const theirNet = base + "  lab: {subnet: 10.77.0.0/24, members: [pve1]}\n"
 	for _, c := range []struct {
 		name string
@@ -590,11 +592,15 @@ func TestApplyAfterAConfigAppearedOnANode(t *testing.T) {
 		// When the other inventory sets its network up: before the apply
 		// starts, or just before it writes its first config.
 		midway bool
+		// Where the apply stops: at pve1's key, which the other
+		// inventory made after the plan (Stage 3 sign-off, change 1), or
+		// at its config, when the apply made the key itself.
+		want string
 	}{
-		{"before the apply", Options{}, false},
-		{"before the apply, with --adopt", Options{Adopt: true}, false},
+		{"before the apply", Options{}, false, atKey},
+		{"before the apply, with --adopt", Options{Adopt: true}, false, atKey},
 		// The apply has made a key on each node by then, and recorded it.
-		{"between the apply's keys and its configs", Options{}, true},
+		{"between the apply's keys and its configs", Options{}, true, "is on this node now and wasn't when wglink planned to create wg-lab"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := newLab(t, "pve1", "nas")
@@ -625,7 +631,8 @@ func TestApplyAfterAConfigAppearedOnANode(t *testing.T) {
 			if !strings.Contains(theirs, "10.77.0.") {
 				t.Fatalf("the other inventory's config:\n%s", theirs)
 			}
-			if err == nil || !strings.Contains(err.Error(), "is on this node now and wasn't when wglink planned to create wg-lab") {
+			var stale *node.StaleError
+			if !errors.As(err, &stale) || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("apply after a config appeared on pve1: %v", err)
 			}
 			if now := l.conf("pve1", "wg-lab"); now != theirs {
@@ -641,6 +648,90 @@ func TestApplyAfterAConfigAppearedOnANode(t *testing.T) {
 				t.Errorf("the plan after: %v\n%s", p.Problems, render(p))
 			}
 		})
+	}
+}
+
+// Stage 3 sign-off, change 1. Two inventories each have a network "lab"
+// with interface wg-lab on pve1, and neither has set it up. This one plans
+// (no key on pve1), and then the other sets its "lab" up there. This
+// apply asks pve1 for a key, as its plan found none: before, key.sh kept
+// the other inventory's key and printed it, and the apply recorded pve1
+// with it and saved the state file. With nas out of reach the apply then
+// stopped before pve1's write, which would have refused, and kept the
+// record; by it the next plan took the other inventory's wg-lab for this
+// one's own and changed it live, without --adopt. Now the apply stops at
+// pve1's key, a key the node didn't make for it, before anything records
+// pve1.
+func TestAKeyThatCameAfterThePlan(t *testing.T) {
+	const theirNet = base + "  lab: {subnet: 10.77.0.0/24, members: [pve1]}\n"
+	l := newLab(t, "pve1", "nas")
+	other := l.otherInventory()
+	a, pa := l.plan(labNet, Options{})
+	if mp := members(pa, "lab")["pve1"]; len(pa.Problems) > 0 || mp.Action != Create || !mp.NewKey {
+		t.Fatalf("plan: %v\n%s", pa.Problems, render(pa))
+	}
+	other.apply(theirNet, Options{})
+	theirKey := other.session(theirNet).State.Networks["lab"].Members["pve1"].PubKey
+	theirs := snapshot(t, l, "pve1")
+	l.fakes["nas"].Fail("ssh: connect to host nas port 22: Connection refused")
+
+	err := a.Apply(ctx, pa, func(string, ...any) {})
+	var stale *node.StaleError
+	if !errors.As(err, &stale) || !strings.Contains(err.Error(), "pve1 has a key for wg-lab that wasn't there when wglink planned to create wg-lab") {
+		t.Errorf("apply after another inventory made pve1's key: %v", err)
+	}
+	if _, st := l.files(); bytes.Contains(st, []byte(theirKey)) {
+		t.Errorf("this inventory's state file has the other inventory's key for pve1:\n%s", st)
+	}
+	if now := snapshot(t, l, "pve1"); now != theirs {
+		t.Errorf("pve1 changed:\nbefore %s\nafter  %s", theirs, now)
+	}
+
+	// nas is back. The next plan doesn't take the other inventory's
+	// wg-lab for this one's: it says what it may be, and apply, which
+	// carries out only a plan without problems, leaves it alone.
+	if err := os.Remove(filepath.Join(l.fakes["nas"].Stub, "unreachable")); err != nil {
+		t.Fatal(err)
+	}
+	s, p := l.plan(labNet, Options{})
+	if sn := s.State.Networks["lab"]; sn != nil && sn.Members["pve1"] != nil {
+		t.Errorf("the state file records pve1 as a member: %+v", sn.Members["pve1"])
+	}
+	if !said(p.Problems, "pve1", "this inventory's state file doesn't record it") {
+		t.Errorf("the next plan:\n%s", render(p))
+	}
+	if err := s.Apply(ctx, p, func(string, ...any) {}); err == nil {
+		t.Errorf("the next apply went ahead")
+	}
+	if now := snapshot(t, l, "pve1"); now != theirs {
+		t.Errorf("pve1 changed after the next apply:\nbefore %s\nafter  %s", theirs, now)
+	}
+}
+
+// The other side of TestAKeyThatCameAfterThePlan: an apply of this
+// inventory cut off after it made pve1's key, here at nas, which can't be
+// reached, is run again. Its plan finds the key it made and doesn't ask
+// for one, so the run that follows completes.
+func TestARerunAfterTheKeysIsNotStopped(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	a, pa := l.plan(labNet, Options{})
+	l.fakes["nas"].Fail("ssh: connect to host nas port 22: Connection refused")
+	if err := a.Apply(ctx, pa, func(string, ...any) {}); err == nil || !strings.Contains(err.Error(), "creating a key on nas") {
+		t.Fatalf("apply with nas out of reach: %v", err)
+	}
+	if sm := l.session(labNet).State.Networks["lab"].Members["pve1"]; sm == nil || sm.PubKey == "" {
+		t.Fatalf("pve1's record after the cut: %+v", sm)
+	}
+	if err := os.Remove(filepath.Join(l.fakes["nas"].Stub, "unreachable")); err != nil {
+		t.Fatal(err)
+	}
+	_, p := l.plan(labNet, Options{})
+	if mp := members(p, "lab")["pve1"]; mp.NewKey {
+		t.Errorf("the plan after the cut makes pve1 a new key\n%s", render(p))
+	}
+	l.apply(labNet, Options{})
+	if _, p := l.plan(labNet, Options{}); !p.Empty() {
+		t.Errorf("the plan after the second apply:\n%s", render(p))
 	}
 }
 

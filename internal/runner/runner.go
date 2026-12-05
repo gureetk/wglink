@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gureetk/wglink/internal/sanitize"
@@ -122,7 +123,8 @@ func PCT(host Runner, vmid int) Via {
 // run executes argv locally and wraps failures in ExitError. It keeps at
 // most MaxStdout and MaxStderr of output, stopping the command at once if
 // it prints more, and doesn't wait more than waitDelay for the output to
-// close after the command has exited or ctx has ended.
+// close, or for a command it stopped to end, after the command has exited
+// or ctx has ended.
 func run(ctx context.Context, target string, argv []string, stdin []byte) ([]byte, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("empty command")
@@ -130,6 +132,17 @@ func run(ctx context.Context, target string, argv []string, stdin []byte) ([]byt
 	cmdCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	cmd := exec.CommandContext(cmdCtx, argv[0], argv[1:]...)
+	// Stopped, as when wglink gets SIGINT or SIGTERM, the command gets
+	// SIGTERM first, so that a node script reached locally or through exec
+	// cleans up what it has on its way (lib.sh's traps); ssh hangs up the
+	// remote one. Whatever is still running waitDelay later is killed. Where
+	// there is no SIGTERM to send (Windows), it is killed at once.
+	cmd.Cancel = func() error {
+		if err := cmd.Process.Signal(syscall.SIGTERM); err == nil || errors.Is(err, os.ErrProcessDone) {
+			return err
+		}
+		return cmd.Process.Kill()
+	}
 	stdout := &capped{limit: MaxStdout, stop: stop}
 	stderr := &capped{limit: MaxStderr, stop: stop}
 	cmd.Stdin = bytes.NewReader(stdin)

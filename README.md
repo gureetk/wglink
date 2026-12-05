@@ -684,14 +684,18 @@ that machine:
   nothing changed, and the command says that another wglink run is
   changing that node; run it again. The lock goes when the script ends,
   however it ends, and leaves no file. A machine without `flock` (it
-  comes with util-linux, and with most builds of busybox) has no such
-  lock: there, don't let two inventories' commands change the machine at
-  the same moment.
+  comes with util-linux, and with busybox where its build includes the
+  `flock` applet, which Ubuntu 24.04's doesn't), or whose `flock` says it
+  can't lock `/etc/wireguard`, has no such lock: there, don't let two
+  inventories' commands change the machine at the same moment.
 - An interface that `plan` found no config for is created only if the
   machine still has none when `apply` gets there. A config that appeared
   in between, as when the other inventory set up a network of the same
   name meanwhile, is left as it is; `apply` stops, and the next `plan`
-  shows it as a config this inventory has no record of.
+  shows it as a config this inventory has no record of. The same goes for
+  the interface's key, which `apply` makes before any config: if the
+  machine has one by then that `plan` didn't find, `apply` stops there,
+  before it records anything of that machine in the network.
 - `wglink state rebuild` can't tell this inventory's config from the
   other's for a network of the same name and interface name, since it is
   the command that makes the state file: see "The inventory" for what it
