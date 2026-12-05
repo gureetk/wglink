@@ -78,16 +78,17 @@ func TestScopedApplyAfterAKeyStoredOnOneSide(t *testing.T) {
 		name  string
 		setup func(l *lab) // leaves nas with a key for pve1 that pve1 doesn't have
 		then  string       // wglink.yaml for the apply that writes nas alone
+		keeps string       // how the warning ends
 	}{
 		{"preshared keys turned on", func(l *lab) {
 			l.apply(labNet, Options{})
 			l.cutApply(cf15Net, 2, "pve1 psk wg-lab")
-		}, cf15Net},
+		}, cf15Net, "; nas runs without one until both are applied, as its config has none"},
 		{"a new key for a pair", func(l *lab) {
 			l.apply(cf15Net, Options{})
 			l.dropPSK("nas", "pve1")
 			l.cutApply(cf15Net, 2, "pve1 psk wg-lab")
-		}, cf15MTU},
+		}, cf15MTU, "; nas keeps the one its config has until both are applied"},
 	} {
 		for _, how := range []string{"--node nas", "--node nas, pve1 unreachable"} {
 			t.Run(tc.name+", "+how, func(t *testing.T) {
@@ -107,7 +108,7 @@ func TestScopedApplyAfterAKeyStoredOnOneSide(t *testing.T) {
 				if r := reasons(members(p, "lab")["nas"]); strings.Contains(r, "preshared") {
 					t.Errorf("nas: %s", r)
 				}
-				if !strings.Contains(strings.Join(p.Warnings, "\n"), "nas doesn't load the preshared key it has stored for pve1") {
+				if w := strings.Join(p.Warnings, "\n"); !strings.Contains(w, "nas doesn't load the preshared key it has stored for pve1") || !strings.Contains(w, tc.keeps) {
 					t.Errorf("warnings:\n%s", strings.Join(p.Warnings, "\n"))
 				}
 				if !p.Empty() {

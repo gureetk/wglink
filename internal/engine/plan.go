@@ -446,7 +446,7 @@ func (p *Plan) lostKey(n *config.Network, iface, member string, sn *state.Networ
 		return false
 	}
 	sm, i := sn.Members[member], f.Ifaces[iface]
-	if sm == nil || sm.PubKey == "" || i == nil || i.PubKey != "" || len(i.BadKeys) > 0 {
+	if sm == nil || sm.PubKey == "" || i == nil || i.PubKey != "" || i.KeyFileBad || len(i.BadKeys) > 0 {
 		return false
 	}
 	// A member that a rename hasn't reached yet has the recorded key under
@@ -849,6 +849,12 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 		adopted := p.adopts(m.Name, np.Iface)
 		mp.Rotate = p.rotating(m.Name) || adopted
 		lost := mp.NewKey && !mp.Rotate && p.lostKey(n, np.Iface, m.Name, sn)
+		if i := f.Ifaces[np.Iface]; mp.NewKey && !mp.Rotate && i != nil && i.KeyFileBad {
+			// key.sh keeps a key file that isn't empty, and apply would
+			// stop there; only a rotation replaces it.
+			p.problem("%s: its key file for %s is there, but wg can't read a key from it, as after a hand edit; wglink doesn't replace a key it can't read on its own: put it back, or run \"wglink rotate %s %s\" to make %s a new key pair",
+				m.Name, np.Iface, n.Name, m.Name, m.Name)
+		}
 		if lost {
 			p.warn("network %s: %s's key file for %s is gone, though the state file records its key; apply makes a new key pair there, and its peers take the new public key when they are applied too",
 				n.Name, m.Name, np.Iface)

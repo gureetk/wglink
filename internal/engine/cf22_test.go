@@ -261,3 +261,48 @@ func TestAdoptKeepsTheKeyOfWhatItDoesntAdopt(t *testing.T) {
 		t.Errorf("nas's key changed")
 	}
 }
+
+// A key file that is there but that wg can't read, as after a hand edit,
+// isn't "gone": the probe sends "@pub" with nothing after it, where for a
+// file that is gone it sends no "@pub" line, so nothing new leaves the
+// node. key.sh keeps a key file that isn't empty, so apply would stop
+// there; the plan says so first, as a problem, and a rotation replaces it.
+// Before, the plan said "new key, as its key file is gone" and warned that
+// apply makes a new key pair, and apply then stopped at key.sh.
+func TestDamagedKeyFile(t *testing.T) {
+	for _, damage := range []string{"not a key\n", "a key and more"} {
+		t.Run(damage, func(t *testing.T) {
+			l := newLab(t, "pve1", "nas")
+			l.apply(labNet, Options{})
+			old := l.recordedKey("nas")
+			text := damage
+			if damage == "a key and more" {
+				text = l.keyFile("nas") + " and more\n"
+			}
+			l.fakes["nas"].WriteFile("wg-lab.key", text)
+
+			_, p := l.plan(labNet, Options{})
+			problems := strings.Join(p.Problems, "\n")
+			if !strings.Contains(problems, "nas: its key file for wg-lab is there, but wg can't read a key from it") || !strings.Contains(problems, `"wglink rotate lab nas"`) {
+				t.Errorf("problems:\n%s", problems)
+			}
+			if r := reasons(members(p, "lab")["nas"]); strings.Contains(r, "gone") || strings.Contains(strings.Join(p.Warnings, "\n"), "is gone") {
+				t.Errorf("a damaged key file reads as a gone one:\n%s", render(p))
+			}
+			// Outside --node, nothing is said: nas isn't applied.
+			if _, p := l.plan(labNet, Options{Nodes: []string{"pve1"}}); len(p.Problems) > 0 {
+				t.Errorf("plan --node pve1:\n%s", render(p))
+			}
+
+			// A rotation replaces it, and its peer takes the new key.
+			l.apply(labNet, Options{Rotate: []string{"nas"}})
+			now := l.recordedKey("nas")
+			if now == old || now == "" || !strings.Contains(l.conf("pve1", "wg-lab"), "PublicKey = "+now+"\n") {
+				t.Errorf("after rotate, nas's recorded key changed: %v; pve1 has it: %v", now != old, strings.Contains(l.conf("pve1", "wg-lab"), now))
+			}
+			if _, p := l.plan(labNet, Options{}); !p.Empty() || len(p.Problems) > 0 {
+				t.Errorf("after rotate:\n%s", render(p))
+			}
+		})
+	}
+}

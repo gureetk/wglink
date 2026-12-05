@@ -132,12 +132,12 @@ func (p *Plan) oneSided(n *config.Network, a, b string) pskState {
 		if !reached {
 			why = fmt.Sprintf("%s wasn't reached to tell whether its config has it", o)
 		}
-		keeps := "the one its config has"
+		keeps := fmt.Sprintf("%s keeps the one its config has until both are applied", w)
 		if has == "" {
-			keeps = "none, as its config has none"
+			keeps = fmt.Sprintf("%s runs without one until both are applied, as its config has none", w)
 		}
-		p.warn("network %s: %s doesn't load the preshared key it has stored for %s, since %s, as when an apply stopped between storing a new key and loading it on both, or the key file was changed by hand; %s keeps %s until both are applied",
-			n.Name, w, o, why, w, keeps)
+		p.warn("network %s: %s doesn't load the preshared key it has stored for %s, since %s, as when an apply stopped between storing a new key and loading it on both, or the key file was changed by hand; %s",
+			n.Name, w, o, why, keeps)
 	case reached && stored != other:
 		p.warn("network %s: %s and %s have different preshared keys; apply both to replace them", n.Name, a, b)
 	}

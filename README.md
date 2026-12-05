@@ -348,16 +348,18 @@ it as a problem, and `apply` makes no keys until it's installed.
 `wglink rotate` replaces a member's preshared keys along with its key pair.
 An `apply` that writes only one member of a pair, with `--node` or while the
 other is unreachable, keeps the key the two share in its config: it loads a
-key it has stored for the other only if the other's config has that key
-too. So when an `apply` stops after storing a new key on one member and
-before the other, the pair goes on with the key it had, `plan` says so, and
-the next `apply` of both loads or replaces it.
+key it has stored for the other only if its own config has that key already
+or the other's config has it. So when an `apply` stops after storing a new
+key on one member and before the other, the pair goes on with the key it
+had, `plan` says so, and the next `apply` of both loads or replaces it. The
+same goes for a member whose key file for the other is gone: it keeps the
+key its config has until both are applied.
 A key file that `wg` can't read, say after a hand edit, gets a new key when
 `apply` covers both members of the pair; an `apply --node` that covers only
 one keeps the key its config has and leaves the file alone, as above. A node
 never puts such a file into a config: it stops with an error that names the
-file, and `wglink rotate` replaces it. For a phone, each `wglink export` makes new keys: its peers store theirs,
-and the config carries the phone's. A peer that can't store its key once
+file, and `wglink rotate` replaces it. For a phone, each `wglink export`
+makes new keys: its peers store theirs, and the config carries the phone's. A peer that can't store its key once
 the config is written doesn't stop the others; `plan` then asks for the
 phone to be exported again, naming that peer.
 
@@ -931,7 +933,10 @@ can't hold wglink up.
   that the key is missing or unreadable. A key file that is gone gets a new
   key: the plan line says "new key, as its key file is gone", and when the
   state file recorded the old key, a warning says that the member's peers
-  need an `apply` to take the new one. Once the new
+  need an `apply` to take the new one. A key file that is there but that
+  `wg` can't read, say after a hand edit, is a plan problem instead: wglink
+  doesn't replace a key it can't read on its own, and
+  `wglink rotate NETWORK NODE` does. Once the new
   key is loaded and confirmed, no file on the node holds the old one:
   wglink keeps no `IFACE.conf.prev` of a config whose private or preshared
   key was replaced or dropped, however the key's line was written, if

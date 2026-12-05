@@ -717,7 +717,11 @@ Notable changes to wglink. The format follows
   as after `/etc/wireguard` was cleaned out by hand, got a new key with the
   same plan line as a member that never had one. The plan now says "new
   key, as its key file is gone" and warns that the state file's key is
-  being replaced and its peers need an `apply` too.
+  being replaced and its peers need an `apply` too. A key file that is
+  there but that `wg` can't read, say after a hand edit, is a plan problem
+  that names `wglink rotate NETWORK NODE`, which replaces it: `apply` never
+  replaces a key file that isn't empty, and used to plan "new key" and then
+  stop at that node with "got no valid public key".
 - A line added by hand to a config's `[Interface]`, such as a `PostUp`,
   `PreUp`, `DNS` or `Table` line, compared as "same settings": wglink
   knew only its own lines and the IPv4 forwarding hook. `plan` wrote the
