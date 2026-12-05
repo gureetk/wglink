@@ -426,6 +426,7 @@ func TestUsedSkipsOwnInterfaces(t *testing.T) {
 		WGPorts:  map[string]uint16{"wg-lab": 51820, "wg0": 51830},
 		Managed:  map[string]string{"wg-old": "old"},
 	}
+	f.WGPortsKnown = true
 	own := map[string]bool{"wg-lab": true, "wg-old": true}
 	uses, ports := used(f, own)
 	var got []string

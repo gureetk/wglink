@@ -633,7 +633,12 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
 1. **Probe.** For `plan`, wglink connects to every node in parallel and runs
    a read-only script that reports addresses, routes, UDP ports in use,
    WireGuard interfaces, and the configs wglink wrote there, with keys and
-   any line wglink didn't write left out (see "Security").
+   any line wglink didn't write left out (see "Security"). If `wg` can't
+   list its interfaces on a node, `plan` reports that as a problem and
+   names the command to check there: wglink then can't tell which UDP ports
+   on the node are WireGuard's, its own included. That happens on Ubuntu
+   26.04 while a `/run/wireguard` directory exists, which AppArmor's
+   profile for `wg` may not read.
 2. **Resolve.** Pinned values come first, then values recorded from earlier
    runs, then new picks that avoid everything the nodes reported.
 3. **Diff.** wglink renders each member's `wg-quick` config and compares it
