@@ -176,9 +176,11 @@ func TestConfirmAgainstRevert(t *testing.T) {
 				confirmed := make(chan error, 1)
 				go func() { confirmed <- p.n.Confirm(ctx, "wg-lab") }()
 				hold.Reached()
-				if out, err := script.Start().Wait(); err != nil {
-					t.Fatalf("the timer's script: %v\n%s", err, out)
-				}
+				// A script that goes on gets to a systemctl call of its
+				// own, at the same hold. It is given ten seconds to end,
+				// then let go and reported, so that this test fails
+				// instead of waiting until go test gives up.
+				endsByItself(t, script.Start(), hold)
 				hold.Release()
 				if err := <-confirmed; err != nil {
 					t.Errorf("confirm: %v", err)

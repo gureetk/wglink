@@ -257,6 +257,50 @@ func TestRemoveLeavesOtherLinks(t *testing.T) {
 	})
 }
 
+// TestRemoveAsksAgainBeforeItDeletes: remove.sh asks wg twice whether the
+// link is a WireGuard interface: at its start, and again right before
+// "ip link del", once the unit is disabled and wg-quick down was tried.
+// Here the link changes kind between the two: the removal waits in
+// "systemctl disable", and meanwhile the WireGuard interface goes and
+// another link takes its name. The removal must leave that link alone and
+// say so. Without the second question it deleted the link.
+func TestRemoveAsksAgainBeforeItDeletes(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			nodetest.NeedStubs(t, shell)
+			e := setup(t, shell, "systemd") // the removal is held in systemctl
+			if _, _, err := e.n.EnsureKey(ctx, "wg-lab"); err != nil {
+				t.Fatal(err)
+			}
+			e.WriteFile("wg-lab.conf", string(rendered(true)))
+			e.SetUp("wg-lab", false) // up, but not through its unit
+			hold := e.Hold("disable")
+			type result struct {
+				kept bool
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				kept, err := e.n.Remove(ctx, "wg-lab")
+				done <- result{kept, err}
+			}()
+			hold.Reached()
+			e.SetLink("wg-lab", "veth")
+			hold.Release()
+			r := <-done
+			if !e.Up("wg-lab") {
+				t.Errorf("the removal deleted a link that was no longer a WireGuard interface")
+			}
+			if r.err != nil || !r.kept {
+				t.Errorf("Remove = %v, %v; want it to say it kept the link", r.kept, r.err)
+			}
+			if got := snapshot(t, e.Dir); got != "" {
+				t.Errorf("left in the config directory:\n%s", got)
+			}
+		})
+	}
+}
+
 // TestRemoveNeedsWglinksConfig: without a config that has wglink's marker,
 // nothing says the name is wglink's, so Remove refuses and touches
 // nothing: not the link, WireGuard or not, not the unit, and not a key
