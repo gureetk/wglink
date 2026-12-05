@@ -101,6 +101,10 @@ type Removal struct {
 	Iface   string
 	Reason  string
 	Gone    bool // the node left wglink.yaml; only state can be cleaned up
+	// Forget: the node no longer has the interface, as after a removal
+	// whose answer was lost, or it is a manual node, where wglink can
+	// remove nothing. Only the state file's record of the member goes.
+	Forget bool
 	// Renamed: the node stays a member of the network under the network's
 	// new interface name, so it keeps its recorded address.
 	Renamed bool
@@ -113,7 +117,7 @@ type Removal struct {
 	Unrecorded bool
 }
 
-// Changes counts planned actions.
+// Changes counts planned actions on nodes.
 func (p *Plan) Changes() (create, live, restart, remove int) {
 	for _, n := range p.Networks {
 		for _, m := range n.Members {
@@ -128,11 +132,27 @@ func (p *Plan) Changes() (create, live, restart, remove int) {
 		}
 	}
 	for _, r := range p.Removals {
-		if !r.Gone {
+		if !r.stateOnly() {
 			remove++
 		}
 	}
 	return
+}
+
+// stateOnly reports whether a removal changes nothing on the node, only
+// the state file.
+func (r *Removal) stateOnly() bool { return r.Gone || r.Forget }
+
+// Forgets counts the members whose record apply drops from the state file
+// without changing anything on a node (Removal.Gone and Removal.Forget).
+func (p *Plan) Forgets() int {
+	n := 0
+	for _, r := range p.Removals {
+		if r.stateOnly() {
+			n++
+		}
+	}
+	return n
 }
 
 // Exports counts manual nodes whose config needs exporting.
@@ -148,10 +168,11 @@ func (p *Plan) Exports() int {
 	return n
 }
 
-// Empty reports whether applying would change nothing on any node.
+// Empty reports whether applying would change nothing on any node and
+// nothing in the state file.
 func (p *Plan) Empty() bool {
 	c, l, r, d := p.Changes()
-	return c+l+r+d == 0
+	return c+l+r+d+p.Forgets() == 0
 }
 
 func (p *Plan) problem(format string, args ...any) {
@@ -295,6 +316,7 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 		}
 	}
 	s.planRemovals(p)
+	s.planForgets(p, scoped)
 	s.checkNodes(p, members)
 	s.checkRevert(p)
 	return p, nil
@@ -930,11 +952,18 @@ func (s *Session) compare(mp *MemberPlan, iface *node.Iface, want wgconf.Interfa
 	switch change {
 	case wgconf.Same:
 		mp.Action = Keep
-		if !iface.Up {
+		switch {
+		case !iface.Up:
 			mp.Action, mp.Reasons = Start, []string{"interface is down"}
-		} else if wgconf.Hash(iface.Config) != wgconf.Hash(wgconf.Render(want)) {
+		case wgconf.Hash(iface.Config) != wgconf.Hash(wgconf.Render(want)):
 			// Same settings, different text: put the file back as wglink writes it.
 			mp.Action, mp.Reasons = Live, []string{"undo edits made on the node"}
+		case notLoaded(iface, sn, mp.Node):
+			// What wglink would write is there, but the state file doesn't
+			// record it, as when an apply stopped between putting the file
+			// in place and loading it. What runs is unknown: load it all.
+			mp.Drift = false
+			mp.Action, mp.Reasons = Restart, []string{"load the config that is there: the state file doesn't record it as loaded, as after an apply that stopped before loading it"}
 		}
 	case wgconf.Live:
 		mp.Action = Live
@@ -944,6 +973,28 @@ func (s *Session) compare(mp *MemberPlan, iface *node.Iface, want wgconf.Interfa
 	if mp.Drift {
 		mp.Reasons = append([]string{"edited on the node since the last apply"}, mp.Reasons...)
 	}
+}
+
+// notLoaded reports whether a member's config, which the plan found to be
+// the one wglink would write, may not be the one its interface runs: the
+// state file records another config as the member's last one, or none.
+//
+// apply records a config only once it is loaded (and, with a timer,
+// confirmed). A write that stops after the new config is in place and
+// before it is loaded, because the load failed or the connection dropped,
+// leaves the new file beside an interface that runs the old one, and the
+// state file with the old config. On a node with a timer that write is
+// pending, and the plan settles it (see planNetwork); on one without, the
+// files alone looked up to date. A config the state file doesn't record
+// at all for a recorded member is one that apply wrote and never heard
+// back about. A state file that doesn't record the member says nothing
+// about what runs; planNetwork deals with such a config.
+func notLoaded(iface *node.Iface, sn *state.Network, member string) bool {
+	if sn == nil || iface.Pending != node.NotPending {
+		return false
+	}
+	sm := sn.Members[member]
+	return sm != nil && sm.Applied != wgconf.Hash(iface.Config)
 }
 
 // desired renders what member's interface should look like. Peers without
@@ -1125,6 +1176,62 @@ func (s *Session) planRemovals(p *Plan) {
 			p.warn("--prune %s: on the nodes this plan changes, there is no %s that wglink set up and this inventory's state file doesn't record, so nothing is pruned", name, name)
 		}
 	}
+}
+
+// planForgets finds the members the state file records for a network
+// that no longer wants them, and that have nothing left of it for a
+// removal to take away: the node was asked, and has no config of this
+// inventory's for the network, as after a removal whose answer was lost on
+// the way back; or it is a manual node, where wglink removes nothing. Only
+// the state file's record of such a member goes. Without this, the record
+// stayed for good, every plan asked the node about the interface again,
+// and a network deleted from wglink.yaml stayed in the state file.
+//
+// A node that wasn't reached keeps its record: what it has is unknown. So
+// does a node outside --node, as in planRemovals.
+func (s *Session) planForgets(p *Plan, scoped []string) {
+	for _, network := range scoped {
+		sn := s.State.Networks[network]
+		if sn == nil {
+			continue
+		}
+		n := s.Inv.Networks[network]
+		iface := stateIface(network, sn.Iface)
+		for _, name := range sn.MemberNames() {
+			if _, ok := s.Inv.Nodes[name]; !ok || !p.inNodeScope(name) {
+				continue // a node gone from wglink.yaml has its own removal
+			}
+			reason := "network removed from wglink.yaml"
+			if n != nil {
+				if _, member := n.Member(name); member {
+					continue // planNetwork sets it up again, under the network's name
+				}
+				reason = "no longer a member of " + network
+			}
+			if slices.ContainsFunc(p.Removals, func(r *Removal) bool { return r.Node == name && r.Network == network && !r.Unrecorded }) {
+				continue // its interface is there, and planRemovals removes it
+			}
+			if s.manual(name) {
+				p.Removals = append(p.Removals, &Removal{Node: name, Network: network, Iface: iface, Forget: true,
+					Reason: fmt.Sprintf("%s; %s is a manual node: delete its config for %s there by hand", reason, name, network)})
+				continue
+			}
+			f := p.facts[name]
+			if f == nil {
+				continue
+			}
+			p.Removals = append(p.Removals, &Removal{Node: name, Network: network, Iface: iface, Forget: true,
+				Reason: fmt.Sprintf("%s; its config is no longer on %s", reason, name)})
+			if i := f.Ifaces[iface]; i != nil && i.Up && !p.own[name][iface] {
+				// No config says it is wglink's, so wglink can't remove it.
+				p.warn("%s: %s still runs there, without a config from wglink, so wglink forgets it and leaves it alone; take it down by hand if nothing else uses it", name, iface)
+			}
+		}
+	}
+	sort.SliceStable(p.Removals, func(i, j int) bool {
+		a, b := p.Removals[i], p.Removals[j]
+		return a.Node+a.Iface < b.Node+b.Iface
+	})
 }
 
 // markerOf says which network a config's marker names, for messages.

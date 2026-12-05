@@ -57,7 +57,7 @@ func WritePlan(w io.Writer, p *Plan, st Style) {
 		fmt.Fprintln(w, st.Bold("remove"))
 		for _, r := range p.Removals {
 			node, iface, reason := sanitize.Line(r.Node), sanitize.Line(r.Iface), sanitize.Line(r.Reason)
-			if r.Gone {
+			if r.stateOnly() {
 				fmt.Fprintf(w, "  %s %s %s   %s (forget only)\n", st.Dim("-"), node, iface, reason)
 				continue
 			}
@@ -92,6 +92,9 @@ func Summary(p *Plan) string {
 	}
 	c, l, r, d := p.Changes()
 	line := fmt.Sprintf("%d to create, %d to change live, %d to restart, %d to remove.", c, l, r, d)
+	if f := p.Forgets(); f > 0 {
+		line += fmt.Sprintf(" %d to forget in the state file only.", f)
+	}
 	if e := p.Exports(); e > 0 {
 		line += fmt.Sprintf(" %d manual %s to export.", e, plural(e, "config", "configs"))
 	}
