@@ -6,7 +6,6 @@ package ipam
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -27,9 +26,6 @@ type Request struct {
 	Used map[string][]Use
 	// Ports lists UDP ports in use on each node, leaving out wglink's own interfaces.
 	Ports map[string][]uint16
-	// Seed makes random IPv6 subnets repeatable, so a plan and the apply
-	// after it agree. Empty means truly random.
-	Seed string
 }
 
 // Net is one network to resolve.
@@ -424,15 +420,14 @@ func (r *resolver) claimSubnet6(n Net, p netip.Prefix, hint string) {
 }
 
 // pickSubnet6 picks a unique local /64 at random, as RFC 4193 asks, so
-// networks set up apart can still be joined later.
+// networks set up apart can still be joined later: its 40-bit global ID
+// comes from the operating system's random source, and nothing else. Each
+// call picks another, so the caller records the one it uses.
 func (r *resolver) pickSubnet6(n Net) {
-	for i := range 10 {
+	for range 10 {
 		var b [16]byte
 		b[0] = 0xfd
-		if r.req.Seed != "" {
-			sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d", r.req.Seed, n.Name, i))
-			copy(b[1:6], sum[:])
-		} else if _, err := rand.Read(b[1:6]); err != nil {
+		if _, err := rand.Read(b[1:6]); err != nil {
 			r.fail(n, "picking an IPv6 subnet: %v", err)
 			return
 		}

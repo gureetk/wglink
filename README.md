@@ -295,8 +295,12 @@ wglink net set lab --ipv6=fd12:3456:789a::/64       # or a fixed subnet
 
 Each member gets the IPv6 address with the same host number as its IPv4
 one, so `10.99.0.5` goes with `fd12:3456:789a::5`. The random subnet follows
-RFC 4193, so networks set up apart won't clash if you join them later. Like
-the IPv4 subnet, it's recorded at the first apply and kept.
+RFC 4193: its 40-bit global ID comes from the operating system's random
+source, so networks set up apart, by one controller or by several, are very
+unlikely to clash if you join them later. `plan` shows it as `IPv6 not
+chosen yet`, since each plan would draw another. The first `apply`, or
+`export` for a manual node, picks it and records it, like the IPv4 subnet,
+and it's kept from then on.
 
 In a hub network, the hub forwards IPv6 for its WireGuard interface alone on
 Linux 6.17 and later. Older kernels forward IPv6 only with it on for the

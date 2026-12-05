@@ -226,13 +226,14 @@ func TestIPv6(t *testing.T) {
 	if res["v4"].Subnet6.IsValid() || len(res["v4"].Addrs6) > 0 {
 		t.Errorf("v4-only network got %+v", res["v4"])
 	}
-	// A seed makes the pick repeatable, and different for each network.
-	seeded := base(lab, Net{Name: "lab2", IPv6: true, Members: members("c")})
-	seeded.Seed = "host\x00/srv/wglink"
-	r1, _ := Resolve(seeded)
-	r2, _ := Resolve(seeded)
-	if r1["lab"].Subnet6 != r2["lab"].Subnet6 || r1["lab"].Subnet6 == r1["lab2"].Subnet6 {
-		t.Errorf("seeded: %s, %s, %s", r1["lab"].Subnet6, r2["lab"].Subnet6, r1["lab2"].Subnet6)
+	// Each pick is drawn afresh, for each network and each request: the
+	// same request twice gives other subnets (two equal draws of 40 random
+	// bits would fail this test fewer than once in 10^11 runs).
+	two := base(lab, Net{Name: "lab2", IPv6: true, Members: members("c")})
+	r1, _ := Resolve(two)
+	r2, _ := Resolve(two)
+	if r1["lab"].Subnet6 == r2["lab"].Subnet6 || r1["lab"].Subnet6 == r1["lab2"].Subnet6 || r1["lab2"].Subnet6 == r2["lab2"].Subnet6 {
+		t.Errorf("not drawn afresh: %s, %s, %s, %s", r1["lab"].Subnet6, r2["lab"].Subnet6, r1["lab2"].Subnet6, r2["lab2"].Subnet6)
 	}
 
 	// Recorded and fixed subnets are kept.

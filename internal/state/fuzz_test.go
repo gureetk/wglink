@@ -65,7 +65,7 @@ func FuzzLoad(f *testing.F) {
 		if st.Networks == nil {
 			t.Fatal("Load returned no networks map")
 		}
-		req := ipam.Request{Pool: netip.MustParsePrefix("10.99.0.0/16"), Prefix: 24, BasePort: 51820, Seed: "fuzz"}
+		req := ipam.Request{Pool: netip.MustParsePrefix("10.99.0.0/16"), Prefix: 24, BasePort: 51820}
 		for name, n := range st.Networks {
 			if n == nil || n.Members == nil {
 				t.Fatalf("network %q: %+v", name, n)

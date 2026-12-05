@@ -137,6 +137,9 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 	for _, np := range p.Networks {
 		n := s.Inv.Networks[np.Name]
 		sn := s.State.Net(np.Name)
+		if np.New6 {
+			logf("network %s: picked IPv6 subnet %s at random", np.Name, np.Subnet6)
+		}
 		sn.Iface, sn.Subnet, sn.Subnet6, sn.Port = np.Iface, np.Subnet, np.Subnet6, np.Port
 		for _, mp := range np.Members {
 			if mp.Action == Skip {
