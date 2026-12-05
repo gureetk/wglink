@@ -20,7 +20,8 @@ main() {
 		else
 			out "@iface $iface down"
 		fi
-		if [ -f "$WG_DIR/$iface.conf" ]; then
+		# Only a config wglink wrote leaves this node.
+		if [ -f "$WG_DIR/$iface.conf" ] && is_managed "$WG_DIR/$iface.conf"; then
 			out "@config $iface"
 			public "$WG_DIR/$iface.conf" | raw
 		fi

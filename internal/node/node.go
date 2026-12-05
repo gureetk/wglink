@@ -78,7 +78,8 @@ func (n Node) run(ctx context.Context, name string, vars map[string]string) ([]b
 	return n.Runner.Run(ctx, []string{"sh", "-s"}, script)
 }
 
-// build assembles a complete script: settings, variables, helpers, then main.
+// build assembles a complete script: settings, the C locale, variables,
+// helpers, then main.
 func build(name string, vars map[string]string) ([]byte, error) {
 	lib, err := scripts.ReadFile("scripts/lib.sh")
 	if err != nil {
@@ -89,7 +90,10 @@ func build(name string, vars map[string]string) ([]byte, error) {
 		return nil, err
 	}
 	var b bytes.Buffer
-	b.WriteString("set -eu\numask 077\n")
+	// SSH passes the controller's locale on, and in a UTF-8 one GNU sed and
+	// awk don't match "." against a byte that isn't UTF-8, so a mask would
+	// miss a line. The C locale reads bytes.
+	b.WriteString("set -eu\numask 077\nLC_ALL=C\nexport LC_ALL\n")
 	keys := make([]string, 0, len(vars))
 	for k := range vars {
 		keys = append(keys, k)

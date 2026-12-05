@@ -59,6 +59,33 @@ Notable changes to wglink. The format follows
   crash, a `null` network or an address without a subnet made `status` and
   `net show` crash too, and an IPv4 subnet in the IPv6 field gave members
   IPv4 addresses as their IPv6 ones.
+- Nodes send wglink only the configs it wrote, and only the lines it writes
+  in them. Before, `plan`, `apply`, `status` and `state rebuild` received
+  every config they asked about, also one wglink didn't write, with only
+  lines starting with `PrivateKey` or `PresharedKey` masked: commented-out
+  keys, secrets in `PostUp` and other hooks, keys written as `Private Key =`
+  (which `wg` reads as a key), and, with GNU sed in a UTF-8 locale, which
+  SSH passes on from the controller, a `PresharedKey` line holding a byte
+  that isn't UTF-8, all reached the controller. Now a config wglink wrote
+  arrives with every line that isn't one wglink writes, in the form it
+  writes it, replaced by `# (wglink hid a line here that it did not
+  write)`, so a hand edit still shows as one in `plan` and `status`; for a
+  config wglink didn't write, a node reports only that it exists, its
+  listen port and the public key of its private key, enough for `plan` to
+  ask for `--adopt`. A config's listen port is sent as a number, also from
+  a line wglink hides, so that where `wg` reports port 0 (`wireguard-go` on
+  a host without IPv6) `plan` still knows the interface's own port and
+  doesn't call it taken.
+  Preshared key hashes are named only by a peer name in the form wglink
+  writes. Every node script now runs in the C locale. Hashes of configs
+  wglink wrote, and of exports, are unchanged, so nothing reads as edited
+  after the upgrade. `status --local` shows an interface whose config
+  wglink didn't write as `wg` reports it, without addresses or peer names.
+- When a systemd unit fails to start, a node sends wglink the journal lines
+  of that start alone, found by the unit's invocation id. Before, it sent
+  the unit's last 15 lines, whatever start they came from, and `wg-quick`
+  logs each hook it runs, so with `--adopt` or after a hand edit they could
+  hold the hooks of the config the start replaced, secrets and all.
 - In a network with preshared keys, a member without `sha256sum` is a plan
   problem naming the member, and `apply` refuses until it's installed.
   Before, its probe reported no hashes, which read as "no key", so every

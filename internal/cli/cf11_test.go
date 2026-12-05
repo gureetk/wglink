@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/node"
 	"github.com/gureetk/wglink/internal/nodetest"
+	"github.com/gureetk/wglink/internal/runner"
 )
 
 // Tests for CF-11: text from nodes and from the state file reaches the
@@ -209,8 +211,10 @@ func TestPrintersAreSanitised(t *testing.T) {
 }
 
 // TestLocalStatusIsSanitised: a peer's name in a config on the machine
-// itself, edited by hand or by whoever controls it, reaches status --local
-// and its JSON through the sanitiser.
+// itself reaches status --local and its JSON through the sanitiser. Since
+// CF-03 the node script passes on only names of lower-case letters, digits
+// and "-", so the name here comes from a node that doesn't run the scripts
+// as sent, such as one whoever controls it has changed.
 func TestLocalStatusIsSanitised(t *testing.T) {
 	for _, h := range nodetest.Hostile {
 		if strings.ContainsAny(h.Text, "\n\x00") {
@@ -221,15 +225,9 @@ func TestLocalStatusIsSanitised(t *testing.T) {
 			wg(t, dir, "connect", "pve1", "nas", "--name", "lab")
 			wg(t, dir, "apply", "--yes")
 			f := fakes["pve1"]
-			conf := filepath.Join(f.Dir, "wg-lab.conf")
-			b, err := os.ReadFile(conf)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.WriteFile("wg-lab.conf", strings.Replace(string(b), "[Peer]\n# nas\n", "[Peer]\n# MARK "+h.Text+"\n", 1))
 			saved := localNode
 			t.Cleanup(func() { localNode = saved })
-			localNode = node.Node{Runner: f.Runner(), Dir: f.Dir}
+			localNode = node.Node{Runner: rewriting{f.Runner(), "|[Peer]\n|# nas\n", "|[Peer]\n|# MARK " + h.Text + "\n"}, Dir: f.Dir}
 			mustBeInert(t, "status --local", shown(t, dir, "status", "--local", "--no-ping"))
 			out := shown(t, dir, "status", "--local", "--no-ping", "--json")
 			mustBeInert(t, "status --local --json", out)
@@ -242,4 +240,15 @@ func TestLocalStatusIsSanitised(t *testing.T) {
 			}
 		})
 	}
+}
+
+// rewriting is a node that replaces old with new in all it prints.
+type rewriting struct {
+	runner.Runner
+	old, new string
+}
+
+func (r rewriting) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, error) {
+	out, err := r.Runner.Run(ctx, argv, stdin)
+	return bytes.ReplaceAll(out, []byte(r.old), []byte(r.new)), err
 }

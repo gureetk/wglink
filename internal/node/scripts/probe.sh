@@ -45,11 +45,22 @@ main() {
 
 probe_iface() {
 	conf="$WG_DIR/$1.conf"
+	managed=
 	out "@iface $1"
-	if [ -f "$conf" ]; then
-		if is_managed "$conf"; then out "@conf managed"; else out "@conf unmanaged"; fi
+	# Of a config wglink didn't write, only that it exists and its listen
+	# port leave this node.
+	if [ -f "$conf" ] && is_managed "$conf"; then
+		managed=1
+		out "@conf managed"
 		out "@section config"
 		public "$conf" | raw
+	elif [ -f "$conf" ]; then
+		out "@conf unmanaged"
+	fi
+	# wireguard-go on a host without IPv6 reports listen port 0, so the
+	# plan takes the config's, also from a line public hides.
+	if [ -f "$conf" ] && port=$(conf_port "$conf") && [ -n "$port" ]; then
+		out "@confport $port"
 	fi
 	if [ -s "$WG_DIR/$1.key" ] && have wg; then
 		out "@pub $(wg pubkey <"$WG_DIR/$1.key")"
@@ -68,7 +79,7 @@ probe_iface() {
 		psk_peers "$1" | while read -r peer; do
 			out "@pskfile $peer $(key_hash "$(cat -- "$WG_DIR/$1.psk.$peer")")"
 		done
-		if [ -f "$conf" ]; then
+		if [ -n "$managed" ]; then
 			conf_psks "$conf" | while read -r peer psk; do
 				out "@pskconf $peer $(key_hash "$psk")"
 			done
@@ -80,11 +91,14 @@ probe_iface() {
 key_hash() { printf '%s\n' "$1" | sha256sum | cut -d ' ' -f 1; }
 
 # conf_psks prints "peer key" for each preshared key in a config, naming
-# peers by the comment wglink writes under [Peer]. The keys stay on this node.
+# peers by the comment wglink writes right after [Peer], and only one of
+# the form public passes on, so no other comment leaves this node. The keys
+# stay on this node.
 conf_psks() {
-	awk '
-		/^\[Peer\]/ { name = ""; next }
-		/^#/ && name == "" { name = $2; next }
+	LC_ALL=C awk '
+		{ after = prev; prev = $0 }
+		/^\[/ { name = ""; next }
+		after == "[Peer]" && length($0) <= 34 && $0 ~ /^# [a-z][a-z0-9-]*$/ { name = substr($0, 3); next }
 		tolower($0) ~ /^[ \t]*presharedkey[ \t]*=/ {
 			v = $0
 			sub(/^[^=]*=[ \t]*/, "", v)
@@ -92,6 +106,23 @@ conf_psks() {
 			if (name != "") print name, v
 		}
 	' "$1"
+}
+
+# conf_port prints the listen port a config gives its interface, as wg
+# reads it: in [Interface], the last ListenPort line, with spaces, tabs and
+# anything from "#" on taken out and the key in any case. Only a number
+# from 1 to 65535 is printed, never other text of the line.
+conf_port() {
+	LC_ALL=C tr '\000' '\001' <"$1" | LC_ALL=C awk '
+		{ line = $0; sub(/#.*/, "", line); gsub(/[ \t\r]/, "", line) }
+		line ~ /^\[/ { section = tolower(line); next }
+		section == "[interface]" && tolower(substr(line, 1, 11)) == "listenport=" {
+			v = substr(line, 12)
+			port = ""
+			if (v ~ /^[0-9]+$/ && length(v) <= 5 && v + 0 >= 1 && v + 0 <= 65535) port = v + 0
+		}
+		END { if (port != "") print port }
+	'
 }
 
 # conf_key prints the private key in a config, which stays on this node.

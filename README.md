@@ -517,7 +517,9 @@ wglink status --net lab       # only some networks
 
 On a node, `sudo wglink status --local` shows that machine's WireGuard
 interfaces without needing the inventory. Peers are named from the comments
-wglink writes in its configs. It also runs when no `wglink.yaml` is found.
+wglink writes in its configs; an interface whose config wglink didn't write
+is shown as `wg` reports it, without addresses or peer names. It also runs
+when no `wglink.yaml` is found.
 
 ## Dashboard
 
@@ -554,7 +556,8 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
 
 1. **Probe.** For `plan`, wglink connects to every node in parallel and runs
    a read-only script that reports addresses, routes, UDP ports in use,
-   WireGuard interfaces and their configs, with private keys removed.
+   WireGuard interfaces, and the configs wglink wrote there, with keys and
+   any line wglink didn't write left out (see "Security").
 2. **Resolve.** Pinned values come first, then values recorded from earlier
    runs, then new picks that avoid everything the nodes reported.
 3. **Diff.** wglink renders each member's `wg-quick` config and compares it
@@ -599,7 +602,7 @@ can't hold wglink up.
 
 - **Private keys stay on their nodes.** Each is created with `wg genkey` on
   the machine that uses it, stored as `/etc/wireguard/IFACE.key` with mode
-  0600, and never printed. The scripts mask keys in everything they report.
+  0600, and never printed. The scripts hide keys in everything they report.
   The integration tests check that no private key appears in wglink's
   output, inventory or state. The one exception is a manual node: wglink
   can't run anything there, so `wglink export` makes its key and writes it
@@ -613,6 +616,23 @@ can't hold wglink up.
   members over the same connection as the scripts, on standard input. It
   never writes them on the controller; nodes report only their hashes. The
   tests fail if a preshared key shows up in any script's output.
+- **Only wglink's own lines leave a node.** A node sends wglink a config
+  only if wglink wrote it, and only the lines wglink writes, in the form it
+  writes them: the private key is left out and preshared keys read
+  `(set)`. The values on those lines are sent as they stand, so an edited
+  address, port or `Endpoint` shows in `plan` as it is. Any other line,
+  such as a comment, a `PostUp` hook, or a key written with other spacing
+  or case, reaches wglink as
+  `# (wglink hid a line here that it did not write)`, so a hand edit still
+  shows as one without its text. Of a config wglink didn't write, a node
+  reports only that it exists, its listen port and the public key of its
+  private key, and `plan` asks for `--adopt` as before. A config's listen
+  port goes as a number, also from a line wglink hides: `wireguard-go` on a
+  host without IPv6 reports port 0, and `plan` needs the port to know it's
+  the interface's own. When a unit fails to start, a node sends the
+  journal lines of that start alone, not earlier ones, where `wg-quick`
+  logged the hooks of a config wglink didn't write. The node scripts run in
+  the C locale, so a byte that isn't UTF-8 can't make them miss a line.
 - **Damaged key files refused, not quoted.** `wg` quotes a key it can't read
   in its error message. Before a node puts its private key and preshared
   keys into a config, it checks each file with `wg pubkey`, which never
