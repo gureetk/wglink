@@ -583,6 +583,14 @@ Notable changes to wglink. The format follows
     ("1 to forget in the state file only."), and `apply` makes them.
   - A network deleted from `wglink.yaml` goes from the state file in the
     same save as its last member, not at the end of the `apply`.
+  - On a node without a timer to undo a change (no systemd, or
+    `--no-revert`), a write that stopped after the new config was in place
+    and before it was loaded left `plan` saying "Everything is up to date"
+    while the interface ran the earlier config. The same went for a write
+    or a confirmation whose answer was lost, after which the state file
+    kept the earlier config's hash. When a member's config is the one
+    wglink would write and the state file doesn't record it, the plan now
+    restarts the interface: "load the config that is there".
 
 ### Added
 

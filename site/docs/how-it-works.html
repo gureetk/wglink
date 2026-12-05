@@ -87,7 +87,12 @@ runs, then new picks that avoid everything the nodes reported.</p>
 <p><strong>Diff.</strong> wglink renders each member's <code>wg-quick</code> config and compares it
 with what's on the node. Peer changes can load live. Address, port and MTU
 changes need a restart. A config whose hash no longer matches the last
-apply was edited by hand.</p>
+apply was edited by hand, unless it is exactly the config wglink would
+write: then an apply stopped after putting it in place and before
+loading it, or before it heard back, and the plan restarts the
+interface to load it (&quot;load the config that is there&quot;). Without that,
+a node with no timer to undo the change (step 5) kept running the
+earlier config while <code>plan</code> said it was up to date.</p>
 </li>
 <li>
 <p><strong>Apply.</strong> First, missing keys are created on their nodes with

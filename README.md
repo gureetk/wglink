@@ -770,7 +770,12 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
 3. **Diff.** wglink renders each member's `wg-quick` config and compares it
    with what's on the node. Peer changes can load live. Address, port and MTU
    changes need a restart. A config whose hash no longer matches the last
-   apply was edited by hand.
+   apply was edited by hand, unless it is exactly the config wglink would
+   write: then an apply stopped after putting it in place and before
+   loading it, or before it heard back, and the plan restarts the
+   interface to load it ("load the config that is there"). Without that,
+   a node with no timer to undo the change (step 5) kept running the
+   earlier config while `plan` said it was up to date.
 4. **Apply.** First, missing keys are created on their nodes with
    `wg genkey`. Only public keys come back. Then each config is sent without
    its private key, and the node inserts the key as it writes the file. The

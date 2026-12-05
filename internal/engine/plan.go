@@ -952,11 +952,18 @@ func (s *Session) compare(mp *MemberPlan, iface *node.Iface, want wgconf.Interfa
 	switch change {
 	case wgconf.Same:
 		mp.Action = Keep
-		if !iface.Up {
+		switch {
+		case !iface.Up:
 			mp.Action, mp.Reasons = Start, []string{"interface is down"}
-		} else if wgconf.Hash(iface.Config) != wgconf.Hash(wgconf.Render(want)) {
+		case wgconf.Hash(iface.Config) != wgconf.Hash(wgconf.Render(want)):
 			// Same settings, different text: put the file back as wglink writes it.
 			mp.Action, mp.Reasons = Live, []string{"undo edits made on the node"}
+		case notLoaded(iface, sn, mp.Node):
+			// What wglink would write is there, but the state file doesn't
+			// record it, as when an apply stopped between putting the file
+			// in place and loading it. What runs is unknown: load it all.
+			mp.Drift = false
+			mp.Action, mp.Reasons = Restart, []string{"load the config that is there: the state file doesn't record it as loaded, as after an apply that stopped before loading it"}
 		}
 	case wgconf.Live:
 		mp.Action = Live
@@ -966,6 +973,28 @@ func (s *Session) compare(mp *MemberPlan, iface *node.Iface, want wgconf.Interfa
 	if mp.Drift {
 		mp.Reasons = append([]string{"edited on the node since the last apply"}, mp.Reasons...)
 	}
+}
+
+// notLoaded reports whether a member's config, which the plan found to be
+// the one wglink would write, may not be the one its interface runs: the
+// state file records another config as the member's last one, or none.
+//
+// apply records a config only once it is loaded (and, with a timer,
+// confirmed). A write that stops after the new config is in place and
+// before it is loaded, because the load failed or the connection dropped,
+// leaves the new file beside an interface that runs the old one, and the
+// state file with the old config. On a node with a timer that write is
+// pending, and the plan settles it (see planNetwork); on one without, the
+// files alone looked up to date. A config the state file doesn't record
+// at all for a recorded member is one that apply wrote and never heard
+// back about. A state file that doesn't record the member says nothing
+// about what runs; planNetwork deals with such a config.
+func notLoaded(iface *node.Iface, sn *state.Network, member string) bool {
+	if sn == nil || iface.Pending != node.NotPending {
+		return false
+	}
+	sm := sn.Members[member]
+	return sm != nil && sm.Applied != wgconf.Hash(iface.Config)
 }
 
 // desired renders what member's interface should look like. Peers without
