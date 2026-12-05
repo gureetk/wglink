@@ -38,8 +38,12 @@ type Session struct {
 	// them: what this session's plans are made from. Nil for a session
 	// made with New, whose caller read them.
 	read *filesRead
+	// stateErr is why the state file couldn't be read, in a session from
+	// OpenForRebuild. Its State is then an empty one.
+	stateErr error
 
 	// Hooks for tests.
+	clock     func() time.Time // nil means time.Now
 	newRunner func(n *config.Node) (runner.Runner, error)
 	wgDir     func(node string) string
 	fresh     func(node string) (runner.Runner, bool)
@@ -61,7 +65,18 @@ type filesRead struct {
 // what each held, so that a command which goes on to change the state file
 // or nodes can tell, once it holds the lock, whether its plan was made
 // from what is still there (see lock).
-func Open(dir string) (*Session, error) {
+func Open(dir string) (*Session, error) { return open(dir, false) }
+
+// OpenForRebuild is Open for "state rebuild", the command that recovers
+// the state file: a state file that is there and can't be read, because
+// it is damaged, has another version or holds a value wglink never
+// records, doesn't stop it. The session then has an empty state, and
+// PlanRebuild reports why (RebuildPlan.Unreadable). What the file held is
+// remembered as for any session, so SaveRebuild still notices if another
+// command replaced it in the meantime, and keeps a copy of it.
+func OpenForRebuild(dir string) (*Session, error) { return open(dir, true) }
+
+func open(dir string, forRebuild bool) (*Session, error) {
 	path := filepath.Join(dir, config.FileName)
 	invData, err := os.ReadFile(path)
 	if err != nil {
@@ -71,12 +86,30 @@ func Open(dir string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, stData, err := state.Read(dir)
-	if err != nil {
+	stPath := filepath.Join(dir, state.FileName)
+	stData, err := os.ReadFile(stPath)
+	var st *state.State
+	var stateErr error
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		st, stData = state.New(), nil
+	case err != nil:
+		// A file that can't even be opened couldn't be kept aside either.
 		return nil, err
+	default:
+		if stData == nil {
+			stData = []byte{}
+		}
+		if st, err = state.Parse(stPath, stData); err != nil {
+			if !forRebuild {
+				return nil, state.Unreadable(err)
+			}
+			st, stateErr = state.New(), err
+		}
 	}
 	s := New(dir, inv, st)
 	s.read = &filesRead{inv: invData, state: stData}
+	s.stateErr = stateErr
 	return s, nil
 }
 
@@ -155,6 +188,14 @@ func New(dir string, inv *config.Inventory, st *state.State) *Session {
 		runners:     map[string]runner.Runner{},
 		endpoints:   map[string]config.Endpoint{},
 	}
+}
+
+// now is the time, for the names of backups.
+func (s *Session) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
 }
 
 // Runner returns the runner for a node, building it on first use.

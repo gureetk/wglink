@@ -2,8 +2,12 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +18,40 @@ import (
 	"github.com/gureetk/wglink/internal/state"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
+
+// RebuildPlan is what "state rebuild" read from the nodes, and the state
+// it would save: PlanRebuild makes it, SaveRebuild saves it. In between a
+// caller can show it and, if a node couldn't be reached or the state file
+// couldn't be read, ask before anything is saved.
+type RebuildPlan struct {
+	Networks []*Rebuilt
+	// Unreachable are the nodes rebuild couldn't read, in name order. A
+	// member on one keeps what the state file records for it; one the
+	// state file doesn't record is taken from its peers' configs.
+	Unreachable []Unreached
+	// Unreadable is why the state file couldn't be read, or nil. Rebuild
+	// then starts from an empty state, and SaveRebuild keeps the file
+	// under another name, as it keeps every state file it replaces.
+	Unreadable error
+
+	// nets holds, by name, the record to save for each network rebuild
+	// worked out. A network that isn't in it keeps what the state file has.
+	nets map[string]*state.Network
+	// manual lists the manual members rebuild recorded anew, as network
+	// and member: SaveRebuild records their configs as given.
+	manual [][2]string
+}
+
+// Unreached is a node rebuild couldn't read, and why.
+type Unreached struct {
+	Node string
+	Err  error
+}
+
+// NeedsAnswer reports whether rebuild had less to go by than it should
+// have: a node couldn't be reached, or the state file couldn't be read. A
+// caller asks before it saves such a plan.
+func (rp *RebuildPlan) NeedsAnswer() bool { return len(rp.Unreachable) > 0 || rp.Unreadable != nil }
 
 // Rebuilt is what rebuild found for one network, and what it records.
 type Rebuilt struct {
@@ -48,8 +86,8 @@ type RebuiltMember struct {
 	KeyFromPeers bool
 }
 
-// Rebuild puts the state file back together from the configs on the
-// nodes, for when it was lost or went out of date.
+// PlanRebuild works out the state file from the configs on the nodes, for
+// when it was lost or went out of date. It saves nothing: see SaveRebuild.
 //
 // Rebuild goes member by member, and takes for each the best it has:
 //
@@ -73,14 +111,12 @@ type RebuiltMember struct {
 //
 // Members that are in the state file's record of a network and no longer
 // in wglink.yaml keep their record: apply removes them by it.
-//
-// It reads the nodes first, then takes the inventory's lock and checks
-// that wglink.yaml and the state file are still the ones it started from
-// (a *ChangedError if not, with nothing saved).
-func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, error) {
+func (s *Session) PlanRebuild(ctx context.Context, networks []string) (*RebuildPlan, error) {
 	names := networks
 	if len(names) == 0 {
 		names = s.Inv.NetworkNames()
+	} else if s.stateErr != nil {
+		return nil, fmt.Errorf("%w; a rebuild of some networks keeps what the file records for the others, which it can't read here, so run \"wglink state rebuild\" without --net", s.stateErr)
 	}
 	ifaces := map[string][]string{}
 	for _, name := range names {
@@ -111,44 +147,73 @@ func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, e
 		return nil
 	})
 
-	var out []*Rebuilt
-	var manual [][2]string
-	// From here to the end under the lock, recording manual nodes
-	// included: until then the state file lacks what their exports
-	// recorded, and another command would plan from that.
-	unlock, err := s.lock()
-	if err != nil {
-		return nil, err
+	rp := &RebuildPlan{Unreadable: s.stateErr, nets: map[string]*state.Network{}}
+	for _, name := range keys(errs) {
+		rp.Unreachable = append(rp.Unreachable, Unreached{Node: name, Err: errs[name]})
 	}
-	defer unlock()
 	for _, name := range names {
 		n := s.Inv.Networks[name]
-		r, sn, man := s.rebuildNetwork(n, facts, errs)
-		out = append(out, r)
+		r, sn, manual := s.rebuildNetwork(n, facts, errs)
+		rp.Networks = append(rp.Networks, r)
 		if sn == nil {
 			continue
 		}
-		s.State.Networks[name] = sn
-		for _, m := range man {
-			manual = append(manual, [2]string{name, m})
+		rp.nets[name] = sn
+		for _, m := range manual {
+			rp.manual = append(rp.manual, [2]string{name, m})
 		}
 	}
-	// SaveState never saves a file Load would refuse.
+	return rp, nil
+}
+
+// SaveRebuild saves what PlanRebuild worked out. It takes the inventory's
+// lock and checks that wglink.yaml and the state file are still the ones
+// the plan started from (a *ChangedError if not, with nothing saved).
+// Under the lock, just before it writes, it keeps the state file that is
+// there, readable or not, as a copy with the time in its name, and returns
+// that name; "" if there was no file, or the new one says the same.
+func (s *Session) SaveRebuild(ctx context.Context, rp *RebuildPlan) (backup string, err error) {
+	// To the end under the lock, recording manual nodes included: until
+	// then the state file lacks what their exports recorded, and another
+	// command would plan from that.
+	unlock, err := s.lock()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	for name, sn := range rp.nets {
+		s.State.Networks[name] = sn
+	}
+	// Encode never gives a file Load would refuse.
+	next, err := s.State.Encode()
+	if err != nil {
+		return "", err
+	}
+	old, err := os.ReadFile(filepath.Join(s.Dir, state.FileName))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return "", err
+	case string(old) != string(next) || len(rp.manual) > 0:
+		if backup, err = state.Backup(s.Dir, old, s.now()); err != nil {
+			return "", fmt.Errorf("couldn't keep a copy of %s, so rebuild saved nothing: %w", state.FileName, err)
+		}
+	}
 	if err := s.SaveState(); err != nil {
-		return nil, err
+		return backup, err
 	}
 	// Record each new manual node's config as given, with the preshared
 	// keys its peers have, so plan doesn't ask for exports.
-	for _, nm := range manual {
+	for _, nm := range rp.manual {
 		e, _, err := s.planExport(ctx, nm[0], nm[1], false)
 		if err == nil {
 			err = s.recordExport(ctx, e)
 		}
 		if err != nil {
-			return out, fmt.Errorf("%s: %w", nm[1], err)
+			return backup, fmt.Errorf("%s: %w", nm[1], err)
 		}
 	}
-	return out, nil
+	return backup, nil
 }
 
 // ownConfig is a member's own config, as rebuild read it from its node.

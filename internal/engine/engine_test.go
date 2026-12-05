@@ -38,6 +38,17 @@ func newLab(t testing.TB, names ...string) *lab {
 	return l
 }
 
+// Rebuild plans a rebuild and saves it without asking, whatever couldn't
+// be reached or read, as "wglink state rebuild --yes" does.
+func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, error) {
+	rp, err := s.PlanRebuild(ctx, networks)
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.SaveRebuild(ctx, rp)
+	return rp.Networks, err
+}
+
 const base = `version: 1
 nodes:
   pve1: {exec: [x], endpoint: 192.168.1.10, service: systemd}

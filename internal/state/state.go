@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/gureetk/wglink/internal/atomicfile"
 	"github.com/gureetk/wglink/internal/sanitize"
@@ -79,9 +80,16 @@ func Read(dir string) (*State, []byte, error) {
 	}
 	st, err := Parse(path, data)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, Unreadable(err)
 	}
 	return st, data, nil
+}
+
+// Unreadable adds, to Parse's error for a state file wglink can't read,
+// what to do about it. Not for "state rebuild" itself, which goes on
+// without the file.
+func Unreadable(err error) error {
+	return fmt.Errorf("%w; correct it, or run \"wglink state rebuild\", which keeps the file under another name and puts a new one together from the nodes", err)
 }
 
 // Parse reads a state file's content; path is for error messages.
@@ -93,7 +101,7 @@ func Parse(path string, data []byte) (*State, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if st.Version != 1 {
-		return nil, fmt.Errorf("%s: unsupported version %d", path, st.Version)
+		return nil, fmt.Errorf("%s: unsupported version %d (this wglink reads version 1; a newer wglink may have written the file)", path, st.Version)
 	}
 	if st.Networks == nil {
 		st.Networks = map[string]*Network{}
@@ -105,7 +113,7 @@ func Parse(path string, data []byte) (*State, error) {
 	}
 	st.Dropped = st.DropStrayAddrs()
 	if err := st.Check(); err != nil {
-		return nil, fmt.Errorf("%s: %w; correct it, or move the file aside and run \"wglink state rebuild\"", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return st, nil
 }
@@ -301,6 +309,41 @@ func (st *State) Encode() ([]byte, error) {
 		return nil, err
 	}
 	return append(data, '\n'), nil
+}
+
+// Backup keeps data, the content of a state file about to be replaced,
+// in a new file beside it whose name has the time in it, such as
+// wglink.state.json.20261205T143012Z.bak, and returns that name. It never
+// writes over a file: if the name is taken, as by a backup made in the
+// same second, it adds a number.
+func Backup(dir string, data []byte, now time.Time) (string, error) {
+	stem := FileName + "." + now.UTC().Format("20060102T150405Z")
+	for n := 1; n <= 1000; n++ {
+		name := stem + ".bak"
+		if n > 1 {
+			name = fmt.Sprintf("%s.%d.bak", stem, n)
+		}
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = f.Write(data)
+		if err == nil {
+			err = f.Sync()
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(f.Name())
+			return "", err
+		}
+		return name, nil
+	}
+	return "", fmt.Errorf("too many backups named %s*.bak in %s", stem, dir)
 }
 
 // Net returns the named network, creating it if needed.
