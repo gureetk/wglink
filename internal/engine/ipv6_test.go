@@ -14,14 +14,12 @@ import (
 func TestIPv6(t *testing.T) {
 	l := newLab(t, "pve1", "nas", "pi")
 	auto := base + "  lab: {ipv6: auto, members: [pve1, nas, pi]}\n"
-	_, p := l.plan(auto, Options{})
-	sub := p.Networks[0].Subnet6
+	l.apply(auto, Options{})
+	st, _ := state.Load(l.dir)
+	sub := st.Networks["lab"].Subnet6
 	if sub.Bits() != 64 || sub.Addr().As16()[0] != 0xfd {
 		t.Fatalf("subnet6 = %s, want a unique local /64", sub)
 	}
-	l.apply(auto, Options{})
-	st, _ := state.Load(l.dir)
-	sub = st.Networks["lab"].Subnet6
 	host := func(n byte) netip.Addr {
 		b := sub.Addr().As16()
 		b[15] = n
@@ -31,10 +29,7 @@ func TestIPv6(t *testing.T) {
 	if !strings.Contains(c, "Address = 10.99.0.1/24, "+host(1).String()+"/64\n") || !strings.Contains(c, "AllowedIPs = 10.99.0.2/32, "+host(2).String()+"/128\n") {
 		t.Errorf("pve1 with %s:\n%s", sub, c)
 	}
-	if p.Networks[0].Subnet6 != sub {
-		t.Errorf("planned %s, applied %s", p.Networks[0].Subnet6, sub)
-	}
-	_, p = l.plan(auto, Options{})
+	_, p := l.plan(auto, Options{})
 	if out := render(p); !p.Empty() || !strings.Contains(out, "10.99.0.0/24, "+sub.String()) {
 		t.Errorf("plan doesn't show the IPv6 subnet:\n%s", out)
 	}

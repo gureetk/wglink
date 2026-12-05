@@ -573,6 +573,16 @@ Notable changes to wglink. The format follows
   the broken one is a problem, or a warning when `--net` leaves it out,
   and the others are planned, and can be applied with `--net`. Its pinned
   or recorded subnets and port stay taken while the others are resolved.
+- The random IPv6 subnet of a network with `ipv6: auto` wasn't random: it
+  was a hash of the controller's hostname, the inventory's directory and
+  the network's name, so that `plan` and `apply` came to the same one. Two
+  controllers with the same hostname and path, as two set up from one
+  image, gave networks of the same name the same subnet, which clashes
+  once they are joined. It now comes from the operating system's random
+  source when the first `apply` or `export` records it, and `plan` shows it
+  as `IPv6 not chosen yet` until then, since each plan would draw another;
+  members of a network that gets IPv6 list "IPv6 addresses from a subnet
+  chosen at apply", and `apply` logs the subnet it picked.
 - An `apply` that was cut off can be run again to the end state it would
   have reached:
   - A removal whose answer was lost, with the interface already gone from

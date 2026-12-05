@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -79,6 +77,12 @@ type NetPlan struct {
 	Iface   string
 	Subnet  netip.Prefix
 	Subnet6 netip.Prefix // zero without IPv6
+	// New6: Subnet6 is a random one drawn for this plan, since neither
+	// wglink.yaml nor the state file has one for the network yet. The
+	// members' configs are rendered with it, and an apply of this plan
+	// records it; a plan that isn't applied throws it away, and the next
+	// one draws another. So the plan shows it as not chosen yet.
+	New6    bool
 	Port    uint16
 	Members []*MemberPlan
 }
@@ -606,11 +610,6 @@ func (s *Session) ipamRequest(p *Plan) ipam.Request {
 		Used:     map[string][]ipam.Use{},
 		Ports:    map[string][]uint16{},
 	}
-	// Random IPv6 subnets come from this machine and directory, so plan and
-	// apply pick the same one; apply then records it.
-	host, _ := os.Hostname()
-	dir, _ := filepath.Abs(s.Dir)
-	req.Seed = host + "\x00" + dir
 	for _, name := range s.Inv.NetworkNames() {
 		n := s.Inv.Networks[name]
 		net := ipam.Net{Name: name, Subnet: n.Subnet.Prefix, IPv6: n.IPv6.On, Subnet6: n.IPv6.Subnet, Port: uint16(n.Port)}
@@ -717,6 +716,11 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 	np := &NetPlan{Name: n.Name, Iface: n.IfaceName(), Subnet: a.Subnet, Subnet6: a.Subnet6, Port: a.Port}
 	p.keys[n.Name] = map[string]string{}
 	sn := s.State.Networks[n.Name]
+	np.New6 = a.Subnet6.IsValid() && !n.IPv6.Subnet.IsValid() && (sn == nil || !sn.Subnet6.IsValid())
+	var hide6 netip.Prefix // addresses the plan doesn't show
+	if np.New6 {
+		hide6 = a.Subnet6
+	}
 	from := map[string]string{} // where each member's key came from
 	for _, m := range n.Members {
 		key := ""
@@ -817,7 +821,7 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 			}
 			mp.Action, mp.Reasons = Restart, []string{"replace a config wglink didn't write"}
 		case node.ConfManaged:
-			s.compare(mp, iface, want, sn)
+			s.compare(mp, iface, want, sn, hide6)
 			if p.recorded[m.Name][np.Iface] == "" {
 				// wglink wrote it, but not from this inventory as far as its
 				// state file knows: another inventory's network on the same
@@ -943,8 +947,14 @@ func (p *Plan) warnPending(nodeName, iface string, pending node.Pending, after t
 	}
 }
 
+// new6Reason stands for the changes a new random IPv6 subnet makes to a
+// member's config, whose addresses the plan doesn't show (NetPlan.New6).
+const new6Reason = "IPv6 addresses from a subnet chosen at apply"
+
 // compare classifies an existing managed config against the desired one.
-func (s *Session) compare(mp *MemberPlan, iface *node.Iface, want wgconf.Interface, sn *state.Network) {
+// The reasons leave out the addresses in hide6, a subnet the plan drew
+// and doesn't show, and say new6Reason instead.
+func (s *Session) compare(mp *MemberPlan, iface *node.Iface, want wgconf.Interface, sn *state.Network, hide6 netip.Prefix) {
 	// A config that differs from the last one recorded was edited on the
 	// node, unless it is what an apply wrote and couldn't confirm: the
 	// state file records a config only once it is confirmed.
@@ -959,6 +969,10 @@ func (s *Session) compare(mp *MemberPlan, iface *node.Iface, want wgconf.Interfa
 		return
 	}
 	change, why := wgconf.Compare(have, want)
+	if hide6.IsValid() {
+		_, why = wgconf.Compare(have, without(want, hide6))
+		why = append(why, new6Reason)
+	}
 	mp.Reasons = why
 	switch change {
 	case wgconf.Same:
@@ -984,6 +998,18 @@ func (s *Session) compare(mp *MemberPlan, iface *node.Iface, want wgconf.Interfa
 	if mp.Drift {
 		mp.Reasons = append([]string{"edited on the node since the last apply"}, mp.Reasons...)
 	}
+}
+
+// without returns i with no address in subnet: none of its own, and none
+// in its peers' allowed IPs.
+func without(i wgconf.Interface, subnet netip.Prefix) wgconf.Interface {
+	in := func(p netip.Prefix) bool { return p.Bits() >= subnet.Bits() && subnet.Contains(p.Addr()) }
+	i.Addresses = slices.DeleteFunc(slices.Clone(i.Addresses), in)
+	i.Peers = slices.Clone(i.Peers)
+	for k := range i.Peers {
+		i.Peers[k].AllowedIPs = slices.DeleteFunc(slices.Clone(i.Peers[k].AllowedIPs), in)
+	}
+	return i
 }
 
 // notLoaded reports whether a member's config, which the plan found to be

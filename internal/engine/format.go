@@ -40,7 +40,13 @@ func WritePlan(w io.Writer, p *Plan, st Style) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		fmt.Fprintf(w, "%s   %s   %s   udp/%d\n", st.Bold("network "+sanitize.Line(n.Name)), sanitize.Line(n.Iface), Subnets(n.Subnet, n.Subnet6), n.Port)
+		subnets := Subnets(n.Subnet, n.Subnet6)
+		if n.New6 {
+			// A plan that isn't applied throws its draw away, and the
+			// next one draws another.
+			subnets = n.Subnet.String() + ", IPv6 not chosen yet"
+		}
+		fmt.Fprintf(w, "%s   %s   %s   udp/%d\n", st.Bold("network "+sanitize.Line(n.Name)), sanitize.Line(n.Iface), subnets, n.Port)
 		width := 0
 		for _, m := range n.Members {
 			width = max(width, len(sanitize.Line(m.Node)))
