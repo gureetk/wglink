@@ -150,8 +150,9 @@ func (l *lab) netnsNode(name string, n int) *machine {
 	}
 	wrapper := filepath.Join(home, "node.sh")
 	script := fmt.Sprintf(`#!/bin/sh
-# Runs a command as root on node %s.
-exec %s ip netns exec %s sh -c '
+# Runs a command as root on node %s. LOG_LEVEL goes along, as it does to a
+# node wglink reaches through a command of its own; sudo would drop it.
+exec %s ip netns exec %s env ${LOG_LEVEL:+"LOG_LEVEL=$LOG_LEVEL"} sh -c '
 mkdir -p /etc/wireguard /run/sshd
 mount --bind "$0/etc" /etc/wireguard
 if [ -d "$0/run" ]; then mkdir -p /run/wireguard && mount --bind "$0/run" /run/wireguard; fi

@@ -103,7 +103,9 @@ too. Every node needs:
 - Linux with `sh`, `ip` (iproute2) and `wireguard-tools` (`wg` and `wg-quick`).
 - Root, or passwordless `sudo` for the user wglink connects as.
 - The WireGuard kernel module, which Linux has included since 5.6, or
-  `wireguard-go`.
+  `wireguard-go`. Where wglink runs `wg-quick` itself (a node without
+  systemd), it runs it without `LOG_LEVEL`, so a `wireguard-go` started
+  there writes no log.
 - Optionally `ping` (for `status`) and systemd (so tunnels come back after a
   reboot).
 - For a network with preshared keys, `sha256sum` (from coreutils or
@@ -731,7 +733,19 @@ can't hold wglink up.
 - **Keys you can replace.** `wglink rotate NETWORK [NODE...]` makes new keys
   on the members and hands their peers the new public keys, all loaded live.
   If a rotation is interrupted, the next `plan` notices a config or
-  interface still using the old key and loads the new one.
+  interface still using the old key and loads the new one. Once the new
+  key is loaded and confirmed, no file on the node holds the old one:
+  wglink keeps no `IFACE.conf.prev` of a config whose private or preshared
+  key was replaced or dropped, however the key's line was written, if
+  someone edited the config on the node.
+- **No keys left on the way.** While a script works, a new key or a config
+  with keys in it is in a file beside its place in `/etc/wireguard` for a
+  moment. Each script deletes those files however it ends: at its last
+  line, when a command fails, or when the connection drops or a signal
+  ends it. Each such file is made anew, readable only by root, never
+  written through a file or link that already has its name. Removing an
+  interface deletes every file wglink makes for it, and the config last,
+  so a removal that is cut off can be run again.
 - **Optional preshared keys.** With `--psk`, wglink makes a key for each
   pair from the operating system's random source and sends it to both
   members over the same connection as the scripts, on standard input. It
@@ -816,7 +830,10 @@ can't hold wglink up.
   lift. If `wg` can't list its interfaces on a node, wglink changes no
   running interface there. It keeps the config that the last change
   replaced as `IFACE.conf.prev`, once that change is confirmed; a change
-  that is undone leaves the file as it was.
+  that is undone leaves the file as it was. The copy is readable only by
+  root, also when the config it replaced, one wglink took over, wasn't.
+  wglink keeps no copy of a config of its own in which a key was replaced
+  (see "Keys you can replace").
 
 ## Compared with other tools
 

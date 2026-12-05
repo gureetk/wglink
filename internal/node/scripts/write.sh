@@ -30,7 +30,6 @@ main() {
 	script="$WG_DIR/.$WG_IFACE.revert"
 	pending="$WG_DIR/.$WG_IFACE.pending"
 	mine="$WG_DIR/.$WG_IFACE.rearming"
-	trap 'rm -f -- "$conf.new" "$strip" "$strip.raw"' EXIT
 	have wg-quick || die "wg-quick is not installed; install wireguard-tools"
 	have wg || die "wg is not installed; install wireguard-tools"
 	check_link
@@ -46,6 +45,8 @@ main() {
 	# Before anything changes here, a timer included; and again once no
 	# timer's script can put another config in place any more.
 	check_have
+	# A new file, never one that is there already: it gets the key.
+	rm -f -- "$conf.new"
 	fill >"$conf.new"
 	take_pending
 	check_have
@@ -55,10 +56,10 @@ main() {
 	elif [ -n "$waiting" ]; then
 		# No timer this time, so this write settles the earlier change
 		# too: the config that one replaced is the previous one.
-		if [ -f "$conf.revert" ]; then mv -f -- "$conf.revert" "$conf.prev"; fi
+		if [ -f "$conf.revert" ]; then settle_backup "$conf.revert" "$conf.new" "$conf.prev"; fi
 		rm -f -- "$script" "$mine"
 	elif [ -f "$conf" ]; then
-		cp -p -- "$conf" "$conf.prev"
+		if keep_copy "$conf" "$conf.new"; then backup "$conf" "$conf.prev"; else rm -f -- "$conf.prev"; fi
 	fi
 	mv -f -- "$conf.new" "$conf"
 	if use_systemd; then set_dropin "$(dropin_text)"; fi
@@ -94,18 +95,30 @@ unused_psks() {
 take_pending() {
 	reverting="$WG_DIR/.$WG_IFACE.reverting"
 	confirming="$WG_DIR/.$WG_IFACE.confirming"
-	if [ ! -e "$pending" ] && [ ! -e "$mine" ] && [ ! -e "$reverting" ] && [ ! -e "$confirming" ]; then return 0; fi
-	undoing="this node is undoing an earlier change to $WG_IFACE that wasn't confirmed, so wglink changed nothing; plan again in a moment"
-	if use_systemd; then
-		systemctl stop "$WG_REVERT_UNIT.timer" 2>/dev/null || true
-		if fired "$WG_REVERT_UNIT.service"; then die "$undoing"; fi
+	if [ -e "$pending" ] || [ -e "$mine" ] || [ -e "$reverting" ] || [ -e "$confirming" ]; then
+		undoing="this node is undoing an earlier change to $WG_IFACE that wasn't confirmed, so wglink changed nothing; plan again in a moment"
+		if use_systemd; then
+			systemctl stop "$WG_REVERT_UNIT.timer" 2>/dev/null || true
+			if fired "$WG_REVERT_UNIT.service"; then die "$undoing"; fi
+		fi
+		# What a timer's script or a confirmation left that was cut off.
+		rm -f -- "$reverting" "$confirming"
+		if [ -e "$pending" ] || [ -e "$mine" ]; then
+			if ! mv -f -- "$pending" "$mine" 2>/dev/null && [ ! -e "$mine" ]; then die "$undoing"; fi
+			# Without its script nothing can undo that change any more.
+			if [ -f "$script" ]; then waiting=1; fi
+		fi
 	fi
-	# What a timer's script or a confirmation left that was cut off.
-	rm -f -- "$reverting" "$confirming"
-	if [ ! -e "$pending" ] && [ ! -e "$mine" ]; then return 0; fi
-	if ! mv -f -- "$pending" "$mine" 2>/dev/null && [ ! -e "$mine" ]; then die "$undoing"; fi
-	# Without its script nothing can undo that change any more.
-	if [ -f "$script" ]; then waiting=1; else rm -f -- "$mine"; fi
+	# No change waits, so a backup or a script that is still there is what
+	# a run that was cut off left: no later run would take it for its own.
+	if [ -z "$waiting" ]; then rm -f -- "$mine" "$script" "$conf.revert"; fi
+}
+
+# cleanup: the new config and the stripped copies hold the private key and
+# the preshared keys, and what wg printed can quote one.
+cleanup() {
+	rm -f -- "$WG_DIR/$WG_IFACE.conf.new" "$WG_DIR/.$WG_IFACE.strip" "$WG_DIR/.$WG_IFACE.strip.raw" \
+		"$WG_DIR/.$WG_IFACE.err"
 }
 
 # check_have stops this write if the config on this node is no longer the
@@ -177,6 +190,7 @@ load() {
 	if use_systemd; then systemctl enable --quiet "$unit"; fi
 	if is_up "$WG_IFACE"; then
 		if [ "$WG_MODE" = live ]; then
+			rm -f -- "$strip" "$strip.raw"
 			wg-quick strip "$WG_IFACE" >"$strip.raw"
 			zero_unset "$strip.raw" >"$strip"
 			keyless wg syncconf "$WG_IFACE" "$strip"
@@ -189,7 +203,7 @@ load() {
 			out "@loaded restart"
 			return 0
 		fi
-		wg-quick down "$WG_IFACE"
+		keyless wg-quick down "$WG_IFACE"
 	fi
 	if use_systemd; then
 		was=$(invocation "$unit")
@@ -288,7 +302,7 @@ arm_revert() {
 	if [ -z "$waiting" ]; then
 		systemctl stop "$timer.timer" 2>/dev/null || true
 		if [ -f "$conf" ]; then
-			cp -p -- "$conf" "$conf.revert"
+			backup "$conf" "$conf.revert"
 			revert_script restore >"$script"
 		else
 			rm -f -- "$conf.revert"

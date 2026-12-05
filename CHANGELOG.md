@@ -134,6 +134,42 @@ Notable changes to wglink. The format follows
   the output open, such as an SSH `ProxyCommand` that outlived a killed
   `ssh`, held wglink up for as long as it ran, timeout or not. A command
   that exits 0 but leaves its output open counts as failed.
+- A node script that is cut off no longer leaves keys in files beside
+  their place. `write.sh` cleaned up from an `EXIT` trap alone, and
+  `key.sh` and `psk.sh` not at all; dash and busybox sh don't run an `EXIT`
+  trap when a signal ends them. So when a connection dropped or a script
+  was killed in the middle, `/etc/wireguard` kept `IFACE.conf.new` or the
+  stripped copies `.IFACE.strip` and `.IFACE.strip.raw`, with the private
+  key and the preshared keys, or `IFACE.key.new` or `IFACE.psk.PEER.new`,
+  and removing the interface didn't delete them. Every script now deletes
+  what it has on the way when it ends on HUP, INT, TERM or PIPE as well,
+  and removing an interface deletes every file name wglink uses for it.
+- Removing an interface deletes its config last. Since wglink removes only
+  what a config it wrote marks as its own, a removal that was cut off after
+  the config had gone left the key, the preshared keys and a hub's drop-in
+  with nothing that would delete them.
+- wglink's copies of a config it replaces (`IFACE.conf.prev`, and the
+  backup its undo timer uses) are new files that only root can read. They
+  were made with `cp -p`, so the copy of a world-readable config that
+  wglink took over with `--adopt` was world-readable too, with the private
+  key in it.
+- After `wglink rotate`, no file on a node holds the keys that were
+  replaced. `IFACE.conf.prev` kept the previous config, with the retired
+  private key and preshared keys. wglink now keeps no copy of a config it
+  wrote in which a key was replaced or dropped, and deletes the copy it had
+  when the change is confirmed. A config wglink took over is still kept
+  whole, as the only copy of what was there.
+  - wglink finds the keys of the config it replaces the way `wg` reads
+    them, so this also holds for a config whose key line someone wrote
+    another way on the node, such as `PrivateKey=...`.
+  - An `IFACE.conf.prev` that an earlier version left after a rotation
+    still holds the old key until wglink next changes that interface.
+    Delete the file by hand if that matters before then; wglink doesn't
+    need it.
+- Files that get a key (`IFACE.key.new`, `IFACE.psk.PEER.new`,
+  `IFACE.conf.new` and the copies above) are made anew each time. They
+  were written through whatever had the name already, which kept that
+  file's mode and followed a symbolic link.
 
 ### Changed
 
@@ -388,6 +424,28 @@ Notable changes to wglink. The format follows
     could reach that. wglink now clears the unit's count before each of
     its restarts (`systemctl reset-failed`), in a write and in the timer's
     script.
+- A confirmation that a signal cut off after it had taken the change left
+  the backup, the timer's script and its own marker until the next write
+  with a timer. It now finishes settling the change, which nothing undoes
+  from that point on. A write also deletes a backup and a script that no
+  waiting change belongs to.
+- A write no longer waits for a program that keeps its error output open.
+  On a node without systemd and without the kernel module, `wg-quick up`
+  leaves wireguard-go running, and with `LOG_LEVEL` set that one kept the
+  pipe wglink read `wg-quick`'s errors from, so the write didn't return.
+  The errors now go to a file in `/etc/wireguard` first, which wglink reads
+  and deletes. wglink runs `wg-quick` without `LOG_LEVEL` there, so that
+  wireguard-go doesn't take that file for its log: it would keep the
+  deleted file open and write to it for as long as the interface is up,
+  where nothing on the node lists it.
+- What a config's hooks print no longer passes for wglink's own output.
+  Where wglink runs `wg-quick` itself (a node without systemd, and a
+  removal that finds the interface still up), the output of `PostUp`,
+  `PreDown` and the other hooks went out with the node script's lines. A
+  hook that printed `@kept` made `apply` report that a link stayed, and
+  one that printed a config section could stand in for the config the
+  node reports back. All that `wg-quick` prints is now shown as error
+  text, with keys hidden.
 - Hubs start on Ubuntu 26.04. AppArmor confines wg-quick there, and the
   `PostUp` hook that turned on a hub's forwarding can't write to
   `/proc/sys`, so wg-quick deleted the interface again: when `apply`

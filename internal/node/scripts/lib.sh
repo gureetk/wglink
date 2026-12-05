@@ -11,6 +11,72 @@ die() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# cleanup deletes what a script must not leave behind, such as a file with
+# a key in it that was on its way to its place. A script that makes such
+# files has its own cleanup; this one is for the others. It runs when the
+# script ends, however it ends: at its last line, when a command fails, or
+# on a signal. dash and busybox sh run an EXIT trap only when the shell
+# exits by itself, not when a signal ends it, so the signals that end a
+# script are trapped and turned into an exit. PIPE is the one a script gets
+# when it prints after wglink's connection is gone.
+cleanup() { :; }
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 141' PIPE
+trap 'exit 143' TERM
+
+# backup SRC DST copies a config to a new file that only root can read,
+# whatever SRC's mode is: a config wglink takes over can be readable by
+# everyone, and a copy made with cp -p would be too. DST is deleted first,
+# so the copy never goes through a file or link that is already there.
+backup() {
+	rm -f -- "$2"
+	cat -- "$1" >"$2"
+}
+
+# retired OLD NEW: the config OLD holds a private or preshared key that
+# the config NEW doesn't, so a copy of OLD would keep a key that is no
+# longer in use. OLD can have been edited by hand since wglink wrote it, so
+# its key lines are read the way wg reads them: without spaces and tabs,
+# without a comment, and with the name in any case. Both names are files
+# in WG_DIR, so neither can pass for one of awk's assignments.
+retired() {
+	LC_ALL=C awk '
+		{
+			line = $0
+			sub(/#.*/, "", line)
+			gsub(/[ \t\r]/, "", line)
+			eq = index(line, "=")
+			name = tolower(substr(line, 1, eq - 1))
+			if (eq == 0 || (name != "privatekey" && name != "presharedkey")) next
+			key = substr(line, eq + 1)
+			if (new) inuse[key] = 1
+			else if (!(key in inuse)) gone = 1
+		}
+		END { exit !gone }
+	' new=1 "$2" new=0 "$1"
+}
+
+# keep_copy OLD NEW: a copy of the config OLD may stay on this node once
+# NEW has replaced it. Not if wglink wrote OLD and a key in it was replaced
+# since, as by "wglink rotate": wglink keeps no copy of a key it retired. A
+# config wglink took over is kept as it was, keys and all: it is the only
+# copy of what was there.
+keep_copy() { ! is_managed "$1" || ! retired "$1" "$2"; }
+
+# settle_backup OLD NEW PREV: OLD, the backup of the config that NEW
+# replaced, becomes PREV, the copy wglink keeps of the config before the
+# last change. If no copy of OLD may stay, the PREV there was goes too: it
+# holds the same key.
+settle_backup() {
+	if keep_copy "$1" "$2"; then
+		mv -f -- "$1" "$3"
+	else
+		rm -f -- "$1" "$3"
+	fi
+}
+
 # raw marks lines of command output so they can't pass for directives. awk
 # also ends a last line that has no newline, which would swallow the next
 # directive.
@@ -158,12 +224,55 @@ hide_keys() {
 		-e 's/\(Line unrecognized\): `.*$/\1 (wglink hid the line)/'
 }
 
-# keyless CMD... runs CMD, which reads a config with keys in it, with what
-# it prints on stderr passed through hide_keys, and returns its status.
+# keyless CMD... runs CMD, which reads a config with keys in it, and
+# returns its status. What CMD prints, on either stream, goes to a file
+# first and from there to this script's stderr through hide_keys.
+#
+# So nothing CMD prints passes for a line of the script's own: wg-quick
+# runs the config's hooks, and what those print is the node's text, not
+# wglink's. And the script doesn't wait for a program CMD leaves running.
+# Read through a pipe, CMD's output ends only when every program that holds
+# the pipe has closed it, and wg-quick leaves wireguard-go running on a
+# node without the kernel module.
+#
+# CMD runs without LOG_LEVEL. With it set, to anything but "silent",
+# wireguard-go keeps the output it was started with and writes its log
+# there for as long as the interface is up. Here that is the file, which
+# is deleted by then: nothing on the node would list it, and it would grow
+# until the interface goes down. Without LOG_LEVEL wireguard-go takes
+# /dev/null, as it does by default. This script's own environment has the
+# variable when the controller's has, on a node wglink reaches as "local"
+# or through "exec".
+#
+# The file is in WG_DIR, where AppArmor's profiles for wg and wg-quick let
+# them write. The programs wg-quick starts under profiles of their own (ip,
+# nft and sysctl on Ubuntu 26.04) may not write there, so what those print
+# is lost on such a node; wg-quick's own lines, which name each command it
+# runs, and its status are not. The file can hold a key that wg quoted, so
+# cleanup deletes it too.
 keyless() {
-	{ if msg=$("$@" 2>&1 >&3 3>&-); then rc=0; else rc=$?; fi; } 3>&1
-	if [ -n "$msg" ]; then printf '%s\n' "$msg" | hide_keys >&2; fi
+	errf="$WG_DIR/.$WG_IFACE.err"
+	rm -f -- "$errf"
+	if (
+		unset LOG_LEVEL
+		exec "$@"
+	) >"$errf" 2>&1; then rc=0; else rc=$?; fi
+	hide_keys <"$errf" >&2 || true
+	rm -f -- "$errf"
 	return "$rc"
+}
+
+# drop_new_psks IFACE deletes the preshared keys of IFACE that psk.sh had
+# on their way: "IFACE.psk.PEER.new". PEER must be a peer's name, as in
+# psk_peers, so that no file of an interface named "IFACE.psk.…" is taken
+# for one.
+drop_new_psks() {
+	for f in "$WG_DIR/$1".psk.*.new; do
+		peer=${f#"$WG_DIR/$1.psk."}
+		peer=${peer%.new}
+		case $peer in '' | *[!a-z0-9-]*) continue ;; esac
+		rm -f -- "$f"
+	done
 }
 
 # psk_peers IFACE prints the peers that have a preshared key file for IFACE.
