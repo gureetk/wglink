@@ -448,9 +448,18 @@ why.
 
 wglink checks the state file each time it reads it. A value it never
 records, such as a `null` entry, a subnet of the wrong family or size, or a
-member address outside its network's subnet, stops it with an error that
-names the network and member. Correct the file, or move it aside and run
+member address with a zone, stops it with an error that names the network
+and member. Correct the file, or move it aside and run
 `wglink state rebuild`.
+
+A member address outside its network's recorded subnet, or at the subnet's
+network or broadcast address, is different: a change of subnet or prefix
+that `apply` hasn't carried to every member yet leaves one behind, because
+the apply was limited with `--node` or stopped partway. wglink drops such an
+address when it reads the file, and `plan` warns about it, naming the
+network and the member; the member gets a new address in the subnet at the
+next `apply`. wglink no longer writes such addresses itself, but older
+versions did.
 
 ### Renaming an interface
 
@@ -566,10 +575,14 @@ not root, and `status` leaves out a ping whose time isn't a plain number of
 milliseconds.
 
 wglink keeps at most 32 MiB of what a command on a node prints, and 1 MiB of
-its error messages. That is many times what a node prints even with a
-routing table of 100,000 routes or a hub with 10,000 peers. A command that
-prints more is stopped, and the call fails with an error that says so, and
-so does a report holding a single line over 1 MiB. Once a command has
+its error messages. A command that prints more is stopped, and the call
+fails with an error that says so, and so does a report holding a single line
+over 1 MiB. The probe prints every route in every routing table on the node,
+about 60 bytes each, so it reaches the limit at roughly 500,000 routes: a
+node holding a full Internet routing table, about a million IPv4 routes and
+a quarter of a million IPv6 ones, fails every command that probes it, such
+as `plan` and `apply`. There is no setting for the limit yet. A hub with
+10,000 peers stays well under it. Once a command has
 exited, or run out of time, wglink waits at most 5 seconds for its output
 to close, so something it left running, such as an SSH `ProxyCommand`,
 can't hold wglink up.

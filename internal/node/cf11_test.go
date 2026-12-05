@@ -26,7 +26,7 @@ func TestParsedTextIsSanitised(t *testing.T) {
 				"@section addr", "|2: " + x + "    inet 192.168.1.10/24 scope global " + x,
 				"@section route", "|10.1.0.0/16 via 192.168.1.1 dev " + x + " table " + x,
 				"@section wgports", "|" + x + "\t51820",
-				"@iface " + x, "@pskfile " + x + " " + x, "@pskconf " + x + " " + x,
+				"@iface " + x, "@pskfile " + x + " " + pskHash, "@pskconf " + x + " " + pskHash,
 				"@end", "",
 			}, "\n")
 			f, err := parseProbe([]byte(probe))
@@ -52,14 +52,14 @@ func TestParsedTextIsSanitised(t *testing.T) {
 			}
 			for k, i := range f.Ifaces {
 				got = append(got, k)
-				for p, hash := range i.PSKFile {
-					got = append(got, p, hash)
+				for p := range i.PSKFile {
+					got = append(got, p)
 				}
-				for p, hash := range i.PSKConf {
-					got = append(got, p, hash)
+				for p := range i.PSKConf {
+					got = append(got, p)
 				}
 			}
-			mustBeInert(t, "probe", got, 14)
+			mustBeInert(t, "probe", got, 12)
 
 			status := strings.Join([]string{
 				"@now 1",
@@ -132,5 +132,44 @@ func mustBeInert(t *testing.T, what string, got []string, want int) {
 		if bad := nodetest.Inert(s, false); bad != "" || !strings.Contains(s, "MARK") {
 			t.Errorf("%s read %q (%s)", what, s, bad)
 		}
+	}
+}
+
+// pskHash is a preshared key's SHA-256 as a node reports it.
+const pskHash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+
+// TestProbePSKHashes: a node reports its preshared keys by their SHA-256,
+// and those hashes can reach the state file (state rebuild records a
+// manual node's from its peers). Probe takes only what sha256sum prints,
+// 64 lower-case hex digits; anything else counts as no hash. This was an
+// optional suggestion of the Stage 1 sign-off.
+func TestProbePSKHashes(t *testing.T) {
+	for name, hash := range map[string]string{
+		"good":              pskHash,
+		"upper case":        strings.ToUpper(pskHash),
+		"63 digits":         pskHash[:63],
+		"65 digits":         pskHash + "0",
+		"not hex":           "g" + pskHash[1:],
+		"escape":            "\x1b[2J" + pskHash[7:],
+		"escape byte":       "" + pskHash[1:],
+		"a second word":     pskHash + " MARK",
+		"a key, not a hash": "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=",
+	} {
+		t.Run(name, func(t *testing.T) {
+			probe := "@probe 1\n@uid 0\n@service none\n@iface wg-lab\n@conf managed\n@pskfile nas " + hash + "\n@pskconf nas " + hash + "\n@end\n"
+			f, err := parseProbe([]byte(probe))
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := f.Ifaces["wg-lab"]
+			file, inFile := i.PSKFile["nas"]
+			conf, inConf := i.PSKConf["nas"]
+			switch {
+			case name == "good" && (file != pskHash || conf != pskHash):
+				t.Errorf("Probe dropped a good hash: %q, %q", file, conf)
+			case name != "good" && (inFile || inConf):
+				t.Errorf("Probe took %q as a hash: %q, %q", hash, file, conf)
+			}
+		})
 	}
 }

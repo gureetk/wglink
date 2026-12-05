@@ -39,3 +39,29 @@ func TestCheckErrorsAreSanitised(t *testing.T) {
 		})
 	}
 }
+
+// TestDroppedAddrsAreSanitised: the message Load keeps for a member address
+// it drops (CF-09, Stage 1 sign-off) names the network and the member from
+// the file, which plan prints; they go through sanitize.Line.
+func TestDroppedAddrsAreSanitised(t *testing.T) {
+	for _, h := range nodetest.Hostile {
+		t.Run(h.Name, func(t *testing.T) {
+			name, _ := json.Marshal("MARK " + h.Text)
+			content := `{"version": 1, "networks": {` + string(name) + `: {"iface": "wg-x", "subnet": "10.99.0.0/24", "members": {` + string(name) + `: {"ip": "10.98.0.1"}}}}}`
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, state.FileName), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			st, err := state.Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(st.Dropped) != 1 {
+				t.Fatalf("Dropped: %q", st.Dropped)
+			}
+			if msg := st.Dropped[0]; nodetest.Inert(msg, false) != "" || strings.Count(msg, "MARK") != 2 {
+				t.Errorf("Dropped is %q (%s)", msg, nodetest.Inert(msg, false))
+			}
+		})
+	}
+}

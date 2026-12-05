@@ -174,8 +174,11 @@ func parseProbe(out []byte) (*Facts, error) {
 				}
 			}
 		case "pskfile", "pskconf":
-			if peer, hash, ok := strings.Cut(d.arg, " "); cur != nil && ok {
-				map[string]map[string]string{"pskfile": cur.PSKFile, "pskconf": cur.PSKConf}[d.key][sanitize.Line(peer)] = sanitize.Line(hash)
+			// A preshared key's SHA-256, as sha256sum prints it. These
+			// can reach the state file, so anything else counts as no
+			// hash, as from a node without sha256sum.
+			if peer, hash, ok := strings.Cut(d.arg, " "); cur != nil && ok && isSHA256(hash) {
+				map[string]map[string]string{"pskfile": cur.PSKFile, "pskconf": cur.PSKConf}[d.key][sanitize.Line(peer)] = hash
 			}
 		case "section":
 			switch d.arg {
@@ -343,4 +346,18 @@ func parseUDP(raw []byte) ([]uint16, error) {
 		out = append(out, uint16(p))
 	}
 	return out, nil
+}
+
+// isSHA256 reports whether s is a SHA-256 as sha256sum and wgconf.PSKHash
+// print it: 64 lower-case hexadecimal digits.
+func isSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

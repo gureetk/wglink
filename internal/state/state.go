@@ -27,6 +27,11 @@ const FileName = "wglink.state.json"
 type State struct {
 	Version  int                 `json:"version"`
 	Networks map[string]*Network `json:"networks"`
+
+	// Dropped says which member addresses Load dropped, because their
+	// network's subnet can't hold them (see DropStrayAddrs), one message
+	// each, for plan to show. It isn't saved.
+	Dropped []string `json:"-"`
 }
 
 // Network records one network's assignments.
@@ -81,6 +86,7 @@ func Load(dir string) (*State, error) {
 			n.Members = map[string]*Member{}
 		}
 	}
+	st.Dropped = st.DropStrayAddrs()
 	if err := st.Check(); err != nil {
 		return nil, fmt.Errorf("%s: %w; correct it, or move the file aside and run \"wglink state rebuild\"", path, err)
 	}
@@ -91,6 +97,7 @@ func Load(dir string) (*State, error) {
 // over or carry into configs: a null network or member, a subnet of the
 // wrong family, shape or size, a member address outside its network's
 // subnet or with a zone, and a public key that isn't a valid WireGuard key.
+// Load and Save drop the addresses DropStrayAddrs drops before they call it.
 // The error names the first network and member at fault, in name order,
 // through sanitize.Line, since names in the file can be any text. It
 // quotes addresses and subnets, which can only be well-formed ones, but
@@ -193,6 +200,41 @@ func CheckAddr(subnet netip.Prefix, ip netip.Addr) error {
 	return nil
 }
 
+// DropStrayAddrs forgets each recorded member address that its network's
+// IPv4 subnet can't hold: one outside the subnet, or the subnet's network
+// or broadcast address. A subnet or prefix change leaves such addresses
+// behind for the members an apply didn't reach, because it was limited with
+// --node or stopped partway, and so do an export and a state rebuild run
+// while wglink.yaml and the state file disagree on the subnet. The
+// allocator never reuses one, so the next plan gives each of those members
+// a new address in the subnet, as it did before Load checked addresses.
+// Addresses that are wrong in any other way, and any address in a network
+// whose subnet is missing or wrong, are left for Check to refuse.
+//
+// It returns one message per address dropped, in network and member order,
+// naming the network, the member and the address; names go through
+// sanitize.Line, as in Check.
+func (st *State) DropStrayAddrs() []string {
+	var dropped []string
+	for _, key := range slices.Sorted(maps.Keys(st.Networks)) {
+		n := st.Networks[key]
+		if n == nil || CheckSubnet(n.Subnet) != nil {
+			continue
+		}
+		for _, mkey := range n.MemberNames() {
+			m := n.Members[mkey]
+			if m == nil || !m.IP.Is4() {
+				continue
+			}
+			if err := CheckAddr(n.Subnet, m.IP); err != nil {
+				dropped = append(dropped, fmt.Sprintf("network %s, member %s: its recorded address %v, so wglink dropped it and gives the member a new one", sanitize.Line(key), sanitize.Line(mkey), err))
+				m.IP = netip.Addr{}
+			}
+		}
+	}
+	return dropped
+}
+
 // lastAddr returns the highest address in an IPv4 prefix.
 func lastAddr(p netip.Prefix) netip.Addr {
 	b := p.Masked().Addr().As4()
@@ -201,8 +243,15 @@ func lastAddr(p netip.Prefix) netip.Addr {
 	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
 }
 
-// Save writes the state to dir atomically.
+// Save writes the state to dir atomically. It first drops the member
+// addresses DropStrayAddrs drops, which an apply limited with --node or
+// stopped partway leaves behind after a subnet change, and it never writes
+// a state that Load would refuse.
 func (st *State) Save(dir string) error {
+	st.DropStrayAddrs()
+	if err := st.Check(); err != nil {
+		return fmt.Errorf("not saving %s: %w", FileName, err)
+	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err

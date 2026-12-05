@@ -35,8 +35,12 @@ func TestWritersAreSanitised(t *testing.T) {
 					Links:   []*Link{{A: x, B: x, Health: Health{State: LinkDown, Note: x, RX: 1}}}}},
 				Errors: map[string]error{x: errors.New(x)},
 			}
+			// A peer without a name shows as the start of its key, which
+			// Status checks; shortKey sanitises it too, as a second guard.
 			local := []*IfaceReport{{Name: x, Network: x, Up: true,
-				Peers: []*PeerReport{{Name: x, Health: Health{State: LinkOK, Note: x}}}}}
+				Peers: []*PeerReport{{Name: x, Health: Health{State: LinkOK, Note: x}},
+					{PublicKey: h.Text, Health: Health{State: LinkOK}},
+					{PublicKey: h.Text + "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=", Health: Health{State: LinkOK}}}}}
 			for _, color := range []bool{false, true} {
 				st := Style{Color: color}
 				var b bytes.Buffer
