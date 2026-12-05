@@ -486,12 +486,20 @@ func TestAWriteThatCreates(t *testing.T) {
 				t.Errorf("a write that failed for another reason: %T %v", err, err)
 			}
 			e.n.RotateKey(ctx, "wg-lab")
-			// The caller can't ask for both.
-			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51821"), New: true, Have: withPort("51820")}); err == nil {
-				t.Error("a write both for a node without a config and over one was accepted")
+			// The caller can't ask for both: refused before anything runs
+			// on the node. (The node would refuse such a write too, as
+			// stale, since it has a config; that is not this check.)
+			log := e.Log()
+			for what, w := range map[string]Write{
+				"a write both for a node without a config and over one": {Iface: "wg-lab", Config: withPort("51821"), New: true, Have: withPort("51820")},
+				"a live write for a node without a config":              {Iface: "wg-lab", Config: withPort("51821"), New: true, Mode: wgconf.Live},
+			} {
+				if _, err := e.n.Write(ctx, w); err == nil || !strings.Contains(err.Error(), "a write can't be both for a node without a config and over one") {
+					t.Errorf("%s: %v", what, err)
+				}
 			}
-			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51821"), New: true, Mode: wgconf.Live}); err == nil {
-				t.Error("a live write for a node without a config was accepted")
+			if ran := strings.TrimPrefix(e.Log(), log); ran != "" {
+				t.Errorf("writes the caller can't ask for ran on the node:\n%s", ran)
 			}
 		})
 	}
