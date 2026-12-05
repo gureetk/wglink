@@ -125,6 +125,13 @@ func (st *State) Check() error {
 		if n == nil {
 			return fmt.Errorf("network %s: null instead of a network", name)
 		}
+		// The interface name goes into file names and commands on the
+		// nodes. Those check it again, but can't say which network's it
+		// is. Any name wg-quick takes passes: older versions recorded
+		// such names, and the code that uses one says what to do about it.
+		if n.Iface != "" && !wgconf.QuickIface(n.Iface) {
+			return fmt.Errorf("network %s: iface isn't a name an interface can have (1 to 15 letters, digits and _ = + . -)", name)
+		}
 		if err := CheckSubnet(n.Subnet); n.Subnet.IsValid() && err != nil {
 			return fmt.Errorf("network %s: subnet %w", name, err)
 		}

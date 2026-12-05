@@ -161,9 +161,9 @@ func TestStateNamesAreSanitised(t *testing.T) {
 		t.Run(h.Name, func(t *testing.T) {
 			dir, _ := fakeLab(t)
 			name, _ := json.Marshal(h.Text + " MARK")
-			// A network wglink.yaml no longer has, with a member and an
-			// interface named by the text: plan removes it.
-			state := `{"version": 1, "networks": {"gone": {"iface": ` + string(name) + `, "subnet": "10.98.0.0/24", "port": 51900,
+			// A network wglink.yaml no longer has, with a member named by
+			// the text: plan removes it.
+			state := `{"version": 1, "networks": {"gone": {"iface": "wg-gone", "subnet": "10.98.0.0/24", "port": 51900,
 				"members": {` + string(name) + `: {"ip": "10.98.0.1"}}}}}`
 			if err := os.WriteFile(filepath.Join(dir, "wglink.state.json"), []byte(state), 0o644); err != nil {
 				t.Fatal(err)
@@ -171,6 +171,19 @@ func TestStateNamesAreSanitised(t *testing.T) {
 			out := shown(t, dir, "plan")
 			mustBeInert(t, "plan", out)
 			oneLine(t, "plan", h.Text, out)
+			// An interface named by the text: Load refuses the file (CF-08),
+			// and its error doesn't repeat the name.
+			state = `{"version": 1, "networks": {"gone": {"iface": ` + string(name) + `, "subnet": "10.98.0.0/24", "port": 51900, "members": {}}}}`
+			if err := os.WriteFile(filepath.Join(dir, "wglink.state.json"), []byte(state), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out = shown(t, dir, "plan")
+			if bad := nodetest.Inert(out, true); bad != "" {
+				t.Errorf("plan with a bad interface name in the state file printed %s:\n%q", bad, out)
+			}
+			if !strings.Contains(out, "network gone: iface isn't a name an interface can have") || strings.Contains(out, "MARK") {
+				t.Errorf("plan with a bad interface name in the state file:\n%q", out)
+			}
 			// A null member: Load refuses the file, naming it.
 			state = `{"version": 1, "networks": {` + string(name) + `: {"iface": "wg-x", "members": {` + string(name) + `: null}}}}`
 			if err := os.WriteFile(filepath.Join(dir, "wglink.state.json"), []byte(state), 0o644); err != nil {
