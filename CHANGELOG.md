@@ -517,8 +517,8 @@ Notable changes to wglink. The format follows
   that another wglink run is changing the node. The kernel drops the lock
   when the script ends, however it ends, so nothing can be left locked,
   and programs that outlive the script, such as wireguard-go, don't get
-  it. The script a revert timer runs takes no lock. A node without `flock`
-  has none, as before.
+  it. The script a revert timer runs takes no lock. A node without `flock`,
+  or whose `flock` says it can't lock that directory, has none, as before.
 - `apply` created an interface over a config that had appeared on the node
   since the plan, such as one another inventory wrote for a network of the
   same name: one with wglink's marker without asking, and with `--adopt`,

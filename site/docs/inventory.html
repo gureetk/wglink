@@ -355,9 +355,10 @@ finds another at work waits up to ten seconds for it, then stops with
 nothing changed, and the command says that another wglink run is
 changing that node; run it again. The lock goes when the script ends,
 however it ends, and leaves no file. A machine without <code>flock</code> (it
-comes with util-linux, and with most builds of busybox) has no such
-lock: there, don't let two inventories' commands change the machine at
-the same moment.</li>
+comes with util-linux, and with busybox where its build includes the
+<code>flock</code> applet, which Ubuntu 24.04's doesn't), or whose <code>flock</code> says it
+can't lock <code>/etc/wireguard</code>, has no such lock: there, don't let two
+inventories' commands change the machine at the same moment.</li>
 <li>An interface that <code>plan</code> found no config for is created only if the
 machine still has none when <code>apply</code> gets there. A config that appeared
 in between, as when the other inventory set up a network of the same
