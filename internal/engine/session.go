@@ -3,8 +3,11 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -31,6 +34,11 @@ type Session struct {
 	// change, over a new connection, before undoing it.
 	RevertAfter time.Duration
 
+	// read is what wglink.yaml and the state file held when Open read
+	// them: what this session's plans are made from. Nil for a session
+	// made with New, whose caller read them.
+	read *filesRead
+
 	// Hooks for tests.
 	newRunner func(n *config.Node) (runner.Runner, error)
 	wgDir     func(node string) string
@@ -42,17 +50,99 @@ type Session struct {
 	endpoints map[string]config.Endpoint
 }
 
-// Open loads wglink.yaml and wglink.state.json from dir.
+// filesRead is the content of an inventory's two files as a session read
+// them, or wrote them since.
+type filesRead struct {
+	inv   []byte // wglink.yaml
+	state []byte // the state file; nil if there is none
+}
+
+// Open loads wglink.yaml and wglink.state.json from dir, and remembers
+// what each held, so that a command which goes on to change the state file
+// or nodes can tell, once it holds the lock, whether its plan was made
+// from what is still there (see lock).
 func Open(dir string) (*Session, error) {
-	inv, err := config.Load(filepath.Join(dir, config.FileName))
+	path := filepath.Join(dir, config.FileName)
+	invData, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	st, err := state.Load(dir)
+	inv, err := config.Parse(path, invData)
 	if err != nil {
 		return nil, err
 	}
-	return New(dir, inv, st), nil
+	st, stData, err := state.Read(dir)
+	if err != nil {
+		return nil, err
+	}
+	s := New(dir, inv, st)
+	s.read = &filesRead{inv: invData, state: stData}
+	return s, nil
+}
+
+// ChangedError says that wglink.yaml or the state file is no longer what a
+// command read before it planned: another wglink command, or an edit,
+// changed it in the meantime. The command has changed nothing.
+type ChangedError struct {
+	File string // the file's name
+}
+
+func (e *ChangedError) Error() string {
+	return e.File + " changed since this command read it (another wglink command, or an edit), so the plan no longer fits it and wglink changed nothing; run the command again"
+}
+
+// lock takes the inventory's lock for a command that is about to change
+// the state file, wglink.yaml or nodes, then reads wglink.yaml and the
+// state file again and compares them with what the session's plan was
+// made from. If either differs, it gives the lock back and returns a
+// *ChangedError: a plan made from older files would write older configs
+// to nodes and save an older state over what another command recorded.
+//
+// The lock is taken only now, not when the session opens, so that a
+// command which waits at a prompt, or a dashboard that shows a plan, keeps
+// nobody else from working. From here until the returned func is called,
+// no other wglink command changes either file; SaveState keeps the
+// session's record of the state file current.
+func (s *Session) lock() (unlock func(), err error) {
+	unlock, err = state.Lock(s.Dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.unchanged(); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// unchanged checks that wglink.yaml and the state file hold what this
+// session read, byte for byte. A state file that came into being or went
+// away counts as changed. A session made with New has no record of what
+// its caller read, and checks nothing.
+func (s *Session) unchanged() error {
+	if s.read == nil {
+		return nil
+	}
+	inv, err := os.ReadFile(filepath.Join(s.Dir, config.FileName))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(inv, s.read.inv) {
+		return &ChangedError{File: config.FileName}
+	}
+	st, err := os.ReadFile(filepath.Join(s.Dir, state.FileName))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		st = nil
+	case err != nil:
+		return err
+	case st == nil:
+		st = []byte{}
+	}
+	if (st == nil) != (s.read.state == nil) || !bytes.Equal(st, s.read.state) {
+		return &ChangedError{File: state.FileName}
+	}
+	return nil
 }
 
 // New returns a session over an already loaded inventory and state.
@@ -203,8 +293,17 @@ func (s *Session) Check(ctx context.Context, name string) (*node.Facts, error) {
 
 // SaveState writes the state file. Like state.Save, it drops member
 // addresses the recorded subnet can't hold and never writes a file Load
-// would refuse.
-func (s *Session) SaveState() error { return s.State.Save(s.Dir) }
+// would refuse. Its callers hold the inventory's lock (see lock).
+func (s *Session) SaveState() error {
+	data, err := s.State.Write(s.Dir)
+	if err != nil {
+		return err
+	}
+	if s.read != nil {
+		s.read.state = data
+	}
+	return nil
+}
 
 // each runs fn for every name, at most Parallel at a time, and returns
 // errors by name.

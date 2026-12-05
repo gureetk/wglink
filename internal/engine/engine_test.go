@@ -54,18 +54,18 @@ func (l *lab) sessionErr(yaml string) (*Session, error) {
 	return l.session(yaml), nil
 }
 
-// session loads yaml and the lab's state, wired to the fakes.
+// session loads yaml and the lab's state, wired to the fakes. It writes
+// yaml to the lab's directory first and opens it from there, as wglink
+// does, so that the session checks both files again when it takes the lock.
 func (l *lab) session(yaml string) *Session {
 	l.t.Helper()
-	inv, err := config.Parse("wglink.yaml", []byte(yaml))
+	if err := os.WriteFile(filepath.Join(l.dir, config.FileName), []byte(yaml), 0o644); err != nil {
+		l.t.Fatal(err)
+	}
+	s, err := Open(l.dir)
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	st, err := state.Load(l.dir)
-	if err != nil {
-		l.t.Fatal(err)
-	}
-	s := New(l.dir, inv, st)
 	s.newRunner = func(n *config.Node) (runner.Runner, error) { return l.fakes[n.Name].Runner(), nil }
 	s.wgDir = func(name string) string { return l.fakes[name].Dir }
 	s.fresh = l.fresh

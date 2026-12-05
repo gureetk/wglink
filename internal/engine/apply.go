@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/gureetk/wglink/internal/node"
-	"github.com/gureetk/wglink/internal/state"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
@@ -15,11 +14,17 @@ type Logf func(format string, args ...any)
 
 // Apply makes the nodes match the plan. It stops at the first failure;
 // everything done before that is recorded, so running apply again resumes.
+//
+// It holds the inventory's lock from its first step to its last, and
+// before the first it checks that wglink.yaml and the state file are still
+// the ones the plan was made from: if another command changed either since,
+// as while this one waited at its prompt, it returns a *ChangedError and
+// changes nothing.
 func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 	if len(p.Problems) > 0 {
 		return errors.New("the plan has problems; fix them and plan again")
 	}
-	unlock, err := state.Lock(s.Dir)
+	unlock, err := s.lock()
 	if err != nil {
 		return err
 	}

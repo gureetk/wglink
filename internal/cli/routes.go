@@ -31,10 +31,11 @@ back to the network through it.`,
 				}
 				routes = append(routes, p)
 			}
-			i, err := a.open()
+			i, err := a.edit()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			if err := i.needNetwork(network); err != nil {
 				return err
 			}

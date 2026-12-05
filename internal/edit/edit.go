@@ -11,12 +11,13 @@ import (
 	"strings"
 
 	"github.com/gureetk/wglink/internal/config"
+	"github.com/gureetk/wglink/internal/state"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // Load reads the inventory in dir, both parsed and as an editable document.
 func Load(dir string) (path string, doc *config.Doc, inv *config.Inventory, err error) {
-	return loadWith(dir, config.Parse)
+	return loadWith(dir, Parse)
 }
 
 // LoadToFix is Load without validating the inventory, for an edit that can
@@ -24,22 +25,65 @@ func Load(dir string) (path string, doc *config.Doc, inv *config.Inventory, err 
 // versions took. The inventory it returns may be invalid; Doc.Save
 // validates the edited one before writing it.
 func LoadToFix(dir string) (path string, doc *config.Doc, inv *config.Inventory, err error) {
-	return loadWith(dir, config.Decode)
+	return loadWith(dir, ParseToFix)
 }
 
-func loadWith(dir string, parse func(string, []byte) (*config.Inventory, error)) (path string, doc *config.Doc, inv *config.Inventory, err error) {
+func loadWith(dir string, parse func(string, []byte) (*config.Doc, *config.Inventory, error)) (path string, doc *config.Doc, inv *config.Inventory, err error) {
 	path = filepath.Join(dir, config.FileName)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	if inv, err = parse(path, data); err != nil {
-		return "", nil, nil, err
-	}
-	if doc, err = config.ParseDoc(data); err != nil {
+	if doc, inv, err = parse(path, data); err != nil {
 		return "", nil, nil, err
 	}
 	return path, doc, inv, nil
+}
+
+// Parse reads an inventory's content, both parsed and as an editable
+// document; path is for error messages.
+func Parse(path string, data []byte) (*config.Doc, *config.Inventory, error) {
+	return parseWith(path, data, config.Parse)
+}
+
+// ParseToFix is Parse without validating the inventory: see LoadToFix.
+func ParseToFix(path string, data []byte) (*config.Doc, *config.Inventory, error) {
+	return parseWith(path, data, config.Decode)
+}
+
+func parseWith(path string, data []byte, parse func(string, []byte) (*config.Inventory, error)) (*config.Doc, *config.Inventory, error) {
+	inv, err := parse(path, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	doc, err := config.ParseDoc(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	return doc, inv, nil
+}
+
+// Change makes one change to the inventory in dir: it takes the
+// inventory's lock, reads wglink.yaml, has change edit it, and saves it,
+// and only then gives the lock back. So no other wglink command changes
+// the file between the read and the write, and no command that holds the
+// lock for its work on nodes, such as apply, has the inventory changed
+// under it. Like every taker of the lock it doesn't wait: if another
+// wglink holds it, Change fails and says so.
+func Change(dir string, change func(doc *config.Doc, inv *config.Inventory) error) error {
+	unlock, err := state.Lock(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	path, doc, inv, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	if err := change(doc, inv); err != nil {
+		return err
+	}
+	return doc.Save(path)
 }
 
 // Node says how wglink reaches a new node, and how its peers do. Exactly one
