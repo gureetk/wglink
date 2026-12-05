@@ -13,7 +13,8 @@
 # back, and with it how the interface and its unit were before.
 #
 # With WG_HAVE, the write is made only if the config here is still that
-# one: the config wglink planned the write from. See check_have.
+# one: the config wglink planned the write from. With WG_NEW=1 it is made
+# only if there is still no config here. See check_have.
 #
 # A hub's interface forwards, for the address families in WG_FORWARD. This
 # script turns that on once the interface is up, and under systemd a
@@ -32,6 +33,7 @@ main() {
 	mine="$WG_DIR/.$WG_IFACE.rearming"
 	have wg-quick || die "wg-quick is not installed; install wireguard-tools"
 	have wg || die "wg is not installed; install wireguard-tools"
+	node_lock
 	check_link
 	[ -s "$key" ] || die "no private key at $key"
 	check_key "$key" "private key"
@@ -123,7 +125,15 @@ cleanup() {
 
 # check_have stops this write if the config on this node is no longer the
 # one wglink planned the write from: WG_HAVE, that config in the public form
-# the probe sent it in. With WG_HAVE empty nothing is checked.
+# the probe sent it in, or none at all with WG_NEW=1. With WG_HAVE empty and
+# WG_NEW not 1, nothing is checked. A write it stops prints "@stale" first.
+#
+# A write that creates the interface comes with WG_NEW=1. A config that is
+# here now and wasn't when wglink planned is one no plan has seen: another
+# inventory that manages this node may have written it in the meantime, or
+# someone by hand. Whether wglink may replace a config that isn't this
+# inventory's own is decided when it plans (--adopt, and what its state
+# file records), and that was never asked about this one.
 #
 # A live write comes with one. "wg syncconf" loads peers and keys and
 # nothing else, so a live write is right only over a config that differs
@@ -134,10 +144,18 @@ cleanup() {
 # makes that case: it runs out between the plan and this write, and puts
 # back the config from before a change that wasn't confirmed.
 check_have() {
+	if [ "$WG_NEW" = 1 ]; then
+		# -f, as the probe looks for a config.
+		if [ ! -f "$conf" ]; then return 0; fi
+		out "@stale"
+		die "$conf is on this node now and wasn't when wglink planned to create $WG_IFACE, as when another wglink inventory set it up in the meantime, so wglink changed nothing; plan again"
+	fi
 	if [ -z "$WG_HAVE" ]; then return 0; fi
 	# The "." keeps the newlines at the end, which $() drops.
 	if [ -f "$conf" ] && [ "$(public "$conf" && echo .)" = "$WG_HAVE." ]; then return 0; fi
 	changed="$conf changed on this node after wglink planned this change, as when the node undoes a change that wasn't confirmed"
+	# "@stale" tells wglink that this node is not as its plan found it.
+	out "@stale"
 	if [ -n "$waiting" ]; then
 		# take_pending has stopped that change's timer by now.
 		die "$changed, so wglink didn't write the new config; an earlier change to $WG_IFACE that wasn't confirmed stays there, and its timer is stopped; plan again"

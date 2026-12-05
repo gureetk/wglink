@@ -523,6 +523,32 @@ network and the member; the member gets a new address in the subnet at the
 next `apply`. wglink no longer writes such addresses itself, but older
 versions did.
 
+### One command at a time
+
+Only one wglink command at a time changes an inventory. A command that
+changes `wglink.yaml`, the state file or a node holds a lock on the
+directory while it does: `apply`, `rotate`, `export`, `state rebuild`, the
+commands that edit `wglink.yaml` (`node add`, `net join`, `connect` and the
+rest) and the dashboard's forms and its apply. A second such command
+started in the meantime stops at once and says that another wglink is
+changing the directory; run it again when the first is done. `plan`,
+`status` and the other commands that only read take no lock.
+
+The lock isn't held while `apply` waits for your answer, or while the
+dashboard shows a plan, so another command can run then. That is why
+`apply`, `export` and `state rebuild` look again once they have the lock:
+if `wglink.yaml` or the state file is no longer what the command read when
+it made its plan, because another command or an editor changed it, the
+command stops with nothing changed and says to run it again. The new run
+plans from the files as they are. `discover --add`, which asks a Proxmox
+host for its guests before it writes `wglink.yaml`, checks the same way
+before it saves.
+
+The lock is the empty file `.wglink.state.json.lock` beside the state file.
+It stays there; a wglink that is killed leaves nothing locked. A build for
+a system without file locks, such as Windows, can't take it: it says so
+once, and then it is up to you to run one command at a time.
+
 ### More than one inventory on a node
 
 A machine can be a node in two inventories: two directories, each with its
@@ -542,6 +568,22 @@ that machine:
   set up, and both say what they will do in the plan. The other inventory's
   next `plan` then shows the difference: an adopted interface as edited, or
   as one it has no record of, and a pruned one as missing, to be made again.
+- Each inventory has its own lock (see "One command at a time"), so their
+  commands can run at the same time. On the machine itself only one of
+  them changes files at a time: a wglink script that changes something
+  there takes a lock on `/etc/wireguard` with `flock` first. A script that
+  finds another at work waits up to ten seconds for it, then stops with
+  nothing changed, and the command says that another wglink run is
+  changing that node; run it again. The lock goes when the script ends,
+  however it ends, and leaves no file. A machine without `flock` (it
+  comes with util-linux, and with most builds of busybox) has no such
+  lock: there, don't let two inventories' commands change the machine at
+  the same moment.
+- An interface that `plan` found no config for is created only if the
+  machine still has none when `apply` gets there. A config that appeared
+  in between, as when the other inventory set up a network of the same
+  name meanwhile, is left as it is; `apply` stops, and the next `plan`
+  shows it as a config this inventory has no record of.
 
 ### Renaming an interface
 
@@ -666,6 +708,15 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    node holds another one by then, because someone edited it or the node
    undid an earlier change in the meantime (step 5), the node changes
    nothing, `apply` stops, and the next `plan` starts from what is there.
+   In the same way a node creates an interface only if it still has no
+   config for it. A restart loads the whole config, so it doesn't depend
+   on what was there before; the node still checks, as before, that the
+   config it replaces has wglink's marker or `--adopt` was given.
+
+   `apply` holds the inventory's lock from its first change to its last,
+   and each script that changes a node holds a lock on that node while it
+   runs (see "One command at a time" and "More than one inventory on a
+   node").
 5. **Confirm.** Before changing an SSH node, wglink arms a systemd timer
    there that puts the previous config back. After the change, it opens a
    new SSH connection and cancels the timer. If the change cut off the route

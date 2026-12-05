@@ -26,6 +26,60 @@ trap 'exit 130' INT
 trap 'exit 141' PIPE
 trap 'exit 143' TERM
 
+# node_lock makes this the only wglink script that changes files in WG_DIR
+# for as long as it runs. The lock in the inventory's directory keeps two
+# wglink commands apart only when they share that directory; two
+# inventories that manage this node, or two copies of one, don't, and the
+# scripts give the files they have on their way fixed names
+# (IFACE.conf.new, .IFACE.strip, IFACE.key.new and so on), so of two that
+# ran here at once one could move the other's half-written file into
+# place. The scripts that change something call this first: write, remove,
+# key, psk and confirm. probe, status and discover only read, and don't.
+#
+# The lock is flock's, on WG_DIR itself, held through descriptor 9. The
+# kernel drops it when the last process that has the descriptor ends, so a
+# script that is killed, however, leaves nothing locked and no lock file.
+# Commands that can leave a program running, as wg-quick leaves
+# wireguard-go, are started without the descriptor: see keyless.
+#
+# A script waits WG_LOCK_WAIT seconds for another to finish, then stops
+# without having changed anything. Until it holds the lock, the files in
+# WG_DIR with those names are the other script's, so its own cleanup is off
+# while it waits.
+#
+# The script a revert timer runs doesn't take the lock: it has to run
+# whatever else is stuck here. write, remove and confirm keep it apart by
+# renaming its pending file, as before.
+#
+# Where there is no flock, or flock says it can't lock WG_DIR at all (any
+# status but 1, which is its "held by another": util-linux's on a
+# filesystem that can't lock a directory), the script goes on without a
+# lock, as every script did before.
+node_lock() {
+	if ! have flock || [ ! -d "$WG_DIR" ] || [ ! -r "$WG_DIR" ]; then return 0; fi
+	exec 9<"$WG_DIR"
+	trap - EXIT
+	lock_wait=$WG_LOCK_WAIT
+	while :; do
+		lock_rc=0
+		flock -n 9 2>/dev/null || lock_rc=$?
+		case $lock_rc in
+		0) break ;;
+		1) ;;
+		*)
+			exec 9<&-
+			break
+			;;
+		esac
+		if [ "$lock_wait" -le 0 ]; then
+			die "another wglink run is changing files in $WG_DIR on this node, so this one changed nothing; try again when that one has finished"
+		fi
+		lock_wait=$((lock_wait - 1))
+		sleep 1
+	done
+	trap cleanup EXIT
+}
+
 # backup SRC DST copies a config to a new file that only root can read,
 # whatever SRC's mode is: a config wglink takes over can be readable by
 # everyone, and a copy made with cp -p would be too. DST is deleted first,
@@ -250,13 +304,18 @@ hide_keys() {
 # is lost on such a node; wg-quick's own lines, which name each command it
 # runs, and its status are not. The file can hold a key that wg quoted, so
 # cleanup deletes it too.
+#
+# CMD runs without descriptor 9, which holds this script's lock on WG_DIR
+# (node_lock): a program CMD leaves running, as wg-quick leaves
+# wireguard-go or a hook leaves a daemon, would keep the lock with it, and
+# no wglink script could change this node until that program ended.
 keyless() {
 	errf="$WG_DIR/.$WG_IFACE.err"
 	rm -f -- "$errf"
 	if (
 		unset LOG_LEVEL
 		exec "$@"
-	) >"$errf" 2>&1; then rc=0; else rc=$?; fi
+	) >"$errf" 2>&1 9>&-; then rc=0; else rc=$?; fi
 	hide_keys <"$errf" >&2 || true
 	rm -f -- "$errf"
 	return "$rc"

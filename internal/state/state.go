@@ -61,14 +61,31 @@ func New() *State {
 
 // Load reads the state in dir; a missing file gives an empty state.
 func Load(dir string) (*State, error) {
+	st, _, err := Read(dir)
+	return st, err
+}
+
+// Read is Load, and also returns the file's content as it was read, or nil
+// if there is no file, for a caller that checks later whether the file is
+// still the one it read.
+func Read(dir string) (*State, []byte, error) {
 	path := filepath.Join(dir, FileName)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return New(), nil
+		return New(), nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	st, err := parse(path, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	return st, data, nil
+}
+
+// parse reads a state file's content; path is for error messages.
+func parse(path string, data []byte) (*State, error) {
 	st := New()
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -248,15 +265,25 @@ func lastAddr(p netip.Prefix) netip.Addr {
 // stopped partway leaves behind after a subnet change, and it never writes
 // a state that Load would refuse.
 func (st *State) Save(dir string) error {
+	_, err := st.Write(dir)
+	return err
+}
+
+// Write is Save, and also returns the content it wrote.
+func (st *State) Write(dir string) ([]byte, error) {
 	st.DropStrayAddrs()
 	if err := st.Check(); err != nil {
-		return fmt.Errorf("not saving %s: %w", FileName, err)
+		return nil, fmt.Errorf("not saving %s: %w", FileName, err)
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return atomicfile.Write(filepath.Join(dir, FileName), append(data, '\n'), 0o644)
+	data = append(data, '\n')
+	if err := atomicfile.Write(filepath.Join(dir, FileName), data, 0o644); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // Net returns the named network, creating it if needed.

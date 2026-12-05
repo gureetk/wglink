@@ -8,6 +8,7 @@ main() {
 	have wg || die "wg is not installed; install wireguard-tools"
 	key="$WG_DIR/$WG_IFACE.key"
 	mkdir -p "$WG_DIR"
+	node_lock
 	if [ ! -s "$key" ] || [ "$WG_ROTATE" = 1 ]; then
 		# A new file that only root can read, never one that is there
 		# already; it takes the key's place once the key is whole.

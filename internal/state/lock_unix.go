@@ -10,10 +10,12 @@ import (
 	"syscall"
 )
 
-// Lock takes an exclusive lock on the state in dir, so two applies can't
-// interleave. Call the returned func to release it.
-func Lock(dir string) (func(), error) {
-	path := filepath.Join(dir, "."+FileName+".lock")
+// canLock: this build has flock. A variable so that a test can see what a
+// build without it does.
+var canLock = true
+
+func lock(dir string) (func(), error) {
+	path := filepath.Join(dir, LockName)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err

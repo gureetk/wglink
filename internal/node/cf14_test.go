@@ -359,7 +359,7 @@ func TestRevertScriptOperands(t *testing.T) {
 				t.Helper()
 				out, err := n.run(ctx, "write", map[string]string{
 					"WG_IFACE": iface, "WG_CONFIG": string(config), "WG_MODE": "restart", "WG_ADOPT": "0",
-					"WG_REVERT": revert, "WG_FORWARD": "", "WG_HAVE": "",
+					"WG_REVERT": revert, "WG_FORWARD": "", "WG_HAVE": "", "WG_NEW": "0",
 				})
 				if err != nil {
 					t.Fatalf("write: %v\n%s", err, out)

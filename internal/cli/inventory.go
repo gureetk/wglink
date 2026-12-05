@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
@@ -18,31 +21,90 @@ import (
 type inventory struct {
 	dir  string
 	path string
+	data []byte // the file as read
 	doc  *config.Doc
 	inv  *config.Inventory
+	// unlock gives back the inventory's lock, which edit and editToFix
+	// take before they read the file. Nil when it isn't held.
+	unlock func()
 }
 
-// open finds and loads the inventory.
-func (a *app) open() (*inventory, error) { return a.openWith(edit.Load) }
+// open finds and loads the inventory, to read it.
+func (a *app) open() (*inventory, error) { return a.openWith(edit.Parse, false) }
 
-// openToFix finds and loads the inventory without validating it, so that
-// an edit can correct what validation refuses; save validates the result.
-func (a *app) openToFix() (*inventory, error) { return a.openWith(edit.LoadToFix) }
+// edit finds and loads the inventory for a command that changes it: it
+// takes the inventory's lock first and holds it until save has written the
+// file, so no other wglink command changes wglink.yaml in between, and none
+// that holds the lock for its work on nodes, such as apply, has it changed
+// under it. If another wglink holds the lock, edit fails and says so. The
+// caller defers done, for the ways out that don't save.
+func (a *app) edit() (*inventory, error) { return a.openWith(edit.Parse, true) }
 
-func (a *app) openWith(load func(string) (string, *config.Doc, *config.Inventory, error)) (*inventory, error) {
+// editToFix is edit without validating the inventory, so that an edit can
+// correct what validation refuses; save validates the result.
+func (a *app) editToFix() (*inventory, error) { return a.openWith(edit.ParseToFix, true) }
+
+func (a *app) openWith(parse func(string, []byte) (*config.Doc, *config.Inventory, error), lock bool) (*inventory, error) {
 	dir, err := config.Find(a.dir)
 	if err != nil {
 		return nil, err
 	}
-	path, doc, inv, err := load(dir)
+	i := &inventory{dir: dir, path: filepath.Join(dir, config.FileName)}
+	if lock {
+		if i.unlock, err = state.Lock(dir); err != nil {
+			return nil, err
+		}
+	}
+	if i.data, err = os.ReadFile(i.path); err == nil {
+		i.doc, i.inv, err = parse(i.path, i.data)
+	}
 	if err != nil {
+		i.done()
 		return nil, err
 	}
-	return &inventory{dir: dir, path: path, doc: doc, inv: inv}, nil
+	return i, nil
 }
 
-// save validates and writes the edited inventory.
-func (i *inventory) save() error { return i.doc.Save(i.path) }
+// save validates and writes the edited inventory, always under the
+// inventory's lock, and gives the lock back.
+//
+// A command that opened the inventory with edit holds the lock since
+// before it read the file. One that used open, because it talks to a node
+// between reading and saving and the lock isn't held meanwhile (discover),
+// takes the lock now and reads the file again: if it is no longer what the
+// command read, save writes nothing, since that would undo someone's change.
+func (i *inventory) save() error {
+	if i.unlock == nil {
+		unlock, err := state.Lock(i.dir)
+		if err != nil {
+			return err
+		}
+		i.unlock = unlock
+		now, err := os.ReadFile(i.path)
+		if err == nil && !bytes.Equal(now, i.data) {
+			err = fmt.Errorf("%s changed while this command ran (another wglink command, or an edit), so wglink didn't save over it; run the command again", config.FileName)
+		}
+		if err != nil {
+			i.done()
+			return err
+		}
+	}
+	defer i.done()
+	data, err := i.doc.Write(i.path)
+	if err != nil {
+		return err
+	}
+	i.data = data
+	return nil
+}
+
+// done gives back the inventory's lock, if this command holds it.
+func (i *inventory) done() {
+	if i.unlock != nil {
+		i.unlock()
+		i.unlock = nil
+	}
+}
 
 // state loads the state file beside the inventory.
 func (i *inventory) state() (*state.State, error) { return state.Load(i.dir) }

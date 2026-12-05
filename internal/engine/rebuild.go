@@ -45,6 +45,10 @@ type RebuiltMember struct {
 // it gives the same valid key, and no other member has it; a manual node's
 // key comes from wglink.yaml. Manual nodes are assumed to have their
 // current config.
+//
+// It reads the nodes first, then takes the inventory's lock and checks
+// that wglink.yaml and the state file are still the ones it started from
+// (a *ChangedError if not, with nothing saved).
 func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, error) {
 	names := networks
 	if len(names) == 0 {
@@ -81,10 +85,14 @@ func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, e
 
 	var out []*Rebuilt
 	var manual [][2]string
-	unlock, err := state.Lock(s.Dir)
+	// From here to the end under the lock, recording manual nodes
+	// included: until then the state file lacks what their exports
+	// recorded, and another command would plan from that.
+	unlock, err := s.lock()
 	if err != nil {
 		return nil, err
 	}
+	defer unlock()
 	for _, name := range names {
 		n := s.Inv.Networks[name]
 		r, sn := s.rebuildNetwork(n, facts, errs)
@@ -101,15 +109,17 @@ func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, e
 		}
 	}
 	// SaveState never saves a file Load would refuse.
-	err = s.SaveState()
-	unlock()
-	if err != nil {
+	if err := s.SaveState(); err != nil {
 		return nil, err
 	}
 	// Record each manual node's config as given, with the preshared keys its
 	// peers have, so plan doesn't ask for exports.
 	for _, nm := range manual {
-		if _, err := s.export(ctx, nm[0], nm[1], false); err != nil {
+		e, _, err := s.planExport(ctx, nm[0], nm[1], false)
+		if err == nil {
+			err = s.recordExport(ctx, e)
+		}
+		if err != nil {
 			return out, fmt.Errorf("%s: %w", nm[1], err)
 		}
 	}

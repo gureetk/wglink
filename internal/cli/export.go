@@ -10,7 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/engine"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
@@ -74,27 +73,23 @@ again.`,
 			if err != nil {
 				return err
 			}
+			// A new public key is saved in wglink.yaml by the export
+			// itself, under the lock it records the export under.
 			private, pub := "", n.Manual.PubKey
+			var ex *engine.Exported
 			if pub == "" || newKey {
 				if private, pub, err = wgconf.GenerateKey(); err != nil {
 					return err
 				}
-				s.Inv.Nodes[name].Manual.PubKey = pub
+				ex, err = s.ExportNewKey(cmd.Context(), network, name, pub)
+			} else {
+				ex, err = s.Export(cmd.Context(), network, name)
 			}
-			ex, err := s.Export(cmd.Context(), network, name)
 			if err != nil {
 				if ex != nil && ex.Plan != nil {
 					engine.WritePlan(errOut, ex.Plan, style(errOut))
 				}
 				return err
-			}
-			if private != "" {
-				if err := i.doc.SetNodeFields(name, config.Field{Key: "manual", Value: config.Flow{V: map[string]any{"pubkey": pub}}}); err != nil {
-					return err
-				}
-				if err := i.save(); err != nil {
-					return err
-				}
 			}
 
 			key := private

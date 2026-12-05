@@ -184,10 +184,11 @@ so on. Addresses are automatic unless pinned with --ip, as a host part
 		GroupID: "inventory",
 		Args:    cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			i, err := a.open()
+			i, err := a.edit()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			for _, n := range args {
 				if err := i.needNode(n); err != nil {
 					return err
@@ -249,10 +250,11 @@ func (a *app) newNetCreateCmd() *cobra.Command {
 			if !config.ValidNetworkName(args[0]) {
 				return fmt.Errorf("%q: use lowercase letters, digits and hyphens, starting with a letter, at most 12 long", args[0])
 			}
-			i, err := a.open()
+			i, err := a.edit()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			fields, err := f.fields(cmd)
 			if err != nil {
 				return err
@@ -278,10 +280,11 @@ func (a *app) newNetJoinCmd() *cobra.Command {
 		Short: "Add nodes to a network",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			i, err := a.open()
+			i, err := a.edit()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			if err := i.needNetwork(args[0]); err != nil {
 				return err
 			}
@@ -321,10 +324,11 @@ func (a *app) newNetLeaveCmd() *cobra.Command {
 		Short: "Take nodes out of a network",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			i, err := a.open()
+			i, err := a.edit()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			if err := i.needNetwork(args[0]); err != nil {
 				return err
 			}
@@ -512,10 +516,11 @@ it saves nothing: edit wglink.yaml by hand then.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Not checked first: a name older versions took would stop
 			// every edit, including the one that renames it.
-			i, err := a.openToFix()
+			i, err := a.editToFix()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			if err := i.needNetwork(args[0]); err != nil {
 				return err
 			}
@@ -547,10 +552,11 @@ func (a *app) newNetRmCmd() *cobra.Command {
 		Short:   "Remove a network; the next apply deletes its tunnels",
 		Args:    exactArgs(1, "a network name"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			i, err := a.open()
+			i, err := a.edit()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			if !i.doc.RemoveNetwork(args[0]) {
 				return fmt.Errorf("no network named %s", args[0])
 			}
@@ -573,10 +579,11 @@ func (a *app) newIPCmd() *cobra.Command {
 		GroupID: "inventory",
 		Args:    exactArgs(3, "a network, a node and an address"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			i, err := a.open()
+			i, err := a.edit()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			if err := i.needNetwork(args[0]); err != nil {
 				return err
 			}

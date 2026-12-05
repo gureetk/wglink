@@ -17,6 +17,7 @@ main() {
 	timer=$WG_REVERT_UNIT
 	pending="$WG_DIR/.$WG_IFACE.pending"
 	mine="$WG_DIR/.$WG_IFACE.confirming"
+	node_lock
 	# Once the timer is stopped it can't run out; then see whether it has.
 	systemctl stop "$timer.timer" 2>/dev/null || true
 	if fired "$timer.service"; then

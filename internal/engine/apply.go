@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/gureetk/wglink/internal/node"
-	"github.com/gureetk/wglink/internal/state"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
@@ -15,15 +14,29 @@ type Logf func(format string, args ...any)
 
 // Apply makes the nodes match the plan. It stops at the first failure;
 // everything done before that is recorded, so running apply again resumes.
+//
+// It holds the inventory's lock from its first step to its last, and
+// before the first it checks that wglink.yaml and the state file are still
+// the ones the plan was made from: if another command changed either since,
+// as while this one waited at its prompt, it returns a *ChangedError and
+// changes nothing.
 func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 	if len(p.Problems) > 0 {
 		return errors.New("the plan has problems; fix them and plan again")
 	}
-	unlock, err := state.Lock(s.Dir)
+	unlock, err := s.lock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
+
+	// The members the state file records before this apply adds any.
+	had := map[[2]string]bool{}
+	for network, sn := range s.State.Networks {
+		for name := range sn.Members {
+			had[[2]string{network, name}] = true
+		}
+	}
 
 	// Removals go first so their addresses and ports are free again. A
 	// rename's removal frees nothing: the member keeps its address.
@@ -139,6 +152,20 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 				return err
 			}
 			if err := s.write(ctx, p, np, mp, want, text, logf); err != nil {
+				var stale *node.StaleError
+				if errors.As(err, &stale) && !had[[2]string{np.Name, mp.Node}] {
+					// The node refused the write because it isn't as the
+					// plan found it, and kept the config it has, which is
+					// not from this apply: as when another inventory set
+					// the interface up in the meantime. The record this
+					// apply made of the member a moment ago would make
+					// that config this inventory's to the next plan, so
+					// it goes again.
+					delete(sn.Members, mp.Node)
+					if serr := s.SaveState(); serr != nil {
+						return fmt.Errorf("%w; and the state file still records %s as a member of %s: %v", err, mp.Node, np.Name, serr)
+					}
+				}
 				return err
 			}
 			sm.Applied = wgconf.Hash(text)
@@ -179,6 +206,13 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 		}
 	}
 	w := node.Write{Iface: np.Iface, Config: text, Mode: mode, Have: have, Adopt: p.opts.Adopt}
+	if f := p.facts[mp.Node]; f != nil && (f.Ifaces[np.Iface] == nil || f.Ifaces[np.Iface].Conf == node.ConfNone) {
+		// The plan found no config there. One that is there by now, as
+		// from another inventory that manages the node, is one the plan
+		// never saw and never asked --adopt or the state file about, so
+		// the node refuses the write if it finds one.
+		w.New = true
+	}
 	fresh, confirm := s.confirmer(mp.Node)
 	confirm = confirm && !p.opts.NoRevert && s.canRevert(p, mp.Node)
 	if confirm {

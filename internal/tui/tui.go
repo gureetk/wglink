@@ -39,7 +39,11 @@ type Planned struct {
 }
 
 // Engine is the Backend for the inventory in dir. Each call reads the
-// inventory and state again, so edits made meanwhile are picked up.
+// inventory and state again, so edits made meanwhile are picked up. A
+// plan's Apply takes the inventory's lock when it is called, not while the
+// plan is on screen, and stops if the inventory or the state file changed
+// since the plan was made. AddNode and Connect hold the lock from before
+// they read wglink.yaml until they have written it.
 func Engine(dir string) Backend { return engineBackend(dir) }
 
 type engineBackend string
@@ -70,26 +74,17 @@ func (dir engineBackend) Inventory() (*config.Inventory, error) {
 }
 
 func (dir engineBackend) AddNode(name string, n edit.Node) error {
-	path, doc, inv, err := edit.Load(string(dir))
-	if err != nil {
-		return err
-	}
-	if err := edit.AddNode(doc, inv, name, n); err != nil {
-		return err
-	}
-	return doc.Save(path)
+	return edit.Change(string(dir), func(doc *config.Doc, inv *config.Inventory) error {
+		return edit.AddNode(doc, inv, name, n)
+	})
 }
 
-func (dir engineBackend) Connect(c edit.Connection) (string, error) {
-	path, doc, inv, err := edit.Load(string(dir))
-	if err != nil {
-		return "", err
-	}
-	name, err := edit.Connect(doc, inv, c)
-	if err != nil {
-		return "", err
-	}
-	return name, doc.Save(path)
+func (dir engineBackend) Connect(c edit.Connection) (name string, err error) {
+	err = edit.Change(string(dir), func(doc *config.Doc, inv *config.Inventory) error {
+		name, err = edit.Connect(doc, inv, c)
+		return err
+	})
+	return name, err
 }
 
 type screen int

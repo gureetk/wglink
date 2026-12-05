@@ -59,10 +59,11 @@ func (a *app) newNodeAddCmd() *cobra.Command {
 			case f.pubkey != "" && !wgconf.ValidKey(f.pubkey):
 				return fmt.Errorf("--pubkey: %q isn't a WireGuard public key", f.pubkey)
 			}
-			i, err := a.open()
+			i, err := a.edit()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			n := edit.Node{
 				SSH: f.ssh, Local: f.local, Exec: strings.Fields(f.exec), PCT: f.pct, QM: f.qm, Via: f.via,
 				Manual: f.manual, PubKey: f.pubkey, Sudo: f.sudo, Endpoint: f.endpoint, Keepalive: f.keepalive, Service: f.service,
@@ -203,10 +204,11 @@ reach it to clean up.`,
 		Args: exactArgs(1, "a node name"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
-			i, err := a.open()
+			i, err := a.edit()
 			if err != nil {
 				return err
 			}
+			defer i.done()
 			if err := i.needNode(name); err != nil {
 				return err
 			}

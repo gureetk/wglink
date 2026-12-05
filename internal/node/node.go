@@ -33,6 +33,13 @@ const (
 	unitDir   = "/etc/systemd/system"
 )
 
+// lockWait is how many seconds a script that changes files on a node waits
+// for another wglink script there to finish (node_lock in lib.sh) before
+// it gives up, having changed nothing. A script holds the node's lock for
+// as long as it runs: a second or two as a rule, longer when it restarts
+// an interface whose config names a host that is slow to resolve.
+const lockWait = "10"
+
 // Node runs scripts on one machine.
 type Node struct {
 	Runner  runner.Runner
@@ -59,7 +66,7 @@ func (n Node) run(ctx context.Context, name string, vars map[string]string) ([]b
 	if service == "" {
 		service = "auto"
 	}
-	all := map[string]string{"WG_DIR": dir, "WG_SERVICE": service, "WG_SYSCTL": sysctlDir, "WG_UNITS": unitDir}
+	all := map[string]string{"WG_DIR": dir, "WG_SERVICE": service, "WG_SYSCTL": sysctlDir, "WG_UNITS": unitDir, "WG_LOCK_WAIT": lockWait}
 	if iface, ok := vars["WG_IFACE"]; ok {
 		// Units named in full, so systemd takes the whole interface name as
 		// the instance: for "wg9.service", wg-quick@wg9.service.service,
@@ -243,7 +250,23 @@ type Write struct {
 	// by the time the write comes: its timer may have undone a change in
 	// between.
 	Have []byte
+	// New says the caller planned this write for a node on which Probe
+	// found no config for Iface. The node then writes only if it still has
+	// none, and otherwise changes nothing: a config that came since, as
+	// from another inventory that manages the node, is one no plan has
+	// seen, and whether wglink may replace it (Adopt, and what the state
+	// file records) was never asked about it.
+	New bool
 }
+
+// StaleError is why a Write with Have or New failed: the node no longer has
+// the config, or the lack of one, that the caller planned the write from.
+// The write changed no config. (If a change that was never confirmed waited
+// there, its timer is stopped, as the message says.)
+type StaleError struct{ Err error }
+
+func (e *StaleError) Error() string { return e.Err.Error() }
+func (e *StaleError) Unwrap() error { return e.Err }
 
 // ArmedError is why a Write with Revert failed after the node had set its
 // timer: whatever the write changed by then, the node undoes when the
@@ -286,15 +309,26 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 	if !bytes.Equal(wgconf.Public(w.Have), w.Have) {
 		return nil, fmt.Errorf("config for %s: the config the node reported isn't in the form wglink's scripts send one in, so wglink can't tell the node to check for it", w.Iface)
 	}
+	isNew := "0"
+	if w.New {
+		if len(w.Have) > 0 || w.Mode == wgconf.Live {
+			return nil, fmt.Errorf("config for %s: a write can't be both for a node without a config and over one", w.Iface)
+		}
+		isNew = "1"
+	}
 	out, err := n.run(ctx, "write", map[string]string{
 		"WG_IFACE": w.Iface, "WG_CONFIG": string(w.Config), "WG_MODE": mode, "WG_ADOPT": adopt,
-		"WG_REVERT": strconv.Itoa(int(w.Revert.Seconds())), "WG_FORWARD": forward, "WG_HAVE": string(w.Have),
+		"WG_REVERT": strconv.Itoa(int(w.Revert.Seconds())), "WG_FORWARD": forward, "WG_HAVE": string(w.Have), "WG_NEW": isNew,
 	})
 	if err != nil {
-		// The script says so as soon as its timer is set.
+		// The script says so as soon as its timer is set, and when it
+		// stops because the node isn't as planned (check_have).
 		for _, d := range parse(out) {
-			if d.key == "revert" {
+			switch d.key {
+			case "revert":
 				return nil, &ArmedError{Err: err}
+			case "stale":
+				return nil, &StaleError{Err: err}
 			}
 		}
 		return nil, err

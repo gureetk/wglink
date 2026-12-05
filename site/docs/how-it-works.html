@@ -99,7 +99,15 @@ after a reboot. <code>wg syncconf</code> loads peers and keys only, so a node ta
 a live change only over the config the plan compared it with. If the
 node holds another one by then, because someone edited it or the node
 undid an earlier change in the meantime (step 5), the node changes
-nothing, <code>apply</code> stops, and the next <code>plan</code> starts from what is there.</p>
+nothing, <code>apply</code> stops, and the next <code>plan</code> starts from what is there.
+In the same way a node creates an interface only if it still has no
+config for it. A restart loads the whole config, so it doesn't depend
+on what was there before; the node still checks, as before, that the
+config it replaces has wglink's marker or <code>--adopt</code> was given.</p>
+<p><code>apply</code> holds the inventory's lock from its first change to its last,
+and each script that changes a node holds a lock on that node while it
+runs (see &quot;One command at a time&quot; and &quot;More than one inventory on a
+node&quot;).</p>
 </li>
 <li>
 <p><strong>Confirm.</strong> Before changing an SSH node, wglink arms a systemd timer
