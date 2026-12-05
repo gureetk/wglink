@@ -79,7 +79,7 @@
 <tr>
 <td>SSH</td>
 <td><code>--ssh root@192.168.1.10</code>, <code>--ssh pi-garage</code></td>
-<td>Uses your OpenSSH client, keys and <code>~/.ssh/config</code>. Runs in batch mode, so it needs key-based login. Opens one connection per node and reuses it.</td>
+<td>Uses your OpenSSH client, keys and <code>~/.ssh/config</code>. Runs in batch mode, so it needs key-based login. Opens one connection per node and reuses it; ssh keeps it open for 60 seconds after wglink ends, so the next command starts at once.</td>
 </tr>
 <tr>
 <td>Local</td>
@@ -120,6 +120,15 @@ in a <code>Host</code> entry of <code>~/.ssh/config</code>, which the <code>ssh:
 wglink runs <code>ssh</code> and <code>ssh -G</code> with your own <code>~/.ssh/config</code>; set
 <code>WGLINK_SSH_CONFIG</code> to the path of another file to use that one instead
 (wglink passes it to <code>ssh -F</code>, for every SSH node).</p>
+<p>The shared connections' sockets are in a <code>wglink-ssh</code> directory that only you
+can enter: in <code>$XDG_RUNTIME_DIR</code> if that is set, else in your cache directory
+(<code>~/.cache</code>, or <code>~/Library/Caches</code> on a Mac). A socket's path can't be long (104
+bytes on macOS, 108 on Linux), and ssh adds 58 to the directory's, so wglink
+uses a directory only if its own path is at most 45 bytes. If neither fits, as
+with a long home directory and no <code>$XDG_RUNTIME_DIR</code>, it uses
+<code>/tmp/wglink-ssh-UID</code>, with your user number as UID, and refuses one that is a
+link or isn't yours. If none fits it says so, and what to do: set
+<code>XDG_RUNTIME_DIR</code> to a short directory of yours.</p>
 <p>On a Proxmox host that is already a node, <code>wglink discover</code> lists its
 containers and VMs with their addresses. With <code>--add</code>, it adds the running
 ones as nodes, reached through the host:</p>

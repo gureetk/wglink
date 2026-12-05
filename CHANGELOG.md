@@ -338,6 +338,19 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- SSH nodes work when the directory for ssh's shared connections is too
+  long. Their sockets went to `wglink-ssh` in `$XDG_RUNTIME_DIR`, or in the
+  cache directory when that wasn't set, and a Unix socket's path is limited:
+  104 bytes on macOS, 108 on Linux, and ssh adds 58 to the directory's. With
+  no runtime directory and a long home directory, as with a long user name
+  on a Mac, every ssh command failed with `ControlPath too long`, and
+  `status`, `plan` and `apply` reported each SSH node unreachable.
+  wglink now uses a directory only if its path is at most 45 bytes, so a
+  socket fits on every system, and else `/tmp/wglink-ssh-UID`, which it makes
+  for the user alone and refuses if it is a link or belongs to someone else.
+  If none fits, the error says so, and to set `XDG_RUNTIME_DIR` to a short
+  directory. The README now says where the sockets are and that ssh keeps a
+  connection open for 60 seconds after wglink ends, as it did.
 - The dashboard no longer panics when a form's save fails after `esc` closed
   the form: "enter, then esc" on the node form with a name that is taken
   wrote the error onto a form that was gone. A form's result, a failure or a
