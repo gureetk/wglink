@@ -162,6 +162,39 @@ func TestNewKeyWithoutALostOne(t *testing.T) {
 	}
 }
 
+// The state file records a key for the network's interface under another
+// name, and that interface is gone from the node: the new name's key file
+// was never there.
+func TestNewKeyForANewNameWhoseOldInterfaceIsGone(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	l.apply(labNet, Options{})
+	for _, name := range []string{"wg-lab.conf", "wg-lab.key"} {
+		os.Remove(filepath.Join(l.fakes["nas"].Dir, name))
+	}
+	l.fakes["nas"].SetDown("wg-lab")
+	_, p := l.plan(base+"  lab: {iface: wg-x, members: [pve1, nas]}\n", Options{})
+	if m := members(p, "lab"); !slices.Contains(m["nas"].Reasons, "new key") || said(p.Warnings, "is gone") {
+		t.Errorf("plan:\n%s", render(p))
+	}
+}
+
+// A member the state file records without a key, as "state rebuild" does
+// when its peers disagree about it, has no key of the state file's to lose.
+func TestNewKeyForAMemberRecordedWithoutOne(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	l.apply(labNet, Options{})
+	st := l.loadState()
+	st.Networks["lab"].Members["nas"].PubKey = ""
+	if err := st.Save(l.dir); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(l.fakes["nas"].Dir, "wg-lab.key"))
+	_, p := l.plan(labNet, Options{})
+	if m := members(p, "lab"); !slices.Contains(m["nas"].Reasons, "new key") || said(p.Warnings, "is gone") {
+		t.Errorf("plan:\n%s", render(p))
+	}
+}
+
 // D4: --adopt gives the interface a new key, also when a key file is there
 // already. Before, apply used that file, which may be someone else's.
 func TestAdoptGivesANewKey(t *testing.T) {
