@@ -383,12 +383,14 @@ func summarize(states []LinkState, one, many string) string {
 	return fmt.Sprintf("%d %s: %s.", len(states), plural(len(states), one, many), strings.Join(parts, ", "))
 }
 
-// shortKey abbreviates a public key for display.
+// shortKey abbreviates a public key for display. The keys it gets have
+// been checked, but it shows them through sanitize.Line as well, so that
+// this path has a second guard.
 func shortKey(k string) string {
 	if len(k) > 10 {
-		return k[:10] + "..."
+		return sanitize.Line(k[:10]) + "..."
 	}
-	return k
+	return sanitize.Line(k)
 }
 
 // Bytes formats a byte count, such as 1.2 MiB.
