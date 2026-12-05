@@ -641,7 +641,9 @@ Notable changes to wglink. The format follows
   already or the other member's config has it; otherwise it keeps the key
   its config has, the stored key stays in its file, and the plan says why.
   An `apply` of both loads or replaces it. Before, such a member that had
-  no key file for the other also lost the key from its config.
+  no key file for the other also lost the key from its config. A key file
+  damaged by hand is left alone the same way: `apply --node` used to stop
+  at it with an error, and now goes on with the key the config has.
 
 ### Added
 

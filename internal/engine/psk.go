@@ -136,7 +136,7 @@ func (p *Plan) oneSided(n *config.Network, a, b string) pskState {
 		if has == "" {
 			keeps = "none, as its config has none"
 		}
-		p.warn("network %s: %s doesn't load the preshared key it has stored for %s, since %s, as after an apply that stopped between storing a new key and loading it on both; %s keeps %s until both are applied",
+		p.warn("network %s: %s doesn't load the preshared key it has stored for %s, since %s, as when an apply stopped between storing a new key and loading it on both, or the key file was changed by hand; %s keeps %s until both are applied",
 			n.Name, w, o, why, w, keeps)
 	case reached && stored != other:
 		p.warn("network %s: %s and %s have different preshared keys; apply both to replace them", n.Name, a, b)

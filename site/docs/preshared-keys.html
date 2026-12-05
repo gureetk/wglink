@@ -88,8 +88,9 @@ before the other, the pair goes on with the key it had, <code>plan</code> says s
 the next <code>apply</code> of both loads or replaces it.
 A key file that <code>wg</code> can't read, say after a hand edit, gets a new key when
 <code>apply</code> covers both members of the pair; an <code>apply --node</code> that covers only
-one stops at it with an error that names the file, and <code>wglink rotate</code>
-replaces it. For a phone, each <code>wglink export</code> makes new keys: its peers store theirs,
+one keeps the key its config has and leaves the file alone, as above. A node
+never puts such a file into a config: it stops with an error that names the
+file, and <code>wglink rotate</code> replaces it. For a phone, each <code>wglink export</code> makes new keys: its peers store theirs,
 and the config carries the phone's.</p>
 
 <nav class="pager" aria-label="Previous and next pages">

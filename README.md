@@ -333,8 +333,9 @@ before the other, the pair goes on with the key it had, `plan` says so, and
 the next `apply` of both loads or replaces it.
 A key file that `wg` can't read, say after a hand edit, gets a new key when
 `apply` covers both members of the pair; an `apply --node` that covers only
-one stops at it with an error that names the file, and `wglink rotate`
-replaces it. For a phone, each `wglink export` makes new keys: its peers store theirs,
+one keeps the key its config has and leaves the file alone, as above. A node
+never puts such a file into a config: it stops with an error that names the
+file, and `wglink rotate` replaces it. For a phone, each `wglink export` makes new keys: its peers store theirs,
 and the config carries the phone's.
 
 ## Rotating keys
