@@ -48,8 +48,9 @@ func TestScriptsRunInTheCLocale(t *testing.T) {
 }
 
 // TestProbeSendsOnlyManagedConfigs: for a config wglink didn't write, the
-// probe says only that it exists and isn't wglink's, and which public key
-// its private key has. Plan needs no more: it asks for --adopt.
+// probe says only that it exists and isn't wglink's, which public key its
+// private key has, and its listen port (TestProbeReportsTheConfigsPort).
+// Plan needs no more: it asks for --adopt.
 func TestProbeSendsOnlyManagedConfigs(t *testing.T) {
 	for name, shell := range nodetest.Shells(t) {
 		t.Run(name, func(t *testing.T) {
@@ -198,6 +199,75 @@ func TestFailedStartSendsOnlyItsJournal(t *testing.T) {
 					t.Errorf("journal lines of an earlier start sent: %v", err)
 				}
 			})
+		}
+	}
+}
+
+// TestProbeReportsTheConfigsPort: the probe reports the listen port a
+// config names, as wg reads the config, for a config wglink wrote or not,
+// and as a number only: nothing else of the line leaves the node. plan
+// needs it where wireguard-go reports port 0 (sign-off 1b, change 4).
+func TestProbeReportsTheConfigsPort(t *testing.T) {
+	tok := token("text on a port line")
+	managed := string(rendered(false))
+	cases := []struct {
+		name, config string
+		want         uint16
+	}{
+		{"managed", managed, 51820},
+		{"managed, edited", strings.Replace(managed, "ListenPort = 51820\n", "ListenPort=51830 # "+tok+"\n", 1), 51830},
+		{"unmanaged", "[Interface]\nListenPort = 51821\n", 51821},
+		{"spacing and case", "[interface]\n \tlistenPORT =\t51822  \r\n", 51822},
+		{"comment after", "[Interface]\nListenPort = 51823 # " + tok + "\n", 51823},
+		{"the last one", "[Interface]\nListenPort = 51824\nListenPort = 51825\n", 51825},
+		{"leading zero", "[Interface]\nListenPort = 05182\n", 5182},
+		{"highest", "[Interface]\nListenPort = 65535\n", 65535},
+		{"in a peer", "[Interface]\nAddress = 10.0.0.1/24\n[Peer]\nListenPort = 51826\n", 0},
+		{"before a section", "ListenPort = 51827\n[Interface]\n", 0},
+		{"zero", "[Interface]\nListenPort = 0\n", 0},
+		{"too high", "[Interface]\nListenPort = 65536\n", 0},
+		{"six digits", "[Interface]\nListenPort = 051820\n", 0},
+		{"sign", "[Interface]\nListenPort = +51828\n", 0},
+		{"text", "[Interface]\nListenPort = " + tok + "\n", 0},
+		{"number and text", "[Interface]\nListenPort = 51829" + tok + "\n", 0},
+		{"a later bad line", "[Interface]\nListenPort = 51831\nListenPort = " + tok + "\n", 0},
+		{"commented out", "[Interface]\n# ListenPort = 51832\n", 0},
+		{"none", "[Interface]\nAddress = 10.0.0.1/24\n", 0},
+	}
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			for _, c := range cases {
+				e := setup(t, shell, "none")
+				e.WriteFile("wg-lab.conf", c.config)
+				out := runScript(t, e.Fake, "probe", map[string]string{"WG_IFACES": "wg-lab"})
+				if strings.Contains(string(out), tok) {
+					t.Errorf("%s: the probe sent text of the line:\n%s", c.name, out)
+				}
+				f, err := parseProbe(out)
+				if err != nil {
+					t.Fatalf("%s: %v\n%s", c.name, err, out)
+				}
+				if got := f.Ifaces["wg-lab"].ConfPort; got != c.want {
+					t.Errorf("%s: port %d, want %d\n%s", c.name, got, c.want, linesWith(out, "@confport"))
+				}
+			}
+		})
+	}
+}
+
+// TestParseConfPort: the controller takes a config's port only as a
+// number from 1 to 65535 of at most five digits.
+func TestParseConfPort(t *testing.T) {
+	for arg, want := range map[string]uint16{
+		"51820": 51820, "1": 1, "65535": 65535, "05182": 5182,
+		"0": 0, "65536": 0, "051820": 0, "+1": 0, "-1": 0, "0x10": 0, "1 2": 0, "": 0, "５": 0, "1\x1b[2J": 0,
+	} {
+		f, err := parseProbe([]byte("@probe 1\n@iface wg-lab\n@confport " + arg + "\n@end\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.Ifaces["wg-lab"].ConfPort; got != want {
+			t.Errorf("@confport %q: %d, want %d", arg, got, want)
 		}
 	}
 }

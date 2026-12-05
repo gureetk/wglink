@@ -619,16 +619,20 @@ can't hold wglink up.
 - **Only wglink's own lines leave a node.** A node sends wglink a config
   only if wglink wrote it, and only the lines wglink writes, in the form it
   writes them: the private key is left out and preshared keys read
-  `(set)`. Any other line, such as a comment, a `PostUp` hook, or a key
-  written with other spacing or case, reaches wglink as
+  `(set)`. The values on those lines are sent as they stand, so an edited
+  address, port or `Endpoint` shows in `plan` as it is. Any other line,
+  such as a comment, a `PostUp` hook, or a key written with other spacing
+  or case, reaches wglink as
   `# (wglink hid a line here that it did not write)`, so a hand edit still
   shows as one without its text. Of a config wglink didn't write, a node
-  reports only that it exists and the public key of its private key, and
-  `plan` asks for `--adopt` as before. When a unit fails to start, a node
-  sends the journal lines of that start alone, not earlier ones, where
-  `wg-quick` logged the hooks of a config wglink didn't write. The node
-  scripts run in the C locale, so a byte that isn't UTF-8 can't make them
-  miss a line.
+  reports only that it exists, its listen port and the public key of its
+  private key, and `plan` asks for `--adopt` as before. A config's listen
+  port goes as a number, also from a line wglink hides: `wireguard-go` on a
+  host without IPv6 reports port 0, and `plan` needs the port to know it's
+  the interface's own. When a unit fails to start, a node sends the
+  journal lines of that start alone, not earlier ones, where `wg-quick`
+  logged the hooks of a config wglink didn't write. The node scripts run in
+  the C locale, so a byte that isn't UTF-8 can't make them miss a line.
 - **Damaged key files refused, not quoted.** `wg` quotes a key it can't read
   in its error message. Before a node puts its private key and preshared
   keys into a config, it checks each file with `wg pubkey`, which never

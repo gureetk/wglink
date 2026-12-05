@@ -70,8 +70,12 @@ Notable changes to wglink. The format follows
   arrives with every line that isn't one wglink writes, in the form it
   writes it, replaced by `# (wglink hid a line here that it did not
   write)`, so a hand edit still shows as one in `plan` and `status`; for a
-  config wglink didn't write, a node reports only that it exists and the
-  public key of its private key, enough for `plan` to ask for `--adopt`.
+  config wglink didn't write, a node reports only that it exists, its
+  listen port and the public key of its private key, enough for `plan` to
+  ask for `--adopt`. A config's listen port is sent as a number, also from
+  a line wglink hides, so that where `wg` reports port 0 (`wireguard-go` on
+  a host without IPv6) `plan` still knows the interface's own port and
+  doesn't call it taken.
   Preshared key hashes are named only by a peer name in the form wglink
   writes. Every node script now runs in the C locale. Hashes of configs
   wglink wrote, and of exports, are unchanged, so nothing reads as edited

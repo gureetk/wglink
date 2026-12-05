@@ -87,16 +87,20 @@ tests fail if a preshared key shows up in any script's output.</li>
 <li><strong>Only wglink's own lines leave a node.</strong> A node sends wglink a config
 only if wglink wrote it, and only the lines wglink writes, in the form it
 writes them: the private key is left out and preshared keys read
-<code>(set)</code>. Any other line, such as a comment, a <code>PostUp</code> hook, or a key
-written with other spacing or case, reaches wglink as
+<code>(set)</code>. The values on those lines are sent as they stand, so an edited
+address, port or <code>Endpoint</code> shows in <code>plan</code> as it is. Any other line,
+such as a comment, a <code>PostUp</code> hook, or a key written with other spacing
+or case, reaches wglink as
 <code># (wglink hid a line here that it did not write)</code>, so a hand edit still
 shows as one without its text. Of a config wglink didn't write, a node
-reports only that it exists and the public key of its private key, and
-<code>plan</code> asks for <code>--adopt</code> as before. When a unit fails to start, a node
-sends the journal lines of that start alone, not earlier ones, where
-<code>wg-quick</code> logged the hooks of a config wglink didn't write. The node
-scripts run in the C locale, so a byte that isn't UTF-8 can't make them
-miss a line.</li>
+reports only that it exists, its listen port and the public key of its
+private key, and <code>plan</code> asks for <code>--adopt</code> as before. A config's listen
+port goes as a number, also from a line wglink hides: <code>wireguard-go</code> on a
+host without IPv6 reports port 0, and <code>plan</code> needs the port to know it's
+the interface's own. When a unit fails to start, a node sends the
+journal lines of that start alone, not earlier ones, where <code>wg-quick</code>
+logged the hooks of a config wglink didn't write. The node scripts run in
+the C locale, so a byte that isn't UTF-8 can't make them miss a line.</li>
 <li><strong>Damaged key files refused, not quoted.</strong> <code>wg</code> quotes a key it can't read
 in its error message. Before a node puts its private key and preshared
 keys into a config, it checks each file with <code>wg pubkey</code>, which never

@@ -438,9 +438,11 @@ func TestUsedSkipsOwnInterfaces(t *testing.T) {
 		t.Errorf("ports = %v", ports)
 	}
 
-	// An interface reporting port 0 holds the port in its config.
+	// An interface reporting port 0 holds the port its config names, which
+	// the probe reports whoever wrote the config, and also when the line
+	// is one public hides.
 	f.WGPorts["wg-lab"] = 0
-	f.Ifaces = map[string]*node.Iface{"wg-lab": {Up: true, Config: wgconf.Render(wgconf.Interface{Network: "lab", ListenPort: 51820})}}
+	f.Ifaces = map[string]*node.Iface{"wg-lab": {Up: true, Conf: node.ConfUnmanaged, ConfPort: 51820}}
 	if _, ports := used(f, map[string]bool{"wg-lab": true}); fmt.Sprint(ports) != "[53 51830]" {
 		t.Errorf("ports with wg reporting 0 = %v", ports)
 	}
