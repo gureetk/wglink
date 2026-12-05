@@ -212,21 +212,22 @@ func CheckAddr(subnet netip.Prefix, ip netip.Addr) error {
 // whose subnet is missing or wrong, are left for Check to refuse.
 //
 // It returns one message per address dropped, in network and member order,
-// naming the network, the member and the address.
+// naming the network, the member and the address; names go through
+// sanitize.Line, as in Check.
 func (st *State) DropStrayAddrs() []string {
 	var dropped []string
-	for _, name := range slices.Sorted(maps.Keys(st.Networks)) {
-		n := st.Networks[name]
+	for _, key := range slices.Sorted(maps.Keys(st.Networks)) {
+		n := st.Networks[key]
 		if n == nil || CheckSubnet(n.Subnet) != nil {
 			continue
 		}
-		for _, member := range n.MemberNames() {
-			m := n.Members[member]
+		for _, mkey := range n.MemberNames() {
+			m := n.Members[mkey]
 			if m == nil || !m.IP.Is4() {
 				continue
 			}
 			if err := CheckAddr(n.Subnet, m.IP); err != nil {
-				dropped = append(dropped, fmt.Sprintf("network %s, member %s: its recorded address %v, so wglink dropped it and gives the member a new one", name, member, err))
+				dropped = append(dropped, fmt.Sprintf("network %s, member %s: its recorded address %v, so wglink dropped it and gives the member a new one", sanitize.Line(key), sanitize.Line(mkey), err))
 				m.IP = netip.Addr{}
 			}
 		}
