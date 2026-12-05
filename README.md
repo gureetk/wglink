@@ -594,8 +594,9 @@ them again to check that the files come out the same.
 
 Release builds are reproducible. `scripts/release.sh` builds with the Go
 version in `.go-version`, which the go command downloads if needed, and
-gives every file the commit's time, so the same commit gives the same files
-on any Linux machine with Go, git, GNU tar and gzip. To rebuild a release
+gives every file the commit's time and a mode of 0755 or 0644 whatever the
+umask of the clone, so the same commit gives the same files on any Linux
+machine with Go, git, GNU tar and gzip. To rebuild a release
 after 0.4.0 and compare it with the published one:
 
 ```sh

@@ -212,15 +212,17 @@ jobs:
       - name: a second build gives the same files
         # Release builds are reproducible. The same commit, copied into a
         # Debian container and built there as root, on another host, in
-        # another directory, with another umask and empty caches, gives the
-        # same files, byte for byte. The image has Go 1.26, so the go
-        # command fetches the Go version in .go-version, as it does for
-        # anyone rebuilding a release.
+        # another directory and with empty caches, gives the same files,
+        # byte for byte. The copy is made under umask 077, as a clone by
+        # someone with a strict umask is, so its files are 0600 where the
+        # runner's are 0644. The image has Go 1.26, so the go command
+        # fetches the Go version in .go-version, as it does for anyone
+        # rebuilding a release.
         run: |
           docker run --rm -v "$PWD:/src:ro" golang:1.26 sh -ec '
+            umask 077
             cp -R /src /build
             cd /build
-            umask 002
             SNAPSHOT=1 scripts/release.sh v0.0.0 >&2
             cat dist/SHA256SUMS' >"$RUNNER_TEMP/SHA256SUMS.again"
           if ! diff -u dist/SHA256SUMS "$RUNNER_TEMP/SHA256SUMS.again"; then

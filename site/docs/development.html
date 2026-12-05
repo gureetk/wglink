@@ -90,8 +90,9 @@ them on every pull request, installs them on Debian and Fedora, and builds
 them again to check that the files come out the same.</p>
 <p>Release builds are reproducible. <code>scripts/release.sh</code> builds with the Go
 version in <code>.go-version</code>, which the go command downloads if needed, and
-gives every file the commit's time, so the same commit gives the same files
-on any Linux machine with Go, git, GNU tar and gzip. To rebuild a release
+gives every file the commit's time and a mode of 0755 or 0644 whatever the
+umask of the clone, so the same commit gives the same files on any Linux
+machine with Go, git, GNU tar and gzip. To rebuild a release
 after 0.4.0 and compare it with the published one:</p>
 <pre><code class="language-sh">VERSION=0.5.0 # a release after 0.4.0
 git clone --branch &quot;v$VERSION&quot; https://github.com/gureetk/wglink &amp;&amp; cd wglink

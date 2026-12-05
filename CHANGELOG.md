@@ -22,9 +22,10 @@ Notable changes to wglink. The format follows
   check them with `gh attestation verify`, and how to check the packages
   against `SHA256SUMS` too.
 - Release builds are reproducible: the same commit gives the same archives
-  and packages, byte for byte, with every timestamp the commit's. They use
-  the Go version in `.go-version` and a pinned nfpm, and the README shows
-  how to rebuild a release and compare.
+  and packages, byte for byte, with every timestamp the commit's and the
+  same file modes whatever the umask of the clone. They use the Go version
+  in `.go-version` and a pinned nfpm, and the README shows how to rebuild a
+  release and compare.
 - A published release never changes. The release workflow's `replace` input
   is gone, along with its `commit` input: run from the Actions tab, it
   releases the head of the branch it runs on, the commit its attestations

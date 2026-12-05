@@ -5,9 +5,10 @@
 #
 # The build is reproducible: the same commit gives the same files, byte for
 # byte, wherever it is built. Every timestamp is the commit's, names are
-# sorted, owners are root, and it uses the Go version in .go-version (the go
-# command downloads it if it isn't the one installed) and a pinned nfpm. It
-# needs git, GNU tar and gzip.
+# sorted, owners are root, modes are 0755 or 0644 whatever the checkout's
+# umask, and it uses the Go version in .go-version (the go command downloads
+# it if it isn't the one installed) and a pinned nfpm. It needs git, GNU tar
+# and gzip.
 #
 # Usage: scripts/release.sh vX.Y.Z (run from a clean checkout of that tag)
 # With SNAPSHOT=1, any version goes and the tag checks are skipped, for CI.
@@ -97,6 +98,10 @@ for target in amd64 arm64 armv7; do
 		go build -trimpath -ldflags='-s -w -buildid=' -o "dist/$name/wglink" ./cmd/wglink
 	cp LICENSE README.md CHANGELOG.md dist/THIRD_PARTY_LICENSES "dist/$name/"
 	cp -R dist/completions "dist/$name/"
+	# cp keeps the modes files have in the checkout, and git makes them
+	# under the umask of whoever cloned it: 0600 under umask 077. The
+	# archives and packages get the same modes from any checkout.
+	chmod -R u=rwX,go=rX "dist/$name"
 	# gzip -n leaves out the tar file's name and time.
 	tar -C dist -cf "dist/$name.tar" --format=gnu --sort=name \
 		--owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" "$name"
