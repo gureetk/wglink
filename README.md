@@ -515,6 +515,9 @@ a count from the start of the subnet: in `10.99.0.64/26`, `.74` is
 `10.99.0.74`, and `.10` is outside the subnet, which the error says along
 with the subnet's usable addresses. A member that routes subnets is written
 `nas: {ip: ".10", routes: [192.168.50.0/24]}`, where `ip` can be left out.
+Each value is a single value, and each key is given once. The commands
+turn a list into a map when a member first gets an address or routes,
+keeping each member's comments, and leave a map a map from then on.
 
 Network settings, all optional:
 

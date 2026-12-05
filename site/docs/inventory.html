@@ -146,7 +146,10 @@ in <code>10.99.0.0/24</code>, and <code>.1.10</code> is <code>10.99.1.10</code> 
 a count from the start of the subnet: in <code>10.99.0.64/26</code>, <code>.74</code> is
 <code>10.99.0.74</code>, and <code>.10</code> is outside the subnet, which the error says along
 with the subnet's usable addresses. A member that routes subnets is written
-<code>nas: {ip: &quot;.10&quot;, routes: [192.168.50.0/24]}</code>, where <code>ip</code> can be left out.</p>
+<code>nas: {ip: &quot;.10&quot;, routes: [192.168.50.0/24]}</code>, where <code>ip</code> can be left out.
+Each value is a single value, and each key is given once. The commands
+turn a list into a map when a member first gets an address or routes,
+keeping each member's comments, and leave a map a map from then on.</p>
 <p>Network settings, all optional:</p>
 <table>
 <thead>

@@ -129,7 +129,10 @@ func TestEditKeepsComments(t *testing.T) {
 	}
 }
 
-func TestRemoveMemberCollapsesToList(t *testing.T) {
+// TestRemoveMemberKeepsTheMap: a map of members stays a map when every
+// member left is automatic, or none is left (CF-25: it collapsed back to a
+// list, dropping comments).
+func TestRemoveMemberKeepsTheMap(t *testing.T) {
 	d, err := ParseDoc([]byte(commented))
 	if err != nil {
 		t.Fatal(err)
@@ -140,14 +143,17 @@ func TestRemoveMemberCollapsesToList(t *testing.T) {
 	if d.RemoveMember("lab", "pve1") {
 		t.Error("second removal reported success")
 	}
-	if got := render(t, d); !strings.Contains(got, "members: [pi]") {
-		t.Errorf("all-auto members should collapse to a list:\n%s", got)
+	if got := render(t, d); !strings.Contains(got, "    members:\n      pi: auto\n") {
+		t.Errorf("the map should stay:\n%s", got)
 	}
 	if !d.RemoveMember("lab", "pi") {
 		t.Fatal("pi not removed")
 	}
-	if got := render(t, d); !strings.Contains(got, "members: []") {
-		t.Errorf("want an empty list:\n%s", got)
+	if got := render(t, d); !strings.Contains(got, "members: {}") {
+		t.Errorf("want an empty map:\n%s", got)
+	}
+	if _, err := d.Inventory(); err != nil {
+		t.Errorf("an empty map of members: %v", err)
 	}
 }
 
@@ -271,19 +277,21 @@ func TestSetMemberRoutes(t *testing.T) {
 	if m, _ := inv.Networks["lab"].Member("b"); len(m.Routes) != 1 || m.Routes[0] != lan[0] {
 		t.Errorf("b = %+v", m)
 	}
-	// A pinned address survives, and clearing collapses back to a list.
+	// A pinned address survives; clearing the routes keeps the map, and
+	// an entry with nothing left in it becomes auto (CF-25: they shrank
+	// back to a value and a list).
 	d.SetMember("lab", "b", mustAddr(t, ".10"))
 	if got := render(t, d); !strings.Contains(got, `b: {routes: [192.168.50.0/24], ip: ".10"}`) {
 		t.Errorf("with an address:\n%s", got)
 	}
 	d.SetMemberRoutes("lab", "b", nil)
-	if got := render(t, d); !strings.Contains(got, "      b: \".10\"\n") {
+	if got := render(t, d); !strings.Contains(got, "      b: {ip: \".10\"}\n") {
 		t.Errorf("routes cleared:\n%s", got)
 	}
-	d.SetMember("lab", "b", AddrSpec{})
-	d.SetMemberRoutes("lab", "b", nil)
-	if got := render(t, d); !strings.Contains(got, "members: [a, b]") {
-		t.Errorf("back to a list:\n%s", got)
+	d.SetMemberRoutes("lab", "a", lan)
+	d.SetMemberRoutes("lab", "a", nil)
+	if got := render(t, d); !strings.Contains(got, "      a: auto\n      b: {ip: \".10\"}\n") {
+		t.Errorf("a's routes set and cleared:\n%s", got)
 	}
 	if err := d.SetMemberRoutes("lab", "ghost", lan); err == nil {
 		t.Error("routes for a non-member")
