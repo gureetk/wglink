@@ -70,7 +70,7 @@
 <ul>
 <li><strong>Private keys stay on their nodes.</strong> Each is created with <code>wg genkey</code> on
 the machine that uses it, stored as <code>/etc/wireguard/IFACE.key</code> with mode
-0600, and never printed. The scripts mask keys in everything they report.
+0600, and never printed. The scripts hide keys in everything they report.
 The integration tests check that no private key appears in wglink's
 output, inventory or state. The one exception is a manual node: wglink
 can't run anything there, so <code>wglink export</code> makes its key and writes it
@@ -84,6 +84,16 @@ pair from the operating system's random source and sends it to both
 members over the same connection as the scripts, on standard input. It
 never writes them on the controller; nodes report only their hashes. The
 tests fail if a preshared key shows up in any script's output.</li>
+<li><strong>Only wglink's own lines leave a node.</strong> A node sends wglink a config
+only if wglink wrote it, and only the lines wglink writes, in the form it
+writes them: the private key is left out and preshared keys read
+<code>(set)</code>. Any other line, such as a comment, a <code>PostUp</code> hook, or a key
+written with other spacing or case, reaches wglink as
+<code># (wglink hid a line here that it did not write)</code>, so a hand edit still
+shows as one without its text. Of a config wglink didn't write, a node
+reports only that it exists and the public key of its private key, and
+<code>plan</code> asks for <code>--adopt</code> as before. The node scripts run in the C
+locale, so a byte that isn't UTF-8 can't make them miss a line.</li>
 <li><strong>Damaged key files refused, not quoted.</strong> <code>wg</code> quotes a key it can't read
 in its error message. Before a node puts its private key and preshared
 keys into a config, it checks each file with <code>wg pubkey</code>, which never

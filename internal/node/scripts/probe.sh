@@ -45,11 +45,16 @@ main() {
 
 probe_iface() {
 	conf="$WG_DIR/$1.conf"
+	managed=
 	out "@iface $1"
-	if [ -f "$conf" ]; then
-		if is_managed "$conf"; then out "@conf managed"; else out "@conf unmanaged"; fi
+	# Of a config wglink didn't write, only that it exists leaves this node.
+	if [ -f "$conf" ] && is_managed "$conf"; then
+		managed=1
+		out "@conf managed"
 		out "@section config"
 		public "$conf" | raw
+	elif [ -f "$conf" ]; then
+		out "@conf unmanaged"
 	fi
 	if [ -s "$WG_DIR/$1.key" ] && have wg; then
 		out "@pub $(wg pubkey <"$WG_DIR/$1.key")"
@@ -68,7 +73,7 @@ probe_iface() {
 		psk_peers "$1" | while read -r peer; do
 			out "@pskfile $peer $(key_hash "$(cat -- "$WG_DIR/$1.psk.$peer")")"
 		done
-		if [ -f "$conf" ]; then
+		if [ -n "$managed" ]; then
 			conf_psks "$conf" | while read -r peer psk; do
 				out "@pskconf $peer $(key_hash "$psk")"
 			done
@@ -80,11 +85,14 @@ probe_iface() {
 key_hash() { printf '%s\n' "$1" | sha256sum | cut -d ' ' -f 1; }
 
 # conf_psks prints "peer key" for each preshared key in a config, naming
-# peers by the comment wglink writes under [Peer]. The keys stay on this node.
+# peers by the comment wglink writes right after [Peer], and only one of
+# the form public passes on, so no other comment leaves this node. The keys
+# stay on this node.
 conf_psks() {
-	awk '
-		/^\[Peer\]/ { name = ""; next }
-		/^#/ && name == "" { name = $2; next }
+	LC_ALL=C awk '
+		{ after = prev; prev = $0 }
+		/^\[/ { name = ""; next }
+		after == "[Peer]" && length($0) <= 34 && $0 ~ /^# [a-z][a-z0-9-]*$/ { name = substr($0, 3); next }
 		tolower($0) ~ /^[ \t]*presharedkey[ \t]*=/ {
 			v = $0
 			sub(/^[^=]*=[ \t]*/, "", v)

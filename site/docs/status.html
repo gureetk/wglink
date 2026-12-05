@@ -109,7 +109,9 @@ wglink status --net lab       # only some networks
 </code></pre>
 <p>On a node, <code>sudo wglink status --local</code> shows that machine's WireGuard
 interfaces without needing the inventory. Peers are named from the comments
-wglink writes in its configs. It also runs when no <code>wglink.yaml</code> is found.</p>
+wglink writes in its configs; an interface whose config wglink didn't write
+is shown as <code>wg</code> reports it, without addresses or peer names. It also runs
+when no <code>wglink.yaml</code> is found.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="commands.html"><span>Previous</span>Commands</a>

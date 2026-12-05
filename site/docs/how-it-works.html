@@ -70,7 +70,8 @@
 <ol>
 <li><strong>Probe.</strong> For <code>plan</code>, wglink connects to every node in parallel and runs
 a read-only script that reports addresses, routes, UDP ports in use,
-WireGuard interfaces and their configs, with private keys removed.</li>
+WireGuard interfaces, and the configs wglink wrote there, with keys and
+any line wglink didn't write left out (see &quot;Security&quot;).</li>
 <li><strong>Resolve.</strong> Pinned values come first, then values recorded from earlier
 runs, then new picks that avoid everything the nodes reported.</li>
 <li><strong>Diff.</strong> wglink renders each member's <code>wg-quick</code> config and compares it

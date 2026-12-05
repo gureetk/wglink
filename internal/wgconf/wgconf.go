@@ -119,17 +119,66 @@ func joinPrefixes(ps []netip.Prefix) string {
 	return strings.Join(s, ", ")
 }
 
+// HiddenLine stands in, in a config's public form, for each line that
+// isn't one wglink writes, in the form it writes it. What the line holds
+// stays on the node, but an edit still changes the config's hash.
+const HiddenLine = "# (wglink hid a line here that it did not write)"
+
+// The lines Public keeps, besides blank lines, section headers, HubLine,
+// the forwarding hooks and the second line of an export, which it compares
+// whole. lib.sh's public function has the same rules; keep them in step.
 var (
-	privateKeyLine   = regexp.MustCompile(`(?im)^[ \t]*PrivateKey[ \t]*=.*\n?`)
-	presharedKeyLine = regexp.MustCompile(`(?im)^([ \t]*PresharedKey[ \t]*=).*$`)
+	// The first line: the marker, or the first line of an export.
+	firstLine = regexp.MustCompile(`^# (Managed by wglink [(]network [a-z0-9-]+[)][.] Edits here are replaced on the next apply[.]|Exported by wglink for [a-z0-9-]+ [(]network [a-z0-9-]+[)][.] wglink can't update this copy;)$`)
+	// A peer's name, on the line after [Peer].
+	peerName = regexp.MustCompile(`^# [a-z][a-z0-9-]*$`)
+	// The settings wglink writes, with values in the form it writes them.
+	setting = regexp.MustCompile(`^((Address|AllowedIPs) = ` + prefixList + `|(ListenPort|MTU|PersistentKeepalive) = [0-9]+|Endpoint = ([A-Za-z0-9._-]+|[[][0-9A-Fa-f:.]+[]]):[0-9]+)$`)
+	// A public key: 44 characters of base64.
+	publicKey = regexp.MustCompile(`^PublicKey = [A-Za-z0-9+/]+=$`)
 )
 
-// Public removes the private key and masks preshared keys. Nodes apply the
-// same transform before sending a config back, so hashes compare equal.
+const prefixList = `([0-9a-f.:]+/[0-9]+(, [0-9a-f.:]+/[0-9]+)*)?`
+
+// Public returns the form of a config a node sends: only the lines wglink
+// writes, in the form it writes them. The private key wglink's node script
+// puts after [Interface] is left out, the value of each "PresharedKey = "
+// line becomes "(set)", and every other line becomes HiddenLine: comments
+// and settings wglink doesn't write, and its own lines written another way,
+// such as with a comment after the value, other spacing or case, a CR, or
+// a byte that isn't printable ASCII. Every line ends in a newline. lib.sh's
+// public function does the same, so hashes compare equal.
 func Public(text []byte) []byte {
-	text = privateKeyLine.ReplaceAll(text, nil)
-	return presharedKeyLine.ReplaceAll(text, []byte("$1 (set)"))
+	if len(text) == 0 {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSuffix(string(text), "\n"), "\n")
+	var b strings.Builder
+	prev := ""
+	for n, line := range lines {
+		after := prev
+		prev = line
+		switch {
+		case line == "" || line == "[Interface]" || line == "[Peer]" || line == HubLine || line == exportEnd ||
+			line == "PostUp = "+ForwardHook || line == "PostUp = "+Forward6Hook:
+		case n == 0 && firstLine.MatchString(line):
+		case after == "[Peer]" && len(line) <= 34 && peerName.MatchString(line):
+		case after == "[Interface]" && strings.HasPrefix(line, "PrivateKey = "):
+			continue
+		case strings.HasPrefix(line, "PresharedKey = "):
+			line = "PresharedKey = (set)"
+		case setting.MatchString(line), len(line) == 56 && publicKey.MatchString(line):
+		default:
+			line = HiddenLine
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return []byte(b.String())
 }
+
+// exportEnd is the second line of an exported config.
+const exportEnd = "# export again when wglink plan says so."
 
 // Hash identifies a config by its public form.
 func Hash(text []byte) string {
@@ -158,6 +207,8 @@ func Parse(text []byte) (Interface, error) {
 		switch {
 		case line == "":
 			continue
+		case line == HiddenLine:
+			continue // not a peer's name
 		case strings.HasPrefix(line, "#"):
 			if section == "interface" && line == HubLine {
 				i.Forward = true

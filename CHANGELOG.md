@@ -59,6 +59,24 @@ Notable changes to wglink. The format follows
   crash, a `null` network or an address without a subnet made `status` and
   `net show` crash too, and an IPv4 subnet in the IPv6 field gave members
   IPv4 addresses as their IPv6 ones.
+- Nodes send wglink only the configs it wrote, and only the lines it writes
+  in them. Before, `plan`, `apply`, `status` and `state rebuild` received
+  every config they asked about, also one wglink didn't write, with only
+  lines starting with `PrivateKey` or `PresharedKey` masked: commented-out
+  keys, secrets in `PostUp` and other hooks, keys written as `Private Key =`
+  (which `wg` reads as a key), and, with GNU sed in a UTF-8 locale, which
+  SSH passes on from the controller, a `PresharedKey` line holding a byte
+  that isn't UTF-8, all reached the controller. Now a config wglink wrote
+  arrives with every line that isn't one wglink writes, in the form it
+  writes it, replaced by `# (wglink hid a line here that it did not
+  write)`, so a hand edit still shows as one in `plan` and `status`; for a
+  config wglink didn't write, a node reports only that it exists and the
+  public key of its private key, enough for `plan` to ask for `--adopt`.
+  Preshared key hashes are named only by a peer name in the form wglink
+  writes. Every node script now runs in the C locale. Hashes of configs
+  wglink wrote, and of exports, are unchanged, so nothing reads as edited
+  after the upgrade. `status --local` shows an interface whose config
+  wglink didn't write as `wg` reports it, without addresses or peer names.
 - In a network with preshared keys, a member without `sha256sum` is a plan
   problem naming the member, and `apply` refuses until it's installed.
   Before, its probe reported no hashes, which read as "no key", so every

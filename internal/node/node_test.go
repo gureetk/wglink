@@ -624,7 +624,7 @@ func TestBuildQuotesValues(t *testing.T) {
 	if !strings.Contains(string(s), `WG_IFACE='x'\''; rm -rf / #'`) {
 		t.Errorf("value not quoted:\n%s", s)
 	}
-	if !strings.HasPrefix(string(s), "set -eu\numask 077\n") || !strings.HasSuffix(string(s), "main\n") {
+	if !strings.HasPrefix(string(s), "set -eu\numask 077\nLC_ALL=C\nexport LC_ALL\n") || !strings.HasSuffix(string(s), "main\n") {
 		t.Errorf("bad framing:\n%s", s)
 	}
 }

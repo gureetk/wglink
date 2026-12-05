@@ -24,11 +24,35 @@ is_managed() {
 	return 1
 }
 
-# public FILE: the config without its private key and with preshared keys
-# masked. wgconf.Public does the same, so hashes match.
+# public FILE prints what may leave this node of a config wglink wrote:
+# only the lines wglink writes, in the form it writes them. The private key
+# after [Interface] is left out, each "PresharedKey = " line's value becomes
+# "(set)", and every other line, such as a comment, a hook or a key written
+# another way, becomes a line that says one was hidden, so an edit still
+# shows. wgconf.Public does the same, so hashes match; keep the two in step.
+# In the C locale awk reads bytes; tr turns NUL bytes, which some awks end a
+# line at, into another byte no rule takes.
 public() {
-	sed -e '/^[[:blank:]]*[Pp][Rr][Ii][Vv][Aa][Tt][Ee][Kk][Ee][Yy][[:blank:]]*=/d' \
-		-e 's/^\([[:blank:]]*[Pp][Rr][Ee][Ss][Hh][Aa][Rr][Ee][Dd][Kk][Ee][Yy][[:blank:]]*=\).*$/\1 (set)/' -- "$1"
+	LC_ALL=C tr '\000' '\001' <"$1" | LC_ALL=C awk -v q="'" '
+		BEGIN {
+			first = "^# (Managed by wglink [(]network [a-z0-9-]+[)][.] Edits here are replaced on the next apply[.]|Exported by wglink for [a-z0-9-]+ [(]network [a-z0-9-]+[)][.] wglink can" q "t update this copy;)$"
+			prefixes = "([0-9a-f.:]+/[0-9]+(, [0-9a-f.:]+/[0-9]+)*)?"
+			setting = "^((Address|AllowedIPs) = " prefixes "|(ListenPort|MTU|PersistentKeepalive) = [0-9]+|Endpoint = ([A-Za-z0-9._-]+|[[][0-9A-Fa-f:.]+[]]):[0-9]+)$"
+			keep["[Interface]"] = keep["[Peer]"] = 1
+			keep["# Hub: wglink turns on forwarding for this interface, outside wg-quick."] = 1
+			keep["# export again when wglink plan says so."] = 1
+			keep["PostUp = echo 1 > /proc/sys/net/ipv4/conf/%i/forwarding"] = 1
+			keep["PostUp = if [ -e /proc/sys/net/ipv6/conf/%i/force_forwarding ]; then echo 1 > /proc/sys/net/ipv6/conf/%i/force_forwarding; fi"] = 1
+		}
+		{ after = prev; prev = $0 }
+		$0 == "" || ($0 in keep) { print; next }
+		NR == 1 && $0 ~ first { print; next }
+		after == "[Peer]" && length($0) <= 34 && $0 ~ /^# [a-z][a-z0-9-]*$/ { print; next }
+		after == "[Interface]" && index($0, "PrivateKey = ") == 1 { next }
+		index($0, "PresharedKey = ") == 1 { print "PresharedKey = (set)"; next }
+		$0 ~ setting || (length($0) == 56 && $0 ~ "^PublicKey = [A-Za-z0-9+/]+=$") { print; next }
+		{ print "# (wglink hid a line here that it did not write)" }
+	'
 }
 
 use_systemd() {
