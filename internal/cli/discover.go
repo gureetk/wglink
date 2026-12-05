@@ -93,7 +93,9 @@ the guest and dialed at its address. Then add them to a network.`,
 					fresh++
 					if add {
 						kind := map[string]string{"lxc": "pct", "qemu": "qm"}[g.Type]
-						if err := i.doc.SetNode(name,
+						// Never in place of a node: the name is free, and
+						// AddNode checks again.
+						if err := i.doc.AddNode(name,
 							config.Field{Key: kind, Value: config.Flow{V: map[string]any{"via": host, "vmid": g.VMID}}},
 							config.Field{Key: "endpoint", Value: addr}); err != nil {
 							return err
@@ -152,17 +154,31 @@ func existing(inv *config.Inventory, host string, g node.Guest) string {
 
 var notNameChars = regexp.MustCompile(`[^a-z0-9-]+`)
 
-// guestName turns a guest's name into a free node name: lowercased, with
-// other characters as hyphens. The VM ID makes it unique, or stands in for
-// a name that won't do.
+// guestName turns a guest's name into a node name that isn't taken:
+// lowercased, with other characters as hyphens. The VM ID stands in for a
+// name that won't do. If the name is taken, the VM ID goes after it, and
+// then a number from 2 on, until it is free; the name is cut short to
+// leave room for them.
 func guestName(g node.Guest, taken map[string]bool) string {
 	name := strings.Trim(notNameChars.ReplaceAllString(strings.ToLower(g.Name), "-"), "-")
 	id := strconv.Itoa(g.VMID)
 	if !config.ValidNodeName(name) {
 		name = map[string]string{"lxc": "ct", "qemu": "vm"}[g.Type] + id
 	}
-	if taken[name] {
-		name = strings.TrimRight(name[:min(len(name), 31-len(id))], "-") + "-" + id
+	for n := 0; ; n++ {
+		suffix := ""
+		switch {
+		case n == 1:
+			suffix = "-" + id
+		case n > 1:
+			suffix = "-" + id + "-" + strconv.Itoa(n)
+		}
+		free := strings.TrimRight(name[:min(len(name), maxNodeName-len(suffix))], "-") + suffix
+		if !taken[free] {
+			return free
+		}
 	}
-	return name
 }
+
+// maxNodeName is the longest name config.ValidNodeName takes.
+const maxNodeName = 32

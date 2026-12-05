@@ -97,6 +97,18 @@ func (d *Doc) SetNode(name string, fields ...Field) error {
 	return nil
 }
 
+// AddNode adds the node; it fails if the name is taken.
+func (d *Doc) AddNode(name string, fields ...Field) error {
+	m, err := d.section("nodes")
+	if err != nil {
+		return err
+	}
+	if lookup(m, name) != nil {
+		return fmt.Errorf("node %s already exists", name)
+	}
+	return d.SetNode(name, fields...)
+}
+
 // SetNodeFields changes some of an existing node's fields, keeping the rest.
 func (d *Doc) SetNodeFields(name string, fields ...Field) error {
 	m := lookup(d.root(), "nodes")

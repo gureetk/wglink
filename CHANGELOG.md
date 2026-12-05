@@ -700,6 +700,12 @@ Notable changes to wglink. The format follows
   forwarding on, its absence is a restart ("IPv6 forwarding hook back"),
   and on an interface that wglink wouldn't give it, it counts as a line
   wglink doesn't write.
+- `discover` gave a guest whose name was taken the name with its VM ID
+  after it without checking that this one was free too, and `--add`
+  replaced the node that had it: with `web` and `web-101` in
+  `wglink.yaml`, a guest `web` with VM ID 101 overwrote `web-101`. It now
+  adds a number from 2 on until the name is free (`web-101-2`), and
+  `--add` refuses to replace a node whatever name it comes to.
 
 ### Added
 
