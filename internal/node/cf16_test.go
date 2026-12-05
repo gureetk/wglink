@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -576,6 +577,86 @@ func TestNoCopyOfAReplacedKey(t *testing.T) {
 			if e.Timer("wg-lab") || pendingOf(t, e) != NotPending {
 				t.Error("the change still waits")
 			}
+		})
+	}
+}
+
+// TestNoCopyOfAKeySpacedByHand: a config wglink wrote can have been edited
+// on the node since, and wg reads a key line whatever its spacing, with a
+// comment after it and with its name in any case. The check for a replaced
+// key saw only lines in the form wglink writes them, so after such an edit
+// a rotation kept the old config as IFACE.conf.prev, old key included
+// (Stage 2 sign-off, RA-4).
+func TestNoCopyOfAKeySpacedByHand(t *testing.T) {
+	const psk = "pskpskpskpskpskpskpskpskpskpskpskpskpskpsk0="
+	forms := map[string]string{
+		"no spaces":       "PrivateKey=%s",
+		"lower case":      "privatekey = %s",
+		"tabs":            "PrivateKey\t=\t%s",
+		"spaces around":   "  PrivateKey = %s  ",
+		"a comment after": "PrivateKey = %s # from the old machine",
+		"a CR at the end": "PrivateKey =%s\r",
+	}
+	for name, shell := range nodetest.Shells(t) {
+		for how, form := range forms {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				e := confirmedAt(t, shell, "51819")
+				old := privateKey(e)
+				// edit writes the key line of the config another way.
+				edit := func() {
+					t.Helper()
+					conf := readFile(e.Dir, "wg-lab.conf")
+					edited := strings.Replace(conf, "PrivateKey = "+old, fmt.Sprintf(form, old), 1)
+					if edited == conf {
+						t.Fatalf("the config has no line for the key:\n%s", wgconf.Public([]byte(conf)))
+					}
+					e.WriteFile("wg-lab.conf", edited)
+				}
+				write := func(port string) {
+					t.Helper()
+					if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort(port)}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// While the key is the same, the copy is kept as before.
+				edit()
+				write("51820")
+				if got := strings.Join(holders(t, e, old), " "); got != "wg-lab.conf wg-lab.conf.prev wg-lab.key" {
+					t.Fatalf("with the key still in use, it is in %q", got)
+				}
+
+				edit()
+				if _, err := e.n.RotateKey(ctx, "wg-lab"); err != nil {
+					t.Fatal(err)
+				}
+				write("51821")
+				if got := holders(t, e, old); len(got) > 0 {
+					t.Errorf("files that still hold the replaced private key: %v", got)
+				}
+				only(t, e, "wg-lab.conf", "wg-lab.key")
+			})
+		}
+		t.Run(name+"/a preshared key", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			if err := e.n.SetPSKs(ctx, "wg-lab", map[string]string{"nas": psk}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(true)}); err != nil {
+				t.Fatal(err)
+			}
+			conf := readFile(e.Dir, "wg-lab.conf")
+			edited := strings.Replace(conf, "PresharedKey = "+psk, "PresharedKey="+psk, 1)
+			if edited == conf {
+				t.Fatalf("the config has no line for the preshared key:\n%s", wgconf.Public([]byte(conf)))
+			}
+			e.WriteFile("wg-lab.conf", edited)
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false)}); err != nil {
+				t.Fatal(err)
+			}
+			if got := holders(t, e, psk); len(got) > 0 {
+				t.Errorf("files that still hold the dropped preshared key: %v", got)
+			}
+			only(t, e, "wg-lab.conf", "wg-lab.key")
 		})
 	}
 }

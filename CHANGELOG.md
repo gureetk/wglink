@@ -159,6 +159,13 @@ Notable changes to wglink. The format follows
   wrote in which a key was replaced or dropped, and deletes the copy it had
   when the change is confirmed. A config wglink took over is still kept
   whole, as the only copy of what was there.
+  - wglink finds the keys of the config it replaces the way `wg` reads
+    them, so this also holds for a config whose key line someone wrote
+    another way on the node, such as `PrivateKey=...`.
+  - An `IFACE.conf.prev` that an earlier version left after a rotation
+    still holds the old key until wglink next changes that interface.
+    Delete the file by hand if that matters before then; wglink doesn't
+    need it.
 - Files that get a key (`IFACE.key.new`, `IFACE.psk.PEER.new`,
   `IFACE.conf.new` and the copies above) are made anew each time. They
   were written through whatever had the name already, which kept that

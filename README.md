@@ -736,7 +736,8 @@ can't hold wglink up.
   interface still using the old key and loads the new one. Once the new
   key is loaded and confirmed, no file on the node holds the old one:
   wglink keeps no `IFACE.conf.prev` of a config whose private or preshared
-  key was replaced or dropped.
+  key was replaced or dropped, however the key's line was written, if
+  someone edited the config on the node.
 - **No keys left on the way.** While a script works, a new key or a config
   with keys in it is in a file beside its place in `/etc/wireguard` for a
   moment. Each script deletes those files however it ends: at its last
