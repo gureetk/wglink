@@ -93,7 +93,12 @@ after a reboot.</li>
 there that puts the previous config back. After the change, it opens a
 new SSH connection and cancels the timer. If the change cut off the route
 wglink uses, the new connection fails, and a minute later the node undoes
-the change by itself. <code>--no-revert</code> turns this off.</li>
+the change by itself. <code>--no-revert</code> turns this off. A confirmation that
+arrives just as the timer runs out can't cross it: the node keeps one
+file per unconfirmed change, the confirmation and the timer each rename
+it before they act, and only the one whose rename works goes on. So
+either <code>apply</code> reports the change as kept and it is, or it reports that
+the timer undid it and the previous config is back.</li>
 </ol>
 <p>The scripts are embedded in the binary and fed to <code>sh -s</code> over stdin. They
 are tested under dash, bash and busybox. Only a few <code>WG_*</code> variables change

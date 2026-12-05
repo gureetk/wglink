@@ -20,7 +20,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -168,8 +170,17 @@ esac
 	// invocation id, which "show -p InvocationID --value" prints. With
 	// $STUB/refuse-start, a restart fails before the start begins, as when
 	// a dependency fails: the unit keeps its id.
+	//
+	// "show -p ActiveState -p Job UNIT" prints what a test wrote to
+	// $STUB/state.UNIT and $STUB/job.UNIT: a timer's service that systemd
+	// has queued to start has a job, and is "activating" and then "active"
+	// while it runs. Without those files a unit is "active" if it was
+	// started here, else "inactive", and has no job.
+	//
+	// A call waits at a hold a test placed on its verb (Fake.Hold).
 	"systemctl": `#!/bin/sh
 echo "systemctl $*" >> "$STUB/log"
+` + holdLine("$1") + `
 unit=
 for a; do unit=$a; done
 case $unit in
@@ -181,7 +192,15 @@ iface=${iface%.service}
 case $1 in
 daemon-reload) rm -rf "$STUB/loaded"; cp -R "$STUB_UNITS" "$STUB/loaded" ;;
 is-active) [ -e "$STUB/active/$unit" ] ;;
-show) [ "$2 $3 $4" = "-p InvocationID --value" ] && cat "$STUB/invocation.$unit" 2>/dev/null; echo ;;
+show)
+	case "$2 $3 $4 $5" in
+	"-p InvocationID --value "*) cat "$STUB/invocation.$unit" 2>/dev/null; echo ;;
+	"-p ActiveState -p Job")
+		if [ -e "$STUB/state.$unit" ]; then echo "ActiveState=$(cat "$STUB/state.$unit")"
+		elif [ -e "$STUB/active/$unit" ]; then echo "ActiveState=active"
+		else echo "ActiveState=inactive"; fi
+		echo "Job=$(cat "$STUB/job.$unit" 2>/dev/null)" ;;
+	esac ;;
 restart|start)
 	if [ -e "$STUB/refuse-start" ]; then
 		echo "Job for $unit failed. See \"systemctl status $unit\" for details." >&2
@@ -722,8 +741,27 @@ func (f *Fake) Systemctl(args ...string) {
 }
 
 // FireRevert runs the timer a write armed to undo a change to iface, as
-// systemd would once it expires.
+// systemd would once it expires, and waits for its script to end.
 func (f *Fake) FireRevert(iface string) {
+	f.t.Helper()
+	if out, err := f.StartRevert(iface).Wait(); err != nil {
+		f.t.Fatalf("revert timer for %s: %v\n%s", iface, err, out)
+	}
+}
+
+// Revert is the script of a revert timer that ran out.
+type Revert struct {
+	f    *Fake
+	cmd  *exec.Cmd
+	out  bytes.Buffer
+	done chan struct{}
+	err  error
+}
+
+// ExpireRevert takes the timer a write armed to undo a change to iface, as
+// when it runs out: from then on stopping the timer doesn't stop its
+// script, which systemd has queued to start. Start starts it.
+func (f *Fake) ExpireRevert(iface string) *Revert {
 	f.t.Helper()
 	timer := filepath.Join(f.Stub, "timers", "wglink-revert-"+iface+".timer")
 	cmd, err := os.ReadFile(timer)
@@ -732,11 +770,122 @@ func (f *Fake) FireRevert(iface string) {
 	}
 	os.Remove(timer)
 	argv := strings.Fields(string(cmd))
-	c := exec.Command(argv[0], argv[1:]...)
-	c.Env = f.env
-	if out, err := c.CombinedOutput(); err != nil {
-		f.t.Fatalf("revert timer for %s: %v\n%s", iface, err, out)
+	r := &Revert{f: f, cmd: exec.Command(argv[0], argv[1:]...), done: make(chan struct{})}
+	r.cmd.Env = f.env
+	r.cmd.Stdout, r.cmd.Stderr = &r.out, &r.out
+	return r
+}
+
+// Start starts the script without waiting for it. What systemd would say
+// of the script's service meanwhile is up to the test: see the systemctl
+// stub's "show".
+func (r *Revert) Start() *Revert {
+	r.f.t.Helper()
+	if err := r.cmd.Start(); err != nil {
+		r.f.t.Fatalf("revert timer: %v", err)
 	}
+	go func() {
+		r.err = r.cmd.Wait()
+		close(r.done)
+	}()
+	return r
+}
+
+// Wait waits for the script to end and returns what it printed and how it
+// ended.
+func (r *Revert) Wait() ([]byte, error) {
+	<-r.done
+	return r.out.Bytes(), r.err
+}
+
+// StartRevert is ExpireRevert and Start in one.
+func (f *Fake) StartRevert(iface string) *Revert {
+	f.t.Helper()
+	return f.ExpireRevert(iface).Start()
+}
+
+// holdLine is the shell line that waits at the hold named by the shell
+// word name, if a test placed one: it says it got there, then reads the
+// hold's pipe, which ends when the test lets go.
+func holdLine(name string) string {
+	return `if [ -p "$STUB/hold.` + name + `" ]; then : > "$STUB/held.` + name + `"; cat "$STUB/hold.` + name + `" > /dev/null 2>&1; fi`
+}
+
+// A Hold stops a fake's script at one point until the test lets it go, so
+// that a test can run something else in a window that is otherwise a few
+// milliseconds wide.
+type Hold struct {
+	f    *Fake
+	name string
+	once sync.Once
+}
+
+// Hold places a hold on the fake's systemctl: the next call with the given
+// verb, such as "restart", waits there, after it is logged and before it
+// does anything.
+func (f *Fake) Hold(verb string) *Hold {
+	f.t.Helper()
+	h := &Hold{f: f, name: verb}
+	os.Remove(h.held())
+	if err := syscall.Mkfifo(h.pipe(), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(h.Release)
+	return h
+}
+
+// HoldRevertScript places a hold at the start of the script that iface's
+// revert timer runs: the shell has opened the script, as it has a moment
+// after systemd starts the timer's service, and waits before its first
+// command.
+func (f *Fake) HoldRevertScript(iface string) *Hold {
+	f.t.Helper()
+	path := filepath.Join(f.Dir, "."+iface+".revert")
+	script, err := os.ReadFile(path)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	first, rest, _ := strings.Cut(string(script), "\n")
+	if err := os.WriteFile(path, []byte(first+"\n"+holdLine("script")+"\n"+rest), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	return f.Hold("script")
+}
+
+func (h *Hold) pipe() string { return filepath.Join(h.f.Stub, "hold."+h.name) }
+func (h *Hold) held() string { return filepath.Join(h.f.Stub, "held."+h.name) }
+
+// Reached waits until a script is waiting at the hold.
+func (h *Hold) Reached() {
+	h.f.t.Helper()
+	for start := time.Now(); ; time.Sleep(2 * time.Millisecond) {
+		if _, err := os.Stat(h.held()); err == nil {
+			return
+		}
+		if time.Since(start) > 30*time.Second {
+			h.f.t.Fatalf("nothing reached the hold on %q", h.name)
+		}
+	}
+}
+
+// Release lets the script waiting at the hold go on, and takes the hold
+// away. Nothing waits there afterwards.
+func (h *Hold) Release() {
+	h.once.Do(func() {
+		defer os.Remove(h.pipe())
+		if _, err := os.Stat(h.held()); err != nil {
+			return // nothing waits, so nothing reads the pipe
+		}
+		// The script reads the pipe until this end closes. Opening it
+		// fails while the script hasn't opened its end yet.
+		for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(time.Millisecond) {
+			if w, err := os.OpenFile(h.pipe(), os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+				os.Remove(h.pipe())
+				w.Close()
+				return
+			}
+		}
+	})
 }
 
 // Timer reports whether a revert timer for iface is armed.

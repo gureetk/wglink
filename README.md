@@ -659,7 +659,12 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    there that puts the previous config back. After the change, it opens a
    new SSH connection and cancels the timer. If the change cut off the route
    wglink uses, the new connection fails, and a minute later the node undoes
-   the change by itself. `--no-revert` turns this off.
+   the change by itself. `--no-revert` turns this off. A confirmation that
+   arrives just as the timer runs out can't cross it: the node keeps one
+   file per unconfirmed change, the confirmation and the timer each rename
+   it before they act, and only the one whose rename works goes on. So
+   either `apply` reports the change as kept and it is, or it reports that
+   the timer undid it and the previous config is back.
 
 The scripts are embedded in the binary and fed to `sh -s` over stdin. They
 are tested under dash, bash and busybox. Only a few `WG_*` variables change
