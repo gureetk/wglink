@@ -435,7 +435,24 @@ can't read, such as an unreachable one, is taken from its peers' configs, and
 its public key only if every peer that names it gives the same valid key and
 no other member has it. Otherwise rebuild records no key for it and says which
 peers disagree, and plan leaves it out of its peers' configs until it can be
-reached and applied again.
+reached and applied again. Rebuild also leaves out a config whose addresses
+wglink couldn't have written, such as one without an IPv4 address, and says
+why.
+
+wglink checks the state file each time it reads it. A value it never
+records, such as a `null` entry, a subnet of the wrong family or size, or a
+member address with a zone, stops it with an error that names the network
+and member. Correct the file, or move it aside and run
+`wglink state rebuild`.
+
+A member address outside its network's recorded subnet, or at the subnet's
+network or broadcast address, is different: a change of subnet or prefix
+that `apply` hasn't carried to every member yet leaves one behind, because
+the apply was limited with `--node` or stopped partway. wglink drops such an
+address when it reads the file, and `plan` warns about it, naming the
+network and the member; the member gets a new address in the subnet at the
+next `apply`. wglink no longer writes such addresses itself, but older
+versions did.
 
 ### Renaming an interface
 
@@ -568,7 +585,8 @@ between runs, and each is validated and quoted.
   nothing before or after. That goes for keys from nodes, from the state
   file, from peers' configs during `state rebuild` and from `wglink.yaml`. A
   bad key from a node is a plan problem, and a bad key in the state file
-  stops wglink with an error naming the network and member. Two members of a
+  stops wglink with an error naming the network and member, as does any
+  other value in it that wglink never records. Two members of a
   network with the same key are a plan problem too: `apply` and `export`
   refuse until one of them gets a new key. The last check before a config
   goes to a node refuses anything that isn't exactly what wglink renders.

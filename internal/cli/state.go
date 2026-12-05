@@ -65,19 +65,19 @@ comes from wglink.yaml.`,
 			st := style(out)
 			for _, r := range got {
 				if !r.Subnet.IsValid() {
-					fmt.Fprintf(out, "%s   %s   not set up on any member\n\n", st.Bold("network "+r.Name), r.Iface)
-					continue
-				}
-				fmt.Fprintf(out, "%s   %s   %s   udp/%d\n", st.Bold("network "+r.Name), r.Iface, engine.Subnets(r.Subnet, r.Subnet6), r.Port)
-				tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-				for _, m := range r.Members {
-					addr := "-"
-					if m.Addr.IsValid() {
-						addr = m.Addr.String()
+					fmt.Fprintf(out, "%s   %s   not set up on any member\n", st.Bold("network "+r.Name), r.Iface)
+				} else {
+					fmt.Fprintf(out, "%s   %s   %s   udp/%d\n", st.Bold("network "+r.Name), r.Iface, engine.Subnets(r.Subnet, r.Subnet6), r.Port)
+					tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+					for _, m := range r.Members {
+						addr := "-"
+						if m.Addr.IsValid() {
+							addr = m.Addr.String()
+						}
+						fmt.Fprintf(tw, "  %s\t%s\t%s\n", m.Node, addr, m.From)
 					}
-					fmt.Fprintf(tw, "  %s\t%s\t%s\n", m.Node, addr, m.From)
+					tw.Flush()
 				}
-				tw.Flush()
 				for _, n := range r.Notes {
 					fmt.Fprintf(out, "  %s %s\n", st.Yellow("note:"), n)
 				}

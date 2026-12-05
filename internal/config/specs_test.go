@@ -51,6 +51,11 @@ func TestAddrSpec(t *testing.T) {
 		{spec: "10.99.1.1", subnet: "10.99.0.0/24", err: "outside subnet"},
 		{spec: ".9", subnet: "10.99.0.0/29", err: "outside subnet"},
 		{spec: "auto", subnet: "10.99.0.0/24", err: "automatic"},
+		// CF-09: a subnet from the state file could be IPv6, and In
+		// panicked on it.
+		{spec: ".10", subnet: "fd00:1:2::/64", err: "isn't IPv4"},
+		{spec: ".10", subnet: "::ffff:10.99.0.0/120", err: "isn't IPv4"},
+		{spec: "10.99.0.20", subnet: "fd00:1:2::/64", err: "isn't IPv4"},
 	} {
 		a, err := ParseAddrSpec(tc.spec)
 		if err != nil {

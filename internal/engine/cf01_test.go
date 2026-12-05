@@ -285,9 +285,8 @@ func TestHostileStateKey(t *testing.T) {
 				t.Fatal(err)
 			}
 			st.Networks["lab"].Members["nas"].PubKey = bad
-			if err := st.Save(l.dir); err != nil {
-				t.Fatal(err)
-			}
+			// state.Save refuses to write it.
+			saveUnchecked(t, l.dir, st)
 			l.fakes["nas"].Fail("ssh: connect to host nas port 22: Connection refused")
 			_, err = state.Load(l.dir)
 			if err == nil || !strings.Contains(err.Error(), "network lab, member nas") {

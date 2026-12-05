@@ -161,8 +161,12 @@ func (a AddrSpec) String() string {
 	return "auto"
 }
 
-// In returns the pinned address inside subnet. It fails for AddrAuto.
+// In returns the pinned address inside subnet, an IPv4 subnet. It fails
+// for AddrAuto.
 func (a AddrSpec) In(subnet netip.Prefix) (netip.Addr, error) {
+	if !subnet.Addr().Is4() {
+		return netip.Addr{}, fmt.Errorf("subnet %s isn't IPv4", subnet)
+	}
 	var addr netip.Addr
 	switch a.Kind {
 	case AddrFixed:

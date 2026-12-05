@@ -204,7 +204,22 @@ can't read, such as an unreachable one, is taken from its peers' configs, and
 its public key only if every peer that names it gives the same valid key and
 no other member has it. Otherwise rebuild records no key for it and says which
 peers disagree, and plan leaves it out of its peers' configs until it can be
-reached and applied again.</p>
+reached and applied again. Rebuild also leaves out a config whose addresses
+wglink couldn't have written, such as one without an IPv4 address, and says
+why.</p>
+<p>wglink checks the state file each time it reads it. A value it never
+records, such as a <code>null</code> entry, a subnet of the wrong family or size, or a
+member address with a zone, stops it with an error that names the network
+and member. Correct the file, or move it aside and run
+<code>wglink state rebuild</code>.</p>
+<p>A member address outside its network's recorded subnet, or at the subnet's
+network or broadcast address, is different: a change of subnet or prefix
+that <code>apply</code> hasn't carried to every member yet leaves one behind, because
+the apply was limited with <code>--node</code> or stopped partway. wglink drops such an
+address when it reads the file, and <code>plan</code> warns about it, naming the
+network and the member; the member gets a new address in the subnet at the
+next <code>apply</code>. wglink no longer writes such addresses itself, but older
+versions did.</p>
 <h3 id="renaming-an-interface">Renaming an interface</h3>
 <p>Change the network's <code>iface</code> in <code>wglink.yaml</code> and apply. On each member,
 <code>apply</code> removes the old interface with its config and key, then creates the

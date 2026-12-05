@@ -100,6 +100,7 @@ func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, e
 			}
 		}
 	}
+	// SaveState never saves a file Load would refuse.
 	err = s.SaveState()
 	unlock()
 	if err != nil {
@@ -121,20 +122,37 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 	r := &Rebuilt{Name: n.Name, Iface: iface}
 	sn := &state.Network{Iface: iface, Members: map[string]*state.Member{}}
 	configs := map[string]wgconf.Interface{}
+	unusable := map[string]bool{} // members whose config rebuild couldn't use
 	for _, m := range n.Members {
 		f := facts[m.Name]
 		if f == nil || f.Managed[iface] != n.Name || f.Ifaces[iface] == nil {
 			continue
 		}
 		c, err := wgconf.Parse(f.Ifaces[iface].Config)
-		if err != nil || len(c.Addresses) == 0 {
+		if err != nil {
+			continue
+		}
+		// wglink writes the IPv4 address first, but a hand edit or a
+		// hostile node can put them in any order: take each by family.
+		addr, addr6 := byFamily(c.Addresses)
+		if !addr.IsValid() {
+			r.Problems = append(r.Problems, fmt.Sprintf("%s's %s config has no IPv4 Address, so rebuild didn't use it", m.Name, iface))
+			unusable[m.Name] = true
+			continue
+		}
+		subnet, port := addr.Masked(), c.ListenPort
+		if err := state.CheckSubnet(subnet); err != nil {
+			r.Problems = append(r.Problems, fmt.Sprintf("%s's %s config has Address %s, which wglink can't use (subnet %v), so rebuild didn't use the config", m.Name, iface, addr, err))
+			unusable[m.Name] = true
 			continue
 		}
 		configs[m.Name] = c
-		subnet, port := c.Addresses[0].Masked(), c.ListenPort
-		for _, a := range c.Addresses[1:] {
-			if a.Addr().Is6() && !sn.Subnet6.IsValid() {
-				sn.Subnet6 = a.Masked()
+		if addr6.IsValid() {
+			switch err := state.CheckSubnet6(addr6.Masked()); {
+			case err != nil:
+				r.Problems = append(r.Problems, fmt.Sprintf("%s's %s config has Address %s, which wglink can't use (IPv6 subnet %v), so rebuild recorded no IPv6 subnet from it", m.Name, iface, addr6, err))
+			case !sn.Subnet6.IsValid():
+				sn.Subnet6 = addr6.Masked()
 			}
 		}
 		switch {
@@ -143,11 +161,20 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 		case subnet != sn.Subnet || port != sn.Port:
 			r.Notes = append(r.Notes, fmt.Sprintf("%s has %s udp/%d, unlike the others; plan will change it", m.Name, subnet, port))
 		}
+		// An address that can't be a member's in the network's subnet
+		// isn't recorded, and plan gives the member another.
+		ip := addr.Addr()
+		if err := state.CheckAddr(sn.Subnet, ip); err != nil {
+			if subnet == sn.Subnet {
+				r.Notes = append(r.Notes, fmt.Sprintf("%s's address %v; plan will give it another", m.Name, err))
+			}
+			ip = netip.Addr{}
+		}
 		i := f.Ifaces[iface]
 		if len(i.BadKeys) > 0 {
 			r.Problems = append(r.Problems, fmt.Sprintf("%s sent a public key for %s that isn't a valid WireGuard key (from its %s), so none was recorded for it; check %s on %s", m.Name, iface, andList(i.BadKeys), iface, m.Name))
 		}
-		sn.Members[m.Name] = &state.Member{IP: c.Addresses[0].Addr(), PubKey: i.PubKey, Applied: wgconf.Hash(i.Config)}
+		sn.Members[m.Name] = &state.Member{IP: ip, PubKey: i.PubKey, Applied: wgconf.Hash(i.Config)}
 	}
 	if len(configs) == 0 {
 		return r, nil
@@ -207,6 +234,8 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 			why = "manual node"
 		case errs[m.Name] != nil:
 			why = "unreachable"
+		case unusable[m.Name]:
+			why = "its config isn't usable"
 		}
 		pv := views[m.Name]
 		switch {
@@ -240,6 +269,21 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 	return r, sn
 }
 
+// byFamily returns the first IPv4 and the first IPv6 address of a config's
+// Address line. An IPv4-mapped address counts as IPv6, for CheckSubnet6 to
+// refuse.
+func byFamily(addrs []netip.Prefix) (v4, v6 netip.Prefix) {
+	for _, a := range addrs {
+		switch {
+		case a.Addr().Is4() && !v4.IsValid():
+			v4 = a
+		case a.Addr().Is6() && !v6.IsValid():
+			v6 = a
+		}
+	}
+	return v4, v6
+}
+
 // peerView is what a member's peers' configs say about it.
 type peerView struct {
 	addr   netip.Addr
@@ -266,7 +310,7 @@ func peersView(name string, configs map[string]wgconf.Interface, subnet netip.Pr
 				pv.keys[key] = append(pv.keys[key], owner)
 			}
 			for _, a := range p.AllowedIPs {
-				if !pv.addr.IsValid() && a.IsSingleIP() && subnet.Contains(a.Addr()) {
+				if !pv.addr.IsValid() && a.IsSingleIP() && state.CheckAddr(subnet, a.Addr()) == nil {
 					pv.addr = a.Addr()
 				}
 			}
