@@ -361,7 +361,8 @@ wglink apply
 
 Take a node out of its networks and apply before `wglink node rm`, since
 wglink can't reach a node once it's out of the inventory. If the node is
-removed first, `plan` names the interfaces left on it, to delete by hand.
+removed first, `plan` names the interfaces left on it, to delete by hand,
+and `apply` forgets them.
 wglink never removes a config it didn't write, and takes down only WireGuard
 interfaces: where the name of a config it wrote is that of some other kind
 of link on the node, it deletes its own files and leaves the link, and both
@@ -391,6 +392,22 @@ on every node the plan asks where it has the marker and isn't recorded;
 anything happens. The flag can be repeated. wglink asks only nodes that are
 members of a network being planned, so a leftover on a node that is in no
 network any more isn't seen: delete it there by hand.
+
+Some removals change only the state file, and `plan` marks them
+"forget only": a node taken out of `wglink.yaml`; a manual node in a
+network it left, whose config you delete on the device; and a member whose
+interface is already gone from its node, as when the connection dropped
+after the node had removed it and before `apply` heard back. `apply`
+forgets those members without running anything on the node, and a network
+deleted from `wglink.yaml` leaves the state file with its last member. A
+node that can't be reached keeps its record until it can.
+
+```
+remove
+  - nas wg-old   network removed from wglink.yaml; its config is no longer on nas (forget only)
+
+0 to create, 0 to change live, 0 to restart, 0 to remove. 1 to forget in the state file only.
+```
 
 ## The inventory
 

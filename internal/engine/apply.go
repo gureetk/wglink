@@ -39,9 +39,17 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 	}
 
 	// Removals go first so their addresses and ports are free again. A
-	// rename's removal frees nothing: the member keeps its address.
+	// rename's removal frees nothing: the member keeps its address. One
+	// that changes only the state file runs nothing on the node.
 	for _, r := range p.Removals {
-		if !r.Gone {
+		switch {
+		case r.Gone:
+			logf("%s: no longer in wglink.yaml; forgot its %s", r.Node, r.Iface)
+		case r.Forget && s.manual(r.Node):
+			logf("%s: forgot %s; delete its config on %s by hand", r.Node, r.Iface, r.Node)
+		case r.Forget:
+			logf("%s: %s is no longer there; forgot it", r.Node, r.Iface)
+		default:
 			nd, err := s.Node(r.Node)
 			if err != nil {
 				return err
@@ -69,6 +77,10 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 			s.forgetIface(r.Network, r.Node)
 		default:
 			s.forget(r.Network, r.Node)
+			// A network deleted from wglink.yaml goes with its last
+			// member, in the same save: an apply cut off later leaves no
+			// empty record that a plan with nothing else to do keeps.
+			s.pruneNetwork(p, r.Network)
 		}
 		if err := s.SaveState(); err != nil {
 			return err
@@ -308,10 +320,17 @@ func (s *Session) stillPresent(p *Plan, nodeName, network string) bool {
 
 // pruneState drops networks that are gone from wglink.yaml and have no members left.
 func (s *Session) pruneState(p *Plan) {
-	for name, sn := range s.State.Networks {
-		if _, ok := s.Inv.Networks[name]; !ok && len(sn.Members) == 0 && p.inNetScope(name) {
-			delete(s.State.Networks, name)
-		}
+	for name := range s.State.Networks {
+		s.pruneNetwork(p, name)
+	}
+}
+
+// pruneNetwork drops a network's record if the network is gone from
+// wglink.yaml and has no members left.
+func (s *Session) pruneNetwork(p *Plan, name string) {
+	sn, ok := s.State.Networks[name]
+	if _, inInv := s.Inv.Networks[name]; ok && !inInv && len(sn.Members) == 0 && p.inNetScope(name) {
+		delete(s.State.Networks, name)
 	}
 }
 

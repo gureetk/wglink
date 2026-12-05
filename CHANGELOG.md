@@ -564,6 +564,25 @@ Notable changes to wglink. The format follows
   have is refused when wglink reads it, with an error that names the
   network. Before, the first command on a node that used the name failed
   without saying which network it came from.
+- An `apply` that was cut off can be run again to the end state it would
+  have reached:
+  - A removal whose answer was lost, with the interface already gone from
+    the node, left the member in the state file for good: the next plan
+    found nothing to remove, every plan asked the node about the interface
+    again, and a network deleted from `wglink.yaml` stayed in the state
+    file. The plan now lists such a member under "remove" as "forget
+    only", and `apply` drops its record without running anything on the
+    node. If a link of that name still runs there without a config, the
+    plan says so and leaves it alone.
+  - A manual node's record in a network deleted from `wglink.yaml` stayed,
+    and the network with it. The plan now lists it as "forget only" and
+    says to delete its config on the device by hand.
+  - A plan whose only changes were "forget only", as for a node taken out
+    of `wglink.yaml`, said "Everything is up to date", and `apply` stopped
+    there, so the record was never dropped. Such a plan now counts them
+    ("1 to forget in the state file only."), and `apply` makes them.
+  - A network deleted from `wglink.yaml` goes from the state file in the
+    same save as its last member, not at the end of the `apply`.
 
 ### Added
 
