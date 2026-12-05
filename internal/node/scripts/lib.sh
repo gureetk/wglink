@@ -91,9 +91,12 @@ check_key() {
 # quotes something in a config it can't read, since that can be a key:
 # "Key is not the correct length or format: `VALUE'" and
 # "Line unrecognized: `LINE'". The message itself stays, also in journal
-# lines, which put the program's name and more before it.
+# lines, which put the program's name and more before it. sed runs in the
+# C locale: in a UTF-8 one, GNU sed's ".*" doesn't match a byte that isn't
+# UTF-8, which a damaged key file often holds, and the line would go
+# through as it is.
 hide_keys() {
-	sed -e 's/\(Key is not the correct length or format\): `.*$/\1 (wglink hid the value)/' \
+	LC_ALL=C sed -e 's/\(Key is not the correct length or format\): `.*$/\1 (wglink hid the value)/' \
 		-e 's/\(Line unrecognized\): `.*$/\1 (wglink hid the line)/'
 }
 

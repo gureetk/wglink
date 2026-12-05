@@ -169,6 +169,10 @@ func TestHideKeys(t *testing.T) {
 		"[#] wg setconf wge /dev/fd/63",
 		"wg: Key is not the correct length or format",
 		"Key is not the correct length or format: `a`b'c' and more'",
+		// A damaged key file is often not valid UTF-8, and in a UTF-8
+		// locale GNU sed's ".*" doesn't match such a byte.
+		"Key is not the correct length or format: `SECRETabc\xe9SECRETdef='",
+		"Line unrecognized: `PresharedKey=SECRET\xfftail'",
 	}, "\n") + "\n"
 	want := strings.Join([]string{
 		"Key is not the correct length or format (wglink hid the value)",
@@ -178,16 +182,25 @@ func TestHideKeys(t *testing.T) {
 		"[#] wg setconf wge /dev/fd/63",
 		"wg: Key is not the correct length or format",
 		"Key is not the correct length or format (wglink hid the value)",
+		"Key is not the correct length or format (wglink hid the value)",
+		"Line unrecognized (wglink hid the line)",
 	}, "\n") + "\n"
 	for _, userland := range nodetest.Userlands() {
 		for shellName, shell := range nodetest.Shells(t) {
 			t.Run(userland+"/"+shellName, func(t *testing.T) {
 				nodetest.NeedStubs(t, shell)
-				f := nodetest.NewIn(t, shell, 0, userland)
-				got, err := f.Runner().Run(ctx, []string{"sh", "-c", string(lib) + "\nhide_keys"}, []byte(in))
-				if err != nil || string(got) != want {
-					t.Errorf("hide_keys: %v\n%s\nwant:\n%s", err, got, want)
+				// SSH passes the controller's locale on, often a UTF-8 one.
+				for _, locale := range []string{"", "C.UTF-8"} {
+					f := nodetest.NewIn(t, shell, 0, userland)
+					if locale != "" {
+						f.SetEnv("LC_ALL", locale)
+					}
+					got, err := f.Runner().Run(ctx, []string{"sh", "-c", string(lib) + "\nhide_keys"}, []byte(in))
+					if err != nil || string(got) != want {
+						t.Errorf("hide_keys with LC_ALL=%s: %v\n%s\nwant:\n%s", locale, err, got, want)
+					}
 				}
+				f := nodetest.NewIn(t, shell, 0, userland)
 				// keyless: the command's stdout as it is, its stderr through
 				// hide_keys, its exit status; under set -e, as scripts run.
 				script := "set -eu\n" + string(lib) + `
