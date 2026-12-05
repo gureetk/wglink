@@ -226,6 +226,10 @@ plan line starts with &quot;take over a config this inventory has no record
 of&quot;, and whoever else manages that interface will find it changed. Or
 give the network another name.</li>
 </ul>
+<p>Whatever it takes over, <code>--adopt</code> gives the interface a new key pair, made
+on the node, also when a key file of that name is there already: that file
+may be someone else's. The plan line says &quot;new key, as --adopt always
+makes one&quot;.</p>
 <p>What wglink picks is recorded in <code>wglink.state.json</code> next to the inventory, so
 addresses don't move when you add members later. The state file holds public
 keys, addresses and hashes, and no secrets. Keep both files together, for

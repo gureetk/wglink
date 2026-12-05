@@ -209,7 +209,8 @@ func TestJoiningMemberFindsAnotherInventorysConfig(t *testing.T) {
 // TestLostStateFile: without its state file, an inventory can't tell its
 // own interfaces from another inventory's of the same name, so the plan
 // stops and names both ways on: "state rebuild", which records what the
-// nodes have, and --adopt, which also writes each config again.
+// nodes have, and --adopt, which writes each config again with a new key
+// (D4, CF-22).
 func TestLostStateFile(t *testing.T) {
 	lose := func(l *lab) {
 		t.Helper()
@@ -233,10 +234,9 @@ func TestLostStateFile(t *testing.T) {
 				}
 			} else {
 				_, p := l.plan(labNet, Options{Adopt: true})
-				for _, name := range []string{"pve1", "nas"} {
-					// Nothing in the config changes, but a plan without
-					// changes would never be applied and so never recorded.
-					if m := members(p, "lab")[name]; m.Action != Live || !slices.Equal(m.Reasons, []string{"take over a config this inventory has no record of"}) {
+				for name, peer := range map[string]string{"pve1": "nas", "nas": "pve1"} {
+					want := []string{"take over a config this inventory has no record of", "peer " + peer + ": new key", "new key, as --adopt always makes one"}
+					if m := members(p, "lab")[name]; m.Action != Live || !m.NewKey || !slices.Equal(m.Reasons, want) {
 						t.Errorf("%s with --adopt: %+v", name, m)
 					}
 				}
@@ -250,7 +250,13 @@ func TestLostStateFile(t *testing.T) {
 			}
 			after := l.loadState()
 			for _, name := range []string{"pve1", "nas"} {
-				if a, b := after.Networks["lab"].Members[name], before.Networks["lab"].Members[name]; !sameMember(a, b) {
+				a, b := after.Networks["lab"].Members[name], before.Networks["lab"].Members[name]
+				if way == "--adopt" {
+					// The same address, and a new key.
+					if a == nil || a.IP != b.IP || a.PubKey == b.PubKey || a.Applied == "" {
+						t.Errorf("%s recorded as %+v, was %+v", name, a, b)
+					}
+				} else if !sameMember(a, b) {
 					t.Errorf("%s recorded as %+v, was %+v", name, a, b)
 				}
 			}

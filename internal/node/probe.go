@@ -107,6 +107,10 @@ type Iface struct {
 	// The public keys of the private key in the config file and of the
 	// running interface; either can lag behind the key file.
 	ConfPub, LivePub string
+	// ConfKeyBad is "missing" when a config wglink wrote has no private
+	// key, and "invalid" when it has one wg can't read. Either way ConfPub
+	// is empty. The node reports it only while the key file is there.
+	ConfKeyBad string
 	// LiveKeyless: the running interface has no private key at all.
 	LiveKeyless bool
 	// ConfPort is the listen port the config file names, of a config
@@ -127,9 +131,10 @@ type Iface struct {
 }
 
 // StaleKey reports whether the config file or the running interface still
-// uses an older key than the key file.
+// uses an older key than the key file, or the config file has none that wg
+// can read.
 func (i *Iface) StaleKey() bool {
-	return i.PubKey != "" && (i.ConfPub != "" && i.ConfPub != i.PubKey || i.Up && (i.LiveKeyless || i.LivePub != "" && i.LivePub != i.PubKey))
+	return i.PubKey != "" && (i.ConfKeyBad != "" || i.ConfPub != "" && i.ConfPub != i.PubKey || i.Up && (i.LiveKeyless || i.LivePub != "" && i.LivePub != i.PubKey))
 }
 
 // setKey records a public key the node reported: empty means it has none,
@@ -233,6 +238,15 @@ func parseProbe(out []byte) (*Facts, error) {
 		case "confpub":
 			if cur != nil {
 				cur.setKey(&cur.ConfPub, "config", d.arg)
+			}
+		case "confkey":
+			// Anything but "missing" reads as a key that can't be read,
+			// which the config needs written again all the same.
+			if cur != nil {
+				cur.ConfKeyBad = "invalid"
+				if d.arg == "missing" {
+					cur.ConfKeyBad = "missing"
+				}
 			}
 		case "confport":
 			// A port number of at most five digits, or none.

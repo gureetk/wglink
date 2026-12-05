@@ -78,7 +78,13 @@ into that one config, readable only by you.</li>
 <li><strong>Keys you can replace.</strong> <code>wglink rotate NETWORK [NODE...]</code> makes new keys
 on the members and hands their peers the new public keys, all loaded live.
 If a rotation is interrupted, the next <code>plan</code> notices a config or
-interface still using the old key and loads the new one. Once the new
+interface still using the old key and loads the new one. It also notices
+a config wglink wrote whose <code>PrivateKey</code> line was deleted, or damaged so
+that <code>wg</code> can't read it, and writes it again; the node tells wglink only
+that the key is missing or unreadable. A key file that is gone gets a new
+key: the plan line says &quot;new key, as its key file is gone&quot;, and when the
+state file recorded the old key, a warning says that the member's peers
+need an <code>apply</code> to take the new one. Once the new
 key is loaded and confirmed, no file on the node holds the old one:
 wglink keeps no <code>IFACE.conf.prev</code> of a config whose private or preshared
 key was replaced or dropped, however the key's line was written, if

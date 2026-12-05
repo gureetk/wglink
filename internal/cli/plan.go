@@ -36,7 +36,7 @@ func (a *app) session() (*engine.Session, error) {
 
 // adoptHelp and pruneHelp describe --adopt and --prune for plan and apply.
 const (
-	adoptHelp = "replace configs wglink didn't write or this inventory has no record of, and running interfaces it didn't set up"
+	adoptHelp = "replace configs wglink didn't write or this inventory has no record of, and running interfaces it didn't set up, each with a new key"
 	pruneHelp = "also remove these interfaces where they have wglink's marker but aren't in this inventory's state file; they may be another inventory's (repeatable)"
 )
 
