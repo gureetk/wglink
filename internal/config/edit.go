@@ -447,31 +447,56 @@ func deleteKey(m *yaml.Node, key string) bool {
 	return false
 }
 
-// setValue replaces key's value as it is, comments included; setKey keeps
-// the old value's comments instead.
-func setValue(m *yaml.Node, key string, v *yaml.Node) {
+// setValue replaces key's value as it is, comments included, and returns
+// the key; setKey keeps the old value's comments instead.
+func setValue(m *yaml.Node, key string, v *yaml.Node) *yaml.Node {
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
 			m.Content[i+1] = v
-			return
+			return m.Content[i]
 		}
 	}
-	m.Content = append(m.Content, scalar(key), v)
+	k := scalar(key)
+	m.Content = append(m.Content, k, v)
+	return k
+}
+
+// addComment puts comment c after those already in *to.
+func addComment(to *string, c string) {
+	switch {
+	case c == "":
+	case *to == "":
+		*to = c
+	default:
+		*to += "\n" + c
+	}
 }
 
 // listToMap turns network n's list of members into a map of name to
 // "auto", in its place, and returns the map. Comments go along: those
-// above and below a name to its key, the one after it to its value, and
-// the list's own to the map.
+// above and below a name to its key, the one after it to its value. The
+// list's own go where they read the same: the one after a flow list after
+// "members:" (above the first member if that has one already), one above
+// the list above the first member, one below it below the last.
 func listToMap(n, seq *yaml.Node) *yaml.Node {
 	m := mapping()
-	m.HeadComment, m.LineComment, m.FootComment = seq.HeadComment, seq.LineComment, seq.FootComment
+	m.HeadComment = seq.HeadComment
 	for _, c := range seq.Content {
 		k, v := scalar(c.Value), scalar("auto")
 		k.HeadComment, k.FootComment = c.HeadComment, c.FootComment
 		v.LineComment = c.LineComment
 		m.Content = append(m.Content, k, v)
 	}
-	setValue(n, "members", m)
+	key := setValue(n, "members", m)
+	if key.LineComment == "" {
+		key.LineComment = seq.LineComment
+	} else {
+		addComment(&m.HeadComment, seq.LineComment)
+	}
+	if len(m.Content) > 0 {
+		addComment(&m.Content[len(m.Content)-2].FootComment, seq.FootComment)
+	} else {
+		addComment(&m.HeadComment, seq.FootComment)
+	}
 	return m
 }

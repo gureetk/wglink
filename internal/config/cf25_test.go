@@ -135,6 +135,53 @@ networks:
 	}
 }
 
+// TestMemberCommentsOfAFlowList: a flow list's own comments, after it and
+// above it, stay where they read the same when it becomes a map, and once.
+func TestMemberCommentsOfAFlowList(t *testing.T) {
+	for _, c := range []struct{ name, members, want string }{
+		{"after", "    members: [pve1, nas] # two for now\n",
+			"    members: # two for now\n      pve1: auto\n      nas: \".10\"\n    mtu: 1380\n"},
+		{"after and above", "    members: # who is in\n      # two for now\n      [pve1, nas] # more later\n",
+			"    members: # who is in\n      # two for now\n      # more later\n      pve1: auto\n      nas: \".10\"\n    mtu: 1380\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := "version: 1\nnodes:\n  pve1: {ssh: pve1}\n  nas: {ssh: nas}\nnetworks:\n  lab:\n" + c.members + "    mtu: 1380\n"
+			d, err := ParseDoc([]byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.SetMember("lab", "nas", mustAddr(t, ".10")); err != nil {
+				t.Fatal(err)
+			}
+			got := render(t, d)
+			if !strings.HasSuffix(got, c.want) {
+				t.Errorf("want it to end\n%s\ngot\n%s", c.want, got)
+			}
+			again, err := ParseDoc([]byte(got))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if twice := render(t, again); twice != got {
+				t.Errorf("read and written again:\n%s", twice)
+			}
+		})
+	}
+}
+
+// TestListFootComment: listToMap puts a comment below the list below its
+// last member (the parser leaves none there today).
+func TestListFootComment(t *testing.T) {
+	n := mapping()
+	seq := flowSeq()
+	seq.Content = append(seq.Content, scalar("pve1"))
+	seq.FootComment = "# below"
+	setKey(n, "members", seq)
+	m := listToMap(n, seq)
+	if len(m.Content) != 2 || m.Content[0].FootComment != "# below" {
+		t.Errorf("members = %+v", m.Content)
+	}
+}
+
 // TestMemberValuesMustBeScalars: each value of a member is a plain value.
 // Before, "{ip: [1, 2]}" and "{ip: {a: 1}}" read as auto.
 func TestMemberValuesMustBeScalars(t *testing.T) {
