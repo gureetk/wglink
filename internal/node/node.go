@@ -177,20 +177,11 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 	if err := checkIfaces([]string{w.Iface}); err != nil {
 		return nil, err
 	}
-	if !wgconf.IsManaged(w.Config) {
-		return nil, fmt.Errorf("config for %s lacks the wglink marker", w.Iface)
-	}
-	// Peer names become file names on the node; refuse anything odd.
-	for _, l := range strings.Split(string(w.Config), "\n") {
-		if peer, ok := strings.CutPrefix(l, "PresharedKey = @"); ok && !nameRE.MatchString(peer) {
-			return nil, fmt.Errorf("config for %s: invalid peer name %q", w.Iface, peer)
-		}
-	}
-	// A hub's interface forwards: the node turns it on outside wg-quick.
-	i, err := wgconf.Parse(w.Config)
+	i, err := checkConfig(w.Config)
 	if err != nil {
 		return nil, fmt.Errorf("config for %s: %w", w.Iface, err)
 	}
+	// A hub's interface forwards: the node turns it on outside wg-quick.
 	forward := ""
 	if i.Forward && !i.ForwardHooks {
 		forward = "ipv4"
@@ -219,6 +210,38 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s: write of %s printed no config", n.Runner, w.Iface)
+}
+
+// checkConfig is the last check before a config goes to a node, where root
+// loads it: it must be exactly what wgconf.Render makes of its own settings,
+// so that nothing else, such as a second [Interface] or a PostUp, can ride
+// in on a value; every peer must have a valid public key of its own; and
+// peer names, which become file names on the node, must be plain.
+func checkConfig(text []byte) (wgconf.Interface, error) {
+	if !wgconf.IsManaged(text) {
+		return wgconf.Interface{}, fmt.Errorf("lacks the wglink marker")
+	}
+	i, err := wgconf.Parse(text)
+	if err != nil {
+		return i, err
+	}
+	if !bytes.Equal(wgconf.Render(i), text) {
+		return i, fmt.Errorf("not in the form wglink writes configs in")
+	}
+	seen := map[string]string{}
+	for _, p := range i.Peers {
+		if !nameRE.MatchString(p.Name) {
+			return i, fmt.Errorf("invalid peer name %q", p.Name)
+		}
+		if !wgconf.ValidKey(p.PublicKey) {
+			return i, fmt.Errorf("peer %s has no valid public key", p.Name)
+		}
+		if other, ok := seen[p.PublicKey]; ok {
+			return i, fmt.Errorf("peers %s and %s have the same public key", other, p.Name)
+		}
+		seen[p.PublicKey] = p.Name
+	}
+	return i, nil
 }
 
 // Confirm keeps a change made by Write with Revert set. It fails if the

@@ -19,8 +19,8 @@ func TestHubNetwork(t *testing.T) {
 	hub := l.conf("pve1", "wg-lab")
 	for _, want := range []string{
 		"\n" + wgconf.HubLine + "\n",
-		"# nas\nPublicKey = pub0000000000000000000000000000000000000201=\nAllowedIPs = 10.99.0.2/32\n",
-		"# pi\nPublicKey = pub0000000000000000000000000000000000000301=\nAllowedIPs = 10.99.0.3/32\n",
+		"# nas\nPublicKey = pub000000000000000000000000000000000000201A=\nAllowedIPs = 10.99.0.2/32\n",
+		"# pi\nPublicKey = pub000000000000000000000000000000000000301A=\nAllowedIPs = 10.99.0.3/32\n",
 	} {
 		if !strings.Contains(hub, want) {
 			t.Errorf("hub config lacks %q:\n%s", want, hub)
@@ -34,7 +34,7 @@ func TestHubNetwork(t *testing.T) {
 	if l.fakes["nas"].Forwarding("wg-lab", "ipv4") != "0" || l.fakes["nas"].DropIn("wg-lab") != "" {
 		t.Errorf("nas forwards")
 	}
-	if strings.Contains(spoke, "PostUp") || strings.Contains(spoke, wgconf.HubLine) || strings.Contains(spoke, "# pi") || !strings.Contains(spoke, "# pve1\nPublicKey = pub0000000000000000000000000000000000000101=\nAllowedIPs = 10.99.0.0/24\n") {
+	if strings.Contains(spoke, "PostUp") || strings.Contains(spoke, wgconf.HubLine) || strings.Contains(spoke, "# pi") || !strings.Contains(spoke, "# pve1\nPublicKey = pub000000000000000000000000000000000000101A=\nAllowedIPs = 10.99.0.0/24\n") {
 		t.Errorf("spoke config:\n%s", spoke)
 	}
 

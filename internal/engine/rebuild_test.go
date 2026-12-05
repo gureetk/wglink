@@ -33,7 +33,7 @@ func TestRebuild(t *testing.T) {
 		t.Fatalf("report = %+v", got)
 	}
 	for _, m := range got[1].Members {
-		from := map[string]string{"pve1": "its config", "nas": "its config", "pi": "its config", "phone": "its peers' configs (manual node)"}[m.Node]
+		from := map[string]string{"pve1": "its config", "nas": "its config", "pi": "its config", "phone": "its peers' configs, key from wglink.yaml (manual node)"}[m.Node]
 		if m.From != from || !m.Addr.IsValid() {
 			t.Errorf("%s: %+v, want from %q", m.Node, m, from)
 		}
@@ -56,7 +56,7 @@ func TestRebuildFromPeers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := got[0].Members[1]; m.Node != "nas" || m.Addr != nasIP || m.From != "its peers' configs (it has no wg-lab)" {
+	if m := got[0].Members[1]; m.Node != "nas" || m.Addr != nasIP || m.From != "its peers' configs, key too (it has no wg-lab)" || !m.KeyFromPeers {
 		t.Errorf("nas = %+v", m)
 	}
 	// Its address stays, so apply rebuilds nas without disturbing pve1.

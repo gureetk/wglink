@@ -11,7 +11,7 @@ const routedMesh = base + "  lab:\n    members:\n      pve1: auto\n      nas: {r
 func TestRoutes(t *testing.T) {
 	l := newLab(t, "pve1", "nas", "pi")
 	l.apply(routedMesh, Options{})
-	if c := l.conf("pve1", "wg-lab"); !strings.Contains(c, "# nas\nPublicKey = pub0000000000000000000000000000000000000201=\nAllowedIPs = 10.99.0.2/32, 192.168.50.0/24\n") {
+	if c := l.conf("pve1", "wg-lab"); !strings.Contains(c, "# nas\nPublicKey = pub000000000000000000000000000000000000201A=\nAllowedIPs = 10.99.0.2/32, 192.168.50.0/24\n") {
 		t.Errorf("pve1:\n%s", c)
 	}
 	if c := l.conf("nas", "wg-lab"); strings.Contains(c, "192.168.50.0/24") {
@@ -37,7 +37,7 @@ func TestRoutesThroughAHub(t *testing.T) {
 	l := newLab(t, "pve1", "nas", "pi")
 	yaml := base + "  lab:\n    hub: pve1\n    members:\n      pve1: {routes: [192.168.10.0/24]}\n      nas: {routes: [192.168.50.0/24]}\n      pi: auto\n"
 	l.apply(yaml, Options{})
-	if c := l.conf("pi", "wg-lab"); !strings.Contains(c, "# pve1\nPublicKey = pub0000000000000000000000000000000000000101=\nAllowedIPs = 10.99.0.0/24, 192.168.10.0/24, 192.168.50.0/24\n") {
+	if c := l.conf("pi", "wg-lab"); !strings.Contains(c, "# pve1\nPublicKey = pub000000000000000000000000000000000000101A=\nAllowedIPs = 10.99.0.0/24, 192.168.10.0/24, 192.168.50.0/24\n") {
 		t.Errorf("pi:\n%s", c)
 	}
 	if c := l.conf("pve1", "wg-lab"); !strings.Contains(c, "AllowedIPs = 10.99.0.2/32, 192.168.50.0/24\n") {

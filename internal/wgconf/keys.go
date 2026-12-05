@@ -9,10 +9,23 @@ import (
 	"encoding/hex"
 )
 
-// ValidKey reports whether s is a base64 WireGuard key.
+// ValidKey reports whether s is a WireGuard key as wg itself takes one:
+// the canonical standard base64 of exactly 32 bytes, 44 characters ending
+// in "=", with nothing before or after. wglink checks every key it is
+// given with this, wherever it comes from: a node, the state file, a
+// peer's config or wglink.yaml.
+//
+// Go's base64 decoder is laxer than wg in two ways that this rules out: it
+// skips carriage returns and newlines, and without Strict it ignores the
+// unused low bits of the last character, so that several strings decode to
+// the same 32 bytes while wg refuses all but one ("Key is not the correct
+// length or format").
 func ValidKey(s string) bool {
-	b, err := base64.StdEncoding.DecodeString(s)
-	return err == nil && len(b) == 32 && len(s) == 44
+	if len(s) != 44 {
+		return false
+	}
+	b, err := base64.StdEncoding.Strict().DecodeString(s)
+	return err == nil && len(b) == 32 && base64.StdEncoding.EncodeToString(b) == s
 }
 
 // GenerateKey makes a key pair the way wg genkey and wg pubkey do. wglink

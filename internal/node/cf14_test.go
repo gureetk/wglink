@@ -83,7 +83,7 @@ func TestCreatingRefusesNames(t *testing.T) {
 				// Each later call finds the node as if the calls before it
 				// had worked: a key made some other way, and a change with
 				// a revert timer armed. Each must still refuse.
-				f.WriteFile(iface+".key", "priv000000000000000000000000000000000000001=\n")
+				f.WriteFile(iface+".key", "priv00000000000000000000000000000000000001A=\n")
 				if !refuse(t, f, iface, "Write", func() error {
 					_, err := n.Write(ctx, Write{Iface: iface, Config: rendered(false)})
 					return err
@@ -293,6 +293,10 @@ var allDump = "all\t" + secret("all private") + "\t" + secret("all public") + "\
 	"all\t" + secret("peer one") + "\t" + secret("psk one") + "\t192.168.1.20:51820\t10.99.0.2/32\t1700000000\t1024\t2048\t25\n" +
 	"all\t" + secret("peer two") + "\t" + secret("psk two") + "\t(none)\t10.99.0.3/32\t0\t0\t0\toff\n"
 
+// allDumpNoPeers is allDump for an "all" without peers: its one line has
+// the private key where the public key should be, and it is a valid key.
+var allDumpNoPeers, _, _ = strings.Cut(allDump, "\n")
+
 // allSecrets are the private and preshared keys in allDump.
 var allSecrets = map[string]string{
 	"the interface's private key": secret("all private"),
@@ -300,14 +304,11 @@ var allSecrets = map[string]string{
 	"peer two's preshared key":    secret("psk two"),
 }
 
-// TestParseDumpFieldCount: parseDump must check each line's field count, so
-// a dump in "all" format (or any other shape) is refused, not read with
-// every field shifted.
-func TestParseDumpFieldCount(t *testing.T) {
-	// The all-format dump after status.sh's mask, which hides field 1 of
-	// the first line and field 2 of the others.
+// maskDump does what status.sh's awk does to a dump: it hides field 1 of
+// the first line and field 2 of the others.
+func maskDump(dump string) string {
 	var masked []string
-	for i, l := range strings.Split(strings.TrimSuffix(allDump, "\n"), "\n") {
+	for i, l := range strings.Split(strings.TrimSuffix(dump, "\n"), "\n") {
 		f := strings.Split(l, "\t")
 		if i == 0 {
 			f[0] = "(hidden)"
@@ -316,14 +317,31 @@ func TestParseDumpFieldCount(t *testing.T) {
 		}
 		masked = append(masked, strings.Join(f, "\t"))
 	}
-	knownfail.Run(t, "CF-14", 1, knownfail.Message("parseDump read a dump with 5- and 9-field lines"), func(t testing.TB) {
+	return strings.Join(masked, "\n") + "\n"
+}
+
+// TestParseDumpFieldCount: parseDump must check each line's field count, so
+// a dump in "all" format (or any other shape) is refused, not read with
+// every field shifted.
+//
+// With peers, the key check CF-01 added already refuses the all-format
+// dump: a peer line's first field is the interface's name, not a key.
+// Without peers, the one line's fields shift so that the private key sits
+// where the public key should, and it is a valid key: only the field count
+// catches that.
+func TestParseDumpFieldCount(t *testing.T) {
+	st := &IfaceStatus{}
+	if err := st.parseDump([]byte(maskDump(allDump))); err == nil {
+		t.Errorf("parseDump read a dump with 5- and 9-field lines: %+v", *st)
+	}
+	knownfail.Run(t, "CF-14", 1, knownfail.Message("parseDump read a dump with a 5-field interface line"), func(t testing.TB) {
 		st := &IfaceStatus{}
-		if err := st.parseDump([]byte(strings.Join(masked, "\n") + "\n")); err == nil {
-			t.Errorf("parseDump read a dump with 5- and 9-field lines: %+v", *st)
+		if err := st.parseDump([]byte(maskDump(allDumpNoPeers))); err == nil {
+			t.Errorf("parseDump read a dump with a 5-field interface line: %+v", *st)
 		}
 	})
 	// Control: wg's per-interface dump still parses.
-	st := &IfaceStatus{}
+	st = &IfaceStatus{}
 	if err := st.parseDump([]byte("(hidden)\t" + keyA + "\t51820\toff\n" + keyB + "\t(set)\t(none)\t10.99.0.2/32\t0\t0\t0\toff\n")); err != nil || st.PublicKey != keyA || len(st.Peers) != 1 {
 		t.Errorf("a normal dump: %+v, %v", st, err)
 	}
@@ -331,8 +349,10 @@ func TestParseDumpFieldCount(t *testing.T) {
 
 // TestStatusOfAll: a link renamed to "all" is up. status.sh runs
 // "wg show all dump", which dumps every interface, so the mask hides the
-// wrong fields and both the interface's private key and its peers'
-// preshared keys reach the controller, in what Status returns.
+// wrong fields and the interface's private key, and its peers' preshared
+// keys, reach the controller in what Status returns. With peers, the key
+// check CF-01 added refuses the dump (see TestParseDumpFieldCount);
+// without, CF-14's fix is needed.
 func TestStatusOfAll(t *testing.T) {
 	shell := nodetest.Shell(t)
 	nodetest.NeedStubs(t, shell)
@@ -343,31 +363,39 @@ func TestStatusOfAll(t *testing.T) {
 		{"named", []string{"all"}},
 		{"every interface", AllInterfaces},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			knownfail.Run(t, "CF-14", 1, knownfail.Message("Status returned"), func(t testing.TB) {
-				f := nodetest.New(t, shell, 0)
-				f.SetUp("all", false)
-				f.WriteStub("dump.all", allDump)
-				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
-				st, err := n.Status(ctx, c.ifaces, nil)
-				if err != nil {
-					return // refusing is fine
-				}
-				got := fmt.Sprintf("%+v", st)
-				for name, s := range st.Ifaces {
-					got += fmt.Sprintf("\n%s: %+v", name, *s)
-				}
-				var found []string
-				for what, s := range allSecrets {
-					if strings.Contains(got, s) {
-						found = append(found, what)
+		for _, d := range []struct {
+			name, dump string
+			known      bool // still fails until CF-14
+		}{
+			{"with peers", allDump, false},
+			{"without peers", allDumpNoPeers + "\n", true},
+		} {
+			t.Run(c.name+"/"+d.name, func(t *testing.T) {
+				knownfail.RunIf(t, d.known, "CF-14", 1, knownfail.Message("Status returned"), func(t testing.TB) {
+					f := nodetest.New(t, shell, 0)
+					f.SetUp("all", false)
+					f.WriteStub("dump.all", d.dump)
+					n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
+					st, err := n.Status(ctx, c.ifaces, nil)
+					if err != nil {
+						return // refusing is fine
 					}
-				}
-				if len(found) > 0 {
-					slices.Sort(found)
-					t.Errorf("Status returned %s:\n%s", strings.Join(found, ", "), got)
-				}
+					got := fmt.Sprintf("%+v", st)
+					for name, s := range st.Ifaces {
+						got += fmt.Sprintf("\n%s: %+v", name, *s)
+					}
+					var found []string
+					for what, s := range allSecrets {
+						if strings.Contains(got, s) {
+							found = append(found, what)
+						}
+					}
+					if len(found) > 0 {
+						slices.Sort(found)
+						t.Errorf("Status returned %s:\n%s", strings.Join(found, ", "), got)
+					}
+				})
 			})
-		})
+		}
 	}
 }

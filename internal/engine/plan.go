@@ -51,7 +51,10 @@ type Plan struct {
 	facts    map[string]*node.Facts
 	assigned map[string]*ipam.Assigned
 	keys     map[string]map[string]string // network -> node -> public key
-	psks     map[string]map[pair]pskState // network -> preshared keys
+	// keyProblems are the Problems about members' public keys, which
+	// export refuses on too.
+	keyProblems []string
+	psks        map[string]map[pair]pskState // network -> preshared keys
 }
 
 // NetPlan is one network's plan.
@@ -127,6 +130,12 @@ func (p *Plan) Empty() bool {
 
 func (p *Plan) problem(format string, args ...any) {
 	p.Problems = append(p.Problems, fmt.Sprintf(format, args...))
+}
+
+// keyProblem is a problem with a member's public key.
+func (p *Plan) keyProblem(format string, args ...any) {
+	p.problem(format, args...)
+	p.keyProblems = append(p.keyProblems, p.Problems[len(p.Problems)-1])
 }
 
 func (p *Plan) warn(format string, args ...any) {
@@ -426,22 +435,28 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 	np := &NetPlan{Name: n.Name, Iface: n.IfaceName(), Subnet: a.Subnet, Subnet6: a.Subnet6, Port: a.Port}
 	p.keys[n.Name] = map[string]string{}
 	sn := s.State.Networks[n.Name]
+	from := map[string]string{} // where each member's key came from
 	for _, m := range n.Members {
 		key := ""
 		if mn := s.Inv.Nodes[m.Name].Manual; mn != nil {
-			key = mn.PubKey
+			key, from[m.Name] = mn.PubKey, "in wglink.yaml"
 		} else if f := p.facts[m.Name]; f != nil {
 			if i := f.Ifaces[np.Iface]; i != nil {
-				key = i.PubKey
+				key, from[m.Name] = i.PubKey, "as it reports"
+				if len(i.BadKeys) > 0 {
+					p.keyProblem("network %s: %s sent a public key for %s that isn't a valid WireGuard key (from its %s), so wglink won't use it; check %s on %s",
+						n.Name, m.Name, np.Iface, andList(i.BadKeys), np.Iface, m.Name)
+				}
 			}
 		} else if sn != nil && sn.Members[m.Name] != nil {
-			key = sn.Members[m.Name].PubKey
+			key, from[m.Name] = sn.Members[m.Name].PubKey, "as the state file records"
 		}
 		if p.rotating(m.Name) {
 			key = "" // peers wait for the new one
 		}
 		p.keys[n.Name][m.Name] = key
 	}
+	p.checkSameKeys(n, from)
 	if len(n.Members) < 2 {
 		p.warn("network %s has fewer than two members, so there is nothing to connect yet", n.Name)
 	}
@@ -515,6 +530,42 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 		}
 	}
 	return np
+}
+
+// checkSameKeys makes two members with one public key a problem. Each other
+// member would get two peers with that key, and wg would keep only one of
+// them; each of the two would list its own key as a peer's. It happens when
+// a node reports another member's key, or the state file records one.
+func (p *Plan) checkSameKeys(n *config.Network, from map[string]string) {
+	owners := map[string][]string{}
+	for _, m := range n.Members {
+		if k := p.keys[n.Name][m.Name]; k != "" {
+			owners[k] = append(owners[k], m.Name)
+		}
+	}
+	for _, k := range keys(owners) {
+		names := owners[k]
+		if len(names) < 2 {
+			continue
+		}
+		sort.Strings(names)
+		who := make([]string, len(names))
+		for i, name := range names {
+			who[i] = name + " (" + from[name] + ")"
+		}
+		p.keyProblem("network %s: %s have the same public key, so their peers can't tell them apart; find out which of them really has it, and give the other a new key",
+			n.Name, andList(who))
+	}
+}
+
+// keyOwner returns the member of network other than except that has key.
+func (p *Plan) keyOwner(network, key, except string) string {
+	for _, name := range keys(p.keys[network]) {
+		if name != except && p.keys[network][name] == key {
+			return name
+		}
+	}
+	return ""
 }
 
 // planManual checks whether a manual node's exported config is still current.

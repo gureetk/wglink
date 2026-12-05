@@ -65,6 +65,9 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 			if err != nil {
 				return fmt.Errorf("creating a key on %s: %w", mp.Node, err)
 			}
+			if other := p.keyOwner(np.Name, pub, mp.Node); other != "" {
+				return fmt.Errorf("%s reported the same public key for %s as %s has; stopped before any config uses it, so check both nodes", mp.Node, np.Iface, other)
+			}
 			p.keys[np.Name][mp.Node] = pub
 			s.State.Net(np.Name).Member(mp.Node).PubKey = pub
 			if err := s.SaveState(); err != nil {

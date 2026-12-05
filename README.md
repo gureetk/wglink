@@ -430,7 +430,12 @@ What wglink picks is recorded in `wglink.state.json` next to the inventory, so
 addresses don't move when you add members later. The state file holds public
 keys, addresses and hashes, and no secrets. Keep both files together, for
 example in a private git repository. If the state file is lost,
-`wglink state rebuild` recovers it from the configs on the nodes.
+`wglink state rebuild` recovers it from the configs on the nodes. A member it
+can't read, such as an unreachable one, is taken from its peers' configs, and
+its public key only if every peer that names it gives the same valid key and
+no other member has it. Otherwise rebuild records no key for it and says which
+peers disagree, and plan leaves it out of its peers' configs until it can be
+reached and applied again.
 
 ## Status
 
@@ -537,6 +542,15 @@ between runs, and each is validated and quoted.
   members over the same connection as the scripts, on standard input. It
   never writes them on the controller; nodes report only their hashes. The
   tests fail if a preshared key shows up in any script's output.
+- **Every public key checked.** wglink takes a public key only in the form
+  `wg` itself takes: the standard base64 of 32 bytes, 44 characters, with
+  nothing before or after. That goes for keys from nodes, from the state
+  file, from peers' configs during `state rebuild` and from `wglink.yaml`. A
+  bad key from a node is a plan problem, and a bad key in the state file
+  stops wglink with an error naming the network and member. Two members of a
+  network with the same key are a plan problem too: `apply` and `export`
+  refuse until one of them gets a new key. The last check before a config
+  goes to a node refuses anything that isn't exactly what wglink renders.
 - **No secrets on the controller.** The state file holds public keys,
   addresses, and hashes of configs and preshared keys, with the secrets
   removed before hashing.
