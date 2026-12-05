@@ -211,6 +211,17 @@ Notable changes to wglink. The format follows
 
 ### Changed
 
+- The dashboard's `ctrl+c` stops an apply that is running, as it does
+  `wglink apply`. Before, every key was ignored while an apply ran, so a
+  stalled apply could be ended only by closing the terminal. The apply's
+  context ends, the step that is running is cut off, what was done is
+  recorded, and the dashboard shows the apply's log with "Apply stopped by
+  ctrl+c"; plan and apply again go on from there, and a node undoes a change
+  it hadn't confirmed. A second `ctrl+c` leaves the dashboard at once.
+- The dashboard's status checks give each node 30 seconds, as `wglink
+  status` does. They had the two minutes of plan and apply, so a node that
+  was down held each check up that long. `engine.StatusTimeout` is the one
+  value both use.
 - A command that takes the `wglink.yaml` in the current directory, rather
   than the one named by `--dir` or `$WGLINK_DIR` or the one in
   `~/.config/wglink`, says which file it uses, once, on stderr: "wglink:
@@ -327,6 +338,13 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- The dashboard no longer panics when a form's save fails after `esc` closed
+  the form: "enter, then esc" on the node form with a name that is taken
+  wrote the error onto a form that was gone. A form's result, a failure or a
+  success, now counts only for the form that was saved and is still open.
+  After `esc` a failure is dropped, and a change that went through is
+  mentioned on the dashboard; a success used to put the dashboard up over a
+  plan or an apply in progress.
 - Editing members kept no member comments. `wglink ip`, `wglink routes`
   and the dashboard's forms turn a list of members into a map when a member
   first gets an address or routes, and built the map from bare names: `wglink

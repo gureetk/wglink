@@ -70,7 +70,18 @@
 <p><code>wglink ui</code> opens a dashboard in the terminal with every network and the
 health of its links, checked again every 10 seconds (<code>--every</code> changes
 that). Pick a network with the arrow keys, press <code>p</code> to see its plan, and
-<code>a</code> to apply it after a confirmation, the same as <code>wglink apply</code>.</p>
+<code>a</code> to apply it after a confirmation, the same as <code>wglink apply</code>. A check
+of the nodes gives each node 30 seconds to answer, as <code>wglink status</code> does,
+so a node that is down doesn't hold the dashboard up for longer.</p>
+<p><code>ctrl+c</code> while an apply runs stops it, as it does <code>wglink apply</code>: the step
+that is running is cut off, what was done is recorded, and a node puts back
+a change it couldn't confirm. The dashboard shows what the apply did and
+says it was stopped; plan again to see what is left, and apply goes on from
+there. A second <code>ctrl+c</code> leaves the dashboard at once. Other keys do
+nothing while an apply runs. If a form's save is still on its way when you
+close the form with <code>esc</code>, its result no longer changes the screen: a
+failure is dropped with the form, and a change that went through is
+mentioned on the dashboard.</p>
 <p>You can build networks there too. <code>n</code> adds a node, reached over SSH, as a
 Proxmox container or VM, or as a phone. <code>c</code> connects nodes: check the ones
 to join, name a new network or one that exists, and pick a hub, IPv6 or

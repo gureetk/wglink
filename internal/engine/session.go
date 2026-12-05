@@ -20,6 +20,11 @@ import (
 	"github.com/gureetk/wglink/internal/state"
 )
 
+// StatusTimeout bounds each command of a status check on a node, so that a
+// dead node doesn't stall it. "wglink status" and the dashboard's checks set
+// it as their Session's Timeout; plan and apply keep the longer default.
+const StatusTimeout = 30 * time.Second
+
 // Session is an inventory, its state and the way to reach each node.
 type Session struct {
 	Dir   string
