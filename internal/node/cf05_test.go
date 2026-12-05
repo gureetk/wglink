@@ -570,9 +570,7 @@ func TestScriptThatStartsUnseen(t *testing.T) {
 				done <- err
 			}()
 			hold.Reached()
-			if out, err := script.Start().Wait(); err != nil {
-				t.Errorf("the timer's script: %v\n%s", err, out)
-			}
+			endsByItself(t, script.Start(), hold)
 			if got := portOf(e, "wg-lab.conf"); got != "51821" {
 				t.Errorf("the timer's script acted during the write: port %s is in place", got)
 			}
@@ -595,9 +593,7 @@ func TestScriptThatStartsUnseen(t *testing.T) {
 				done <- err
 			}()
 			hold.Reached()
-			if out, err := script.Start().Wait(); err != nil {
-				t.Errorf("the timer's script: %v\n%s", err, out)
-			}
+			endsByItself(t, script.Start(), hold)
 			if got := portOf(e, "wg-lab.conf"); got != "51821" {
 				t.Errorf("the timer's script acted during the removal: port %s is in place", got)
 			}
@@ -609,6 +605,30 @@ func TestScriptThatStartsUnseen(t *testing.T) {
 				t.Errorf("after the removal: up %v, files:\n%s", e.Up("wg-lab"), left)
 			}
 		})
+	}
+}
+
+// endsByItself waits for the timer's script, which must end without doing
+// anything. One that goes on to its own work can get to the test's hold
+// and wait there; it is let go and reported.
+func endsByItself(t *testing.T, script *nodetest.Revert, hold *nodetest.Hold) {
+	t.Helper()
+	var out []byte
+	var err error
+	done := make(chan struct{})
+	go func() {
+		out, err = script.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Error("the timer's script went on to its own work")
+		hold.Release()
+		<-done
+	}
+	if err != nil {
+		t.Errorf("the timer's script: %v\n%s", err, out)
 	}
 }
 
