@@ -141,7 +141,11 @@ esac
 	// down" print that file, as the hooks of the config they run would;
 	// a unit's output goes to the journal instead. With $STUB/daemon,
 	// "wg-quick up" leaves a program running for that many seconds that
-	// keeps its output, as wireguard-go does when LOG_LEVEL is set. With
+	// keeps its output. With $STUB/wireguard-go, it leaves one running for
+	// that many seconds that does with its output what wireguard-go does:
+	// it keeps the output it was started with if LOG_LEVEL is set and
+	// isn't "silent", and takes /dev/null otherwise. Where its output
+	// goes, it notes in $STUB/wireguard-go.fds. With
 	// $STUB/confined, wg-quick is confined as by
 	// Ubuntu 26.04's AppArmor profile: a PostUp hook can't write to
 	// /proc/sys, and wg-quick deletes the link again.
@@ -167,6 +171,10 @@ up)
 	echo 0 > "$STUB_SYSCTL/net/ipv6/conf/$2/force_forwarding"
 	if [ -z "$STUB_QUIET" ] && [ -e "$STUB/hook-says" ]; then cat "$STUB/hook-says"; fi
 	if [ -z "$STUB_QUIET" ] && [ -e "$STUB/daemon" ]; then sleep "$(cat "$STUB/daemon")" & fi
+	if [ -z "$STUB_QUIET" ] && [ -e "$STUB/wireguard-go" ]; then
+		go='out=$(readlink "/proc/$$/fd/1"); err=$(readlink "/proc/$$/fd/2"); printf "%s\\n" "$out" "$err" > "$STUB/wireguard-go.new"; mv "$STUB/wireguard-go.new" "$STUB/wireguard-go.fds"; sleep "$(cat "$STUB/wireguard-go")"'
+		if [ -n "${LOG_LEVEL:-}" ] && [ "$LOG_LEVEL" != silent ]; then sh -c "$go" & else sh -c "$go" > /dev/null 2>&1 & fi
+	fi
 	;;
 down)
 	if [ "$(cat "$STUB/kind/$2" 2>/dev/null || echo wireguard)" != wireguard ]; then

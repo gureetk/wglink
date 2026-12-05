@@ -626,6 +626,44 @@ echo done
 	}
 }
 
+// TestNothingKeepsTheErrFile: keyless collects its command's output in
+// /etc/wireguard/.IFACE.err and deletes the file afterwards. wireguard-go,
+// which wg-quick starts on a node without the kernel module, keeps the
+// output it was started with for its log when LOG_LEVEL is set to anything
+// but "silent". Before, that was the deleted file: nothing on the node
+// listed it, and wireguard-go went on writing to it for as long as the
+// interface was up (measured with real wireguard-go, one peer and a
+// keepalive of one second: about 20 MiB a day). keyless now runs its
+// command without LOG_LEVEL.
+func TestNothingKeepsTheErrFile(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		for _, level := range []string{"verbose", "debug", "error", "silent", ""} {
+			t.Run(name+"/LOG_LEVEL="+level, func(t *testing.T) {
+				nodetest.NeedStubs(t, shell)
+				e := setup(t, shell, "none")
+				if level != "" {
+					e.SetEnv("LOG_LEVEL", level)
+				}
+				e.n.EnsureKey(ctx, "wg-lab")
+				e.WriteStub("wireguard-go", "1\n")
+				if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false)}); err != nil {
+					t.Fatalf("write: %v", err)
+				}
+				// The program wg-quick left running says where its
+				// output goes.
+				var fds string
+				for start := time.Now(); fds == "" && time.Since(start) < 10*time.Second; time.Sleep(10 * time.Millisecond) {
+					fds = readFile(e.Stub, "wireguard-go.fds")
+				}
+				if fds != "/dev/null\n/dev/null\n" {
+					t.Errorf("the program wg-quick left running has these as its output, want /dev/null twice:\n%s", fds)
+				}
+				only(t, e, "wg-lab.conf", "wg-lab.key")
+			})
+		}
+	}
+}
+
 // capturing keeps what the last script printed.
 type capturing struct {
 	runner.Runner

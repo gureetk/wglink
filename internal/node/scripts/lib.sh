@@ -216,8 +216,17 @@ hide_keys() {
 # runs the config's hooks, and what those print is the node's text, not
 # wglink's. And the script doesn't wait for a program CMD leaves running.
 # Read through a pipe, CMD's output ends only when every program that holds
-# the pipe has closed it, and wireguard-go, which wg-quick starts on a node
-# without the kernel module, keeps both streams when LOG_LEVEL is set.
+# the pipe has closed it, and wg-quick leaves wireguard-go running on a
+# node without the kernel module.
+#
+# CMD runs without LOG_LEVEL. With it set, to anything but "silent",
+# wireguard-go keeps the output it was started with and writes its log
+# there for as long as the interface is up. Here that is the file, which
+# is deleted by then: nothing on the node would list it, and it would grow
+# until the interface goes down. Without LOG_LEVEL wireguard-go takes
+# /dev/null, as it does by default. This script's own environment has the
+# variable when the controller's has, on a node wglink reaches as "local"
+# or through "exec".
 #
 # The file is in WG_DIR, where AppArmor's profiles for wg and wg-quick let
 # them write. The programs wg-quick starts under profiles of their own (ip,
@@ -228,7 +237,10 @@ hide_keys() {
 keyless() {
 	errf="$WG_DIR/.$WG_IFACE.err"
 	rm -f -- "$errf"
-	if "$@" >"$errf" 2>&1; then rc=0; else rc=$?; fi
+	if (
+		unset LOG_LEVEL
+		exec "$@"
+	) >"$errf" 2>&1; then rc=0; else rc=$?; fi
 	hide_keys <"$errf" >&2 || true
 	rm -f -- "$errf"
 	return "$rc"

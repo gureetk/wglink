@@ -427,7 +427,10 @@ Notable changes to wglink. The format follows
   leaves wireguard-go running, and with `LOG_LEVEL` set that one kept the
   pipe wglink read `wg-quick`'s errors from, so the write didn't return.
   The errors now go to a file in `/etc/wireguard` first, which wglink reads
-  and deletes.
+  and deletes. wglink runs `wg-quick` without `LOG_LEVEL` there, so that
+  wireguard-go doesn't take that file for its log: it would keep the
+  deleted file open and write to it for as long as the interface is up,
+  where nothing on the node lists it.
 - What a config's hooks print no longer passes for wglink's own output.
   Where wglink runs `wg-quick` itself (a node without systemd, and a
   removal that finds the interface still up), the output of `PostUp`,

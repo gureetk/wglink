@@ -95,7 +95,9 @@ too. Every node needs:</p>
 <li>Linux with <code>sh</code>, <code>ip</code> (iproute2) and <code>wireguard-tools</code> (<code>wg</code> and <code>wg-quick</code>).</li>
 <li>Root, or passwordless <code>sudo</code> for the user wglink connects as.</li>
 <li>The WireGuard kernel module, which Linux has included since 5.6, or
-<code>wireguard-go</code>.</li>
+<code>wireguard-go</code>. Where wglink runs <code>wg-quick</code> itself (a node without
+systemd), it runs it without <code>LOG_LEVEL</code>, so a <code>wireguard-go</code> started
+there writes no log.</li>
 <li>Optionally <code>ping</code> (for <code>status</code>) and systemd (so tunnels come back after a
 reboot).</li>
 <li>For a network with preshared keys, <code>sha256sum</code> (from coreutils or
