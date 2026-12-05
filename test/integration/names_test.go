@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,8 +75,12 @@ ip link set dev all up`)
 	if err != nil {
 		t.Fatalf("status of all: %v", err)
 	}
-	if a := st.Ifaces["all"]; a == nil || !a.Up || a.PublicKey != "" || len(a.Peers) > 0 {
-		t.Errorf("status of all: %+v", a)
+	// With the kernel module, wg lists "all". wireguard-go names its
+	// socket after the name it started with (wgk), so wg doesn't list
+	// "all", and status takes it for a link that isn't WireGuard (CF-10).
+	listed := slices.Contains(strings.Fields(l.mustOn("allnode", "wg", "show", "interfaces")), "all")
+	if a := st.Ifaces["all"]; a == nil || a.Up != listed || a.Other == listed || a.PublicKey != "" || len(a.Peers) > 0 {
+		t.Errorf("status of all, which wg lists: %v: %+v", listed, a)
 	}
 
 	// status --local on the node, which asks wg for every interface: with
