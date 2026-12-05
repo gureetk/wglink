@@ -220,7 +220,11 @@ hide_keys() {
 # without the kernel module, keeps both streams when LOG_LEVEL is set.
 #
 # The file is in WG_DIR, where AppArmor's profiles for wg and wg-quick let
-# them write. It can hold a key that wg quoted, so cleanup deletes it too.
+# them write. The programs wg-quick starts under profiles of their own (ip,
+# nft and sysctl on Ubuntu 26.04) may not write there, so what those print
+# is lost on such a node; wg-quick's own lines, which name each command it
+# runs, and its status are not. The file can hold a key that wg quoted, so
+# cleanup deletes it too.
 keyless() {
 	errf="$WG_DIR/.$WG_IFACE.err"
 	rm -f -- "$errf"
