@@ -293,7 +293,9 @@ Global Flags:
 <h3 id="wglink-net-set"><code>wglink net set</code></h3>
 <pre>Change a network&#39;s settings. wglink.yaml is checked as a whole after the
 change, before it is saved, so this can also correct a setting the check
-refuses, such as an interface name older versions took.
+refuses, such as an interface name older versions took, when every refused
+setting is in this network. With refused settings in more than one network
+it saves nothing: edit wglink.yaml by hand then.
 
 Usage:
   wglink net set NETWORK [flags]

@@ -436,11 +436,10 @@ func used(f *node.Facts, ours map[string]bool) ([]ipam.Use, []uint16) {
 		if !skip(iface) {
 			continue
 		}
-		// wireguard-go on a host without IPv6 reports port 0; its config knows.
+		// wireguard-go on a host without IPv6 reports port 0; its config
+		// knows, whoever wrote it.
 		if i := f.Ifaces[iface]; port == 0 && i != nil {
-			if c, err := wgconf.Parse(i.Config); err == nil {
-				port = c.ListenPort
-			}
+			port = i.ConfPort
 		}
 		ownPorts[port] = true
 	}

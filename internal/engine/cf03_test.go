@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -155,5 +157,66 @@ func TestLocalStatusOfAnUnmanagedConfig(t *testing.T) {
 	}
 	if lab := ifaces[0]; lab.Network != "lab" || len(lab.Addresses) != 1 || lab.Peers[0].Name != "nas" {
 		t.Errorf("wg-lab = %+v", lab)
+	}
+}
+
+// TestOwnPortFromTheConfig: wireguard-go on a host without IPv6 reports
+// listen port 0, and plan then takes the port from the interface's config,
+// so as not to count the interface's own port as taken. The probe reports
+// that port as a number, of a config wglink didn't write (before --adopt)
+// and of one whose ListenPort line was edited, which public hides
+// (sign-off 1b, change 4). The fakes read this machine's /proc/net/udp, so
+// a socket here stands for the interface's own; other members see it too,
+// and only pve1's problems count.
+func TestOwnPortFromTheConfig(t *testing.T) {
+	ownPortTaken := func(t *testing.T, p *Plan, port int) {
+		t.Helper()
+		for _, pr := range p.Problems {
+			if strings.Contains(pr, "on pve1") && strings.Contains(pr, fmt.Sprint(port)) {
+				t.Errorf("pve1's own interface's port counts as taken: %s", pr)
+			}
+		}
+	}
+	t.Run("adopt", func(t *testing.T) {
+		c, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Skip(err)
+		}
+		defer c.Close()
+		port := c.LocalAddr().(*net.UDPAddr).Port
+		l := newLab(t, "pve1", "nas")
+		f := l.fakes["pve1"]
+		f.SetUp("wg-lab", false)
+		f.WriteStub("listen", "wg-lab\t0\n")
+		f.WriteFile("wg-lab.conf", fmt.Sprintf("[Interface]\nAddress = 10.99.0.1/24\nListenPort = %d\nPostUp = true\n", port))
+		_, p := l.plan(base+fmt.Sprintf("  lab: {port: %d, members: [pve1, nas]}\n", port), Options{Adopt: true})
+		ownPortTaken(t, p, port)
+	})
+	for _, edit := range []string{"ListenPort = %d ", "ListenPort=%d", "ListenPort = %d # was 51820", "listenport = %d"} {
+		t.Run(edit, func(t *testing.T) {
+			c, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Skip(err)
+			}
+			port := c.LocalAddr().(*net.UDPAddr).Port
+			l := newLab(t, "pve1", "nas")
+			yaml := base + fmt.Sprintf("  lab: {port: %d, members: [pve1, nas]}\n", port)
+			c.Close() // free while the lab starts it
+			l.apply(yaml, Options{})
+			if c, err = net.ListenPacket("udp4", fmt.Sprintf("127.0.0.1:%d", port)); err != nil {
+				t.Skip(err)
+			}
+			defer c.Close()
+			f := l.fakes["pve1"]
+			f.WriteStub("listen", "wg-lab\t0\n")
+			old := l.conf("pve1", "wg-lab")
+			line := fmt.Sprintf("ListenPort = %d\n", port)
+			if !strings.Contains(old, line) {
+				t.Fatalf("no port line in:\n%s", old)
+			}
+			f.WriteFile("wg-lab.conf", strings.Replace(old, line, fmt.Sprintf(edit, port)+"\n", 1))
+			_, p := l.plan(yaml, Options{})
+			ownPortTaken(t, p, port)
+		})
 	}
 }

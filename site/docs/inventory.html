@@ -247,9 +247,13 @@ with a dot, <code>+</code> or <code>=</code>, one that starts with <code>-</code
 and <code>interfaces</code>: <code>wg</code>, systemd or wglink's own file names read these as
 something else. Until such a name is changed, wglink stops with an error
 naming the network whenever it reads <code>wglink.yaml</code>, except in
-<code>wglink net set</code>, which checks the file after its change: rename it with
-<code>wglink net set NETWORK --iface NEWNAME</code>, or edit the file by hand. <code>apply</code>
-can still remove the interface with the old name: wglink probes and removes
+<code>wglink net set</code>, which checks the whole file after its change and saves
+nothing the check refuses. So <code>wglink net set NETWORK --iface NEWNAME</code>
+renames the interface when that network's name is the only one refused.
+With refused names in more than one network, every <code>net set</code> is refused,
+with an error naming another network than the one you gave: change each
+<code>iface</code> in <code>wglink.yaml</code> by hand instead (<code>wglink plan</code> lists them all).
+<code>apply</code> can still remove the interface with the old name: wglink probes and removes
 interfaces by the names it used to take, and names their systemd units in
 full, so removing an old <code>wg9.service</code> leaves an unrelated <code>wg-quick@wg9</code>
 alone. A name that starts with <code>-</code> is the exception: wglink won't pass one to

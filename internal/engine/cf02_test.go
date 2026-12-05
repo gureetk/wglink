@@ -98,7 +98,7 @@ func TestUpWithoutConfig(t *testing.T) {
 		if !wgconf.IsManaged([]byte(l.conf("nas", "wg-lab"))) || !l.fakes["nas"].Up("wg-lab") {
 			t.Errorf("not adopted: up %v, config:\n%s", l.fakes["nas"].Up("wg-lab"), l.conf("nas", "wg-lab"))
 		}
-		if log := l.fakes["nas"].Log(); !strings.Contains(log, "wg-quick down wg-lab\nsystemctl restart wg-quick@wg-lab.service\n") {
+		if log := l.fakes["nas"].Log(); !strings.Contains(log, "wg-quick down wg-lab\nsystemctl show -p InvocationID --value wg-quick@wg-lab.service\nsystemctl restart wg-quick@wg-lab.service\n") {
 			t.Errorf("the running wg-lab wasn't replaced:\n%s", log)
 		}
 		if _, p := l.plan(labNet, Options{}); !p.Empty() || len(p.Problems) > 0 {

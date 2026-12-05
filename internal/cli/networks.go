@@ -502,7 +502,9 @@ func (a *app) newNetSetCmd() *cobra.Command {
 		Short: "Change a network's settings",
 		Long: `Change a network's settings. wglink.yaml is checked as a whole after the
 change, before it is saved, so this can also correct a setting the check
-refuses, such as an interface name older versions took.`,
+refuses, such as an interface name older versions took, when every refused
+setting is in this network. With refused settings in more than one network
+it saves nothing: edit wglink.yaml by hand then.`,
 		Example: `  wglink net set lab --subnet 10.50.0.0/24
   wglink net set lab --port auto --mtu 1380
   wglink net set lab --iface wglab`,

@@ -26,6 +26,17 @@ func token(label string) string {
 	return fmt.Sprintf("%x", sum[:16])
 }
 
+// shortKey and longKey are base64 text ending in "=" that is 42 and 60
+// characters long, where a key has 44.
+var (
+	shortKey = secret("short key")[:41] + "="
+	longKey  = secret("long key")[:43] + secret("long key, more")[:16] + "="
+)
+
+// nameLike makes a secret of the form of a peer's name, as wglink writes it
+// in a comment: a lower-case letter, then letters and digits, 32 in all.
+func nameLike(label string) string { return "pw" + token(label)[:30] }
+
 // maskCase is a config a node might hold, and the secrets in it that must
 // never leave the node.
 type maskCase struct {
@@ -212,6 +223,24 @@ var maskCases = []maskCase{
 		config: "[Interface]\nPrivateKey = " + confPriv + "\nAddress = 10.99.0.1/24\x00" + token("after address") + "\nPostUp = true\x00" + token("after hook") + "\n\n" +
 			"[Peer]\n# nas\x00" + token("after name") + "\nPublicKey = " + pubOf1 + "\nEndpoint = nas.lan:51820\x00" + token("after endpoint") + "\n",
 		secrets: map[string]string{"private key": confPriv, "after an address": token("after address"), "after a hook": token("after hook"), "after a name": token("after name"), "after an endpoint": token("after endpoint")},
+	},
+	{
+		// A PublicKey line passes only with a value of a key's length.
+		// public's check is on the whole line: "PublicKey = " and 44
+		// characters.
+		name: "PublicKey values of other lengths",
+		config: "[Interface]\nPrivateKey = " + confPriv + "\n\n[Peer]\nPublicKey = " + shortKey + "\nAllowedIPs = 10.99.0.2/32\n\n" +
+			"[Peer]\nPublicKey = " + longKey + "\nAllowedIPs = 10.99.0.3/32\n",
+		secrets: map[string]string{"private key": confPriv, "42-character PublicKey value": shortKey, "60-character PublicKey value": longKey},
+	},
+	{
+		// Only the comment directly after [Peer] names a peer; one of the
+		// same form anywhere else is a comment like any other.
+		name: "name-shaped comments elsewhere",
+		config: "[Interface]\n# " + nameLike("under interface") + "\nPrivateKey = " + confPriv + "\nAddress = 10.99.0.1/24\n\n" +
+			"[Peer]\n# nas\n# " + nameLike("second comment") + "\nPublicKey = " + pubOf1 + "\n# " + nameLike("after the key") + "\nAllowedIPs = 10.99.0.2/32\n",
+		secrets: map[string]string{"private key": confPriv, "name-shaped comment under [Interface]": nameLike("under interface"),
+			"name-shaped second comment after [Peer]": nameLike("second comment"), "name-shaped comment after PublicKey": nameLike("after the key")},
 	},
 	{
 		name:    "no newline at the end",

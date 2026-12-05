@@ -61,8 +61,11 @@ func Userlands() []string {
 //
 // Like the real tools, wg pubkey refuses a damaged key without quoting it,
 // while wg syncconf and wg-quick up quote the value they can't read (Stage
-// 0.2 item 4), and under systemd that goes to the journal ($STUB/journal),
-// which journalctl prints.
+// 0.2 item 4), and wg-quick up echoes each PreUp and PostUp hook it runs
+// ("[#] HOOK", wg-quick:294). Under systemd that goes to the journal
+// ($STUB/journal), each line after the id of the unit's start that wrote
+// it, as systemd records the invocation id; journalctl prints the lines of
+// one start, or all of them.
 var stubs = map[string]string{
 	"wg": `#!/bin/sh
 echo "wg $*" >> "$STUB/log"
@@ -138,6 +141,7 @@ up)
 	fi
 	# wg setconf reads the config before the hooks run.
 	stub-wg-read "$STUB_WGDIR/$2.conf" >&2 || exit 1
+	sed -n 's/^P[a-z]*Up = /[#] /p' "$STUB_WGDIR/$2.conf" >&2
 	if [ -e "$STUB/confined" ] && grep -q '^PostUp = .*/proc/sys/' "$STUB_WGDIR/$2.conf"; then
 		echo "/usr/bin/wg-quick: line 295: /proc/sys/net/ipv4/conf/$2/forwarding: Permission denied" >&2
 		exit 1
@@ -160,7 +164,10 @@ esac
 	// ExecStartPost lines of drop-ins as of the last daemon-reload. A unit
 	// is named as systemd names it: as given if it ends in a unit type,
 	// else with ".service" added, so wg-quick@wg9.service is wg9's unit.
-	// wg-quick gets the instance as it is, as from %i.
+	// wg-quick gets the instance as it is, as from %i. Each start gets a new
+	// invocation id, which "show -p InvocationID --value" prints. With
+	// $STUB/refuse-start, a restart fails before the start begins, as when
+	// a dependency fails: the unit keeps its id.
 	"systemctl": `#!/bin/sh
 echo "systemctl $*" >> "$STUB/log"
 unit=
@@ -174,13 +181,21 @@ iface=${iface%.service}
 case $1 in
 daemon-reload) rm -rf "$STUB/loaded"; cp -R "$STUB_UNITS" "$STUB/loaded" ;;
 is-active) [ -e "$STUB/active/$unit" ] ;;
+show) [ "$2 $3 $4" = "-p InvocationID --value" ] && cat "$STUB/invocation.$unit" 2>/dev/null; echo ;;
 restart|start)
+	if [ -e "$STUB/refuse-start" ]; then
+		echo "Job for $unit failed. See \"systemctl status $unit\" for details." >&2
+		exit 1
+	fi
 	mkdir -p "$STUB/active"
 	STUB_QUIET=1 wg-quick down "$iface"
+	n=$(cat "$STUB/invocations" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB/invocations"
+	id=$(printf '%032x' "$n")
+	printf '%s' "$id" > "$STUB/invocation.$unit"
 	# What the unit prints goes to the journal, not to systemctl's caller.
 	STUB_QUIET=1 wg-quick up "$iface" 2>"$STUB/unit.err"
 	up=$?
-	sed "s/^/wg-quick[1]: /" "$STUB/unit.err" >> "$STUB/journal"
+	sed "s/^/$id wg-quick[1]: /" "$STUB/unit.err" >> "$STUB/journal"
 	if [ "$up" != 0 ]; then
 		rm -f "$STUB/active/$unit"
 		echo "Job for $unit failed because the control process exited with error code." >&2
@@ -190,7 +205,7 @@ restart|start)
 	cat "$STUB/loaded/$unit.d"/*.conf 2>/dev/null | sed -n 's/^ExecStartPost=-\{0,1\}//p' |
 		while IFS= read -r cmd; do eval "$cmd" || true; done
 	if [ -e "$STUB/fail" ]; then
-		echo 'journal: handshake failed' >> "$STUB/journal"
+		echo "$id journal: handshake failed" >> "$STUB/journal"
 		exit 1
 	fi ;;
 disable)
@@ -249,7 +264,26 @@ for ip; do :; done
 grep -qx "$ip" "$STUB/pingable" 2>/dev/null || exit 1
 echo "64 bytes from $ip: icmp_seq=1 ttl=64 time=0.42 ms"
 `,
-	"journalctl": "#!/bin/sh\ntail -n 15 \"$STUB/journal\" 2>/dev/null\n",
+	// journalctl prints the journal's last -n lines; with
+	// _SYSTEMD_INVOCATION_ID=ID, only those systemctl wrote for that start.
+	// Lines a test writes without an id belong to no start of the unit
+	// that the test knows the id of.
+	"journalctl": `#!/bin/sh
+echo "journalctl $*" >> "$STUB/log"
+n=10 id=
+while [ $# -gt 0 ]; do
+	case $1 in
+	-n) n=$2; shift ;;
+	_SYSTEMD_INVOCATION_ID=*) id=${1#*=} ;;
+	esac
+	shift
+done
+if [ -n "$id" ]; then
+	sed -n "s/^$id //p" "$STUB/journal"
+else
+	sed 's/^[0-9a-f]\{32\} //' "$STUB/journal"
+fi 2>/dev/null | tail -n "$n"
+`,
 	// stub-wg-read FILE reads a config as wg setconf and syncconf do, and
 	// fails as they do on a line it can't read, quoting the value or the
 	// line. With $STUB/wg-refuses holding "key" or "line", it refuses the
