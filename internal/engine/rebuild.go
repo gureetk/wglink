@@ -100,12 +100,8 @@ func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, e
 			}
 		}
 	}
-	// Never save a file Load would refuse.
-	if err = s.State.Check(); err != nil {
-		err = fmt.Errorf("not saving %s: %w", state.FileName, err)
-	} else {
-		err = s.SaveState()
-	}
+	// SaveState never saves a file Load would refuse.
+	err = s.SaveState()
 	unlock()
 	if err != nil {
 		return nil, err

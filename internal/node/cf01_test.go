@@ -250,3 +250,66 @@ func readFile(dir, name string) string {
 	b, _ := os.ReadFile(filepath.Join(dir, name))
 	return string(b)
 }
+
+// statusWith is status output for wg-lab, up, whose dump has the given
+// interface public key and one peer with the given key, as status.sh
+// prints it once the private key and the preshared key are masked.
+func statusWith(ifaceKey, peerKey string) canned {
+	return canned("@now 1000\n@iface wg-lab up\n" +
+		"|(hidden)\t" + ifaceKey + "\t51820\toff\n" +
+		"|" + peerKey + "\t(set)\t192.168.1.20:51820\t10.99.0.2/32\t900\t5\t6\toff\n" +
+		"@end\n")
+}
+
+// TestStatusRejectsBadDumpKeys: Status reads the interface's and each
+// peer's public key from wg's dump, and "wglink status" prints them. The
+// dump comes from the node, so a broken or hostile node could put any text
+// there. Status must refuse a dump with a key that isn't a valid key, in
+// either place, and say which key without quoting it; "(none)", which wg
+// prints for an interface without a private key, is no key, not a bad one.
+func TestStatusRejectsBadDumpKeys(t *testing.T) {
+	// Controls: good keys, and an interface without a key.
+	for _, ifaceKey := range []string{keyA, "(none)"} {
+		s, err := Node{Runner: statusWith(ifaceKey, keyB)}.Status(ctx, []string{"wg-lab"}, nil)
+		if err != nil {
+			t.Fatalf("interface key %q: %v", ifaceKey, err)
+		}
+		i := s.Ifaces["wg-lab"]
+		want := ifaceKey
+		if ifaceKey == "(none)" {
+			want = ""
+		}
+		if i == nil || i.PublicKey != want || len(i.Peers) != 1 || i.Peers[0].PublicKey != keyB {
+			t.Fatalf("interface key %q: %+v", ifaceKey, i)
+		}
+	}
+	bad := map[string]string{
+		"not a key":     "not-a-key",
+		"non-canonical": nonCanonicalB,
+		"escape byte":   keyB[:20] + "\x1b" + keyB[21:],
+		"escape codes":  "\x1b[2J\x1b]0;owned\x07" + keyB,
+	}
+	for _, where := range []string{"interface", "peer"} {
+		for name, key := range bad {
+			t.Run(where+"/"+name, func(t *testing.T) {
+				ifaceKey, peerKey := keyA, keyB
+				if where == "interface" {
+					ifaceKey = key
+				} else {
+					peerKey = key
+				}
+				s, err := Node{Runner: statusWith(ifaceKey, peerKey)}.Status(ctx, []string{"wg-lab"}, nil)
+				if err == nil {
+					t.Fatalf("Status took a dump whose %s key is %q: %+v", where, key, s.Ifaces["wg-lab"])
+				}
+				msg := err.Error()
+				if !strings.Contains(msg, "wg-lab") || !strings.Contains(msg, where) {
+					t.Errorf("the error should name the interface and which key: %v", err)
+				}
+				if strings.Contains(msg, trace(key)) || strings.ContainsAny(msg, "\x1b\x07") {
+					t.Errorf("the error quotes the key: %q", msg)
+				}
+			})
+		}
+	}
+}
