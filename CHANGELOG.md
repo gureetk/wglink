@@ -644,6 +644,30 @@ Notable changes to wglink. The format follows
   no key file for the other also lost the key from its config. A key file
   damaged by hand is left alone the same way: `apply --node` used to stop
   at it with an error, and now goes on with the key the config has.
+- `export` delivers the config before it changes anything else. It used to
+  store the new preshared keys on the peers, record the export in the state
+  file and save a new public key in `wglink.yaml` first, and write the
+  config last; when that failed, as with `-o` naming a directory or a pipe
+  to a `qrencode` that isn't installed, the device's new private key was
+  lost and its peers had moved on to keys it never got. Now the config is
+  written first, under the inventory's lock, and nothing is stored or
+  recorded if that fails. `-o` naming a directory is refused before
+  anything is made.
+- A peer that couldn't store its new preshared key during `export` stopped
+  the export after the peers before it had stored theirs; the state file
+  didn't know those keys, and the next `apply` dropped the preshared key on
+  those peers. Now every peer it can reach stores its key, the export is
+  recorded with the keys the config has, the command fails naming the peer
+  that couldn't, and `plan` asks for the device to be exported again
+  ("preshared key changed on PEER").
+- `export --new-key` replaced the device's key pair, which all its networks
+  share, without a word about its other networks, and `plan` went on
+  calling their configs up to date, though they still had the old private
+  key, which their peers stopped taking at the next `apply`. `export` now
+  names those networks, and `plan` lists the device in each as needing an
+  export ("its key pair changed since this config was exported") until it
+  is exported there; `apply` no longer records the device's new public key
+  for a network whose config it hasn't been given.
 
 ### Added
 

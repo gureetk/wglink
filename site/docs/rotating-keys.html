@@ -79,7 +79,9 @@ next <code>plan</code> finds the configs and interfaces still on an old key, and
 <code>apply</code> finishes the job.</p>
 <p>A manual node's private key is only on the device, so it gets a new pair
 from <code>wglink export lab phone --new-key</code>. Load that config on the device,
-then run <code>wglink apply</code> so its peers take the new public key.</p>
+then run <code>wglink apply</code> so its peers take the new public key. If the device
+is in other networks too, export it for each of them and fill in the new
+private key: <code>plan</code> lists them until then.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="preshared-keys.html"><span>Previous</span>Preshared keys</a>

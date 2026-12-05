@@ -442,7 +442,7 @@ func TestExportRefusesKeyProblems(t *testing.T) {
 	l.apply(keyed, Options{})
 	keys := stateKeys(t, l.dir)["lab"]
 	before, _ := os.ReadFile(filepath.Join(l.dir, state.FileName))
-	ex, err := l.lyingSession(keyed, "nas", keys["pve1"]).Export(ctx, "lab", "phone")
+	ex, err := l.lyingSession(keyed, "nas", keys["pve1"]).Export(ctx, "lab", "phone", taken)
 	if err == nil || ex == nil || ex.Plan == nil || !slices.ContainsFunc(ex.Plan.Problems, namesAll("nas", "pve1", "same public key")) {
 		t.Fatalf("export: %v", err)
 	}
@@ -453,7 +453,7 @@ func TestExportRefusesKeyProblems(t *testing.T) {
 		t.Errorf("export changed the state file:\n%s", after)
 	}
 	// A device that has the same key as a member is refused too.
-	if _, err := l.lyingSession(keyed, "nas", phoneKey).Export(ctx, "lab", "phone"); err == nil {
+	if _, err := l.lyingSession(keyed, "nas", phoneKey).Export(ctx, "lab", "phone", taken); err == nil {
 		t.Error("export with nas reporting phone's key went ahead")
 	}
 }

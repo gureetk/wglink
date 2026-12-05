@@ -82,6 +82,15 @@ the public key. If the device already has a key, pass its public key with
 <code>--pubkey</code> instead. When the phone's config changes, for example because a
 member joined or moved, <code>wglink plan</code> says so and <code>wglink export</code> gives the
 new one.</p>
+<p><code>export</code> writes the config before it changes anything else: the peers'
+preshared keys, the state file and a new public key in <code>wglink.yaml</code> follow
+only once it is written. A config that can't be written, say because <code>-o</code>
+names a directory or the program reading the output isn't there, leaves
+everything as it was, so the export can just be run again.</p>
+<p>A device has one key pair for all its networks. When an export makes it a
+new one, its configs for its other networks need the new private key too:
+<code>export</code> names them, and <code>plan</code> lists each as needing an export until it is
+exported again.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="reaching-machines.html"><span>Previous</span>Reaching machines</a>

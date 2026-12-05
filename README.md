@@ -234,6 +234,17 @@ the public key. If the device already has a key, pass its public key with
 member joined or moved, `wglink plan` says so and `wglink export` gives the
 new one.
 
+`export` writes the config before it changes anything else: the peers'
+preshared keys, the state file and a new public key in `wglink.yaml` follow
+only once it is written. A config that can't be written, say because `-o`
+names a directory or the program reading the output isn't there, leaves
+everything as it was, so the export can just be run again.
+
+A device has one key pair for all its networks. When an export makes it a
+new one, its configs for its other networks need the new private key too:
+`export` names them, and `plan` lists each as needing an export until it is
+exported again.
+
 ## Hub and spoke
 
 By default every member of a network connects to every other. With a hub,
@@ -336,7 +347,9 @@ A key file that `wg` can't read, say after a hand edit, gets a new key when
 one keeps the key its config has and leaves the file alone, as above. A node
 never puts such a file into a config: it stops with an error that names the
 file, and `wglink rotate` replaces it. For a phone, each `wglink export` makes new keys: its peers store theirs,
-and the config carries the phone's.
+and the config carries the phone's. A peer that can't store its key once
+the config is written doesn't stop the others; `plan` then asks for the
+phone to be exported again, naming that peer.
 
 ## Rotating keys
 
@@ -356,7 +369,9 @@ next `plan` finds the configs and interfaces still on an old key, and
 
 A manual node's private key is only on the device, so it gets a new pair
 from `wglink export lab phone --new-key`. Load that config on the device,
-then run `wglink apply` so its peers take the new public key.
+then run `wglink apply` so its peers take the new public key. If the device
+is in other networks too, export it for each of them and fill in the new
+private key: `plan` lists them until then.
 
 ## Removing nodes and networks
 

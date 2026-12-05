@@ -945,6 +945,13 @@ func (s *Session) planManual(ctx context.Context, p *Plan, n *config.Network, mp
 		mp.Action, mp.Reasons = Export, []string{"no key yet: " + hint}
 	case sm == nil || sm.Applied == "":
 		mp.Action, mp.Reasons = Export, []string{"not exported yet: " + hint}
+	case sm.PubKey != "" && sm.PubKey != p.keys[n.Name][mp.Node]:
+		// The device has one key pair for all its networks, and an export
+		// for another network gave it a new one. The config this network
+		// gave it still has the old private key, which its peers stop
+		// taking once they are applied. The config's text doesn't show
+		// it: the device's own key isn't in there.
+		mp.Action, mp.Reasons = Export, []string{fmt.Sprintf("its key pair changed since this config was exported: run \"wglink export %s %s\", fill in the private key from the export that made the new pair, and load it there", n.Name, mp.Node)}
 	case sm.Applied != wgconf.Hash(ExportText(s.desired(ctx, p, n, mp.Node), mp.Node)):
 		mp.Action, mp.Reasons = Export, []string{"its config changed: " + hint}
 	default:

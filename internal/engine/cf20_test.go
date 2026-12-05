@@ -319,7 +319,7 @@ func TestRenameWithManualNode(t *testing.T) {
 	l := newLab(t, "pve1", "nas", "pi")
 	keyed := withPhone(phoneKey, "pve1, nas, phone")
 	l.apply(keyed, Options{})
-	if _, err := l.session(keyed).Export(ctx, "lab", "phone"); err != nil {
+	if _, err := l.session(keyed).Export(ctx, "lab", "phone", taken); err != nil {
 		t.Fatal(err)
 	}
 	l.apply(keyed, Options{})
@@ -334,7 +334,7 @@ func TestRenameWithManualNode(t *testing.T) {
 		t.Errorf("phone = %+v\n%s", phone, render(p))
 	}
 	l.apply(renamed, Options{})
-	ex, err := l.session(renamed).Export(ctx, "lab", "phone")
+	ex, err := l.session(renamed).Export(ctx, "lab", "phone", taken)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -80,7 +80,7 @@ func TestPSKWithoutSha256sumManualPeer(t *testing.T) {
 	l := newLab(t, "pve1", "nas")
 	yaml := strings.Replace(withPhone(phoneKey, "pve1, nas, phone"), "lab: {", "lab: {psk: true, ", 1)
 	l.apply(yaml, Options{})
-	if _, err := l.session(yaml).Export(ctx, "lab", "phone"); err != nil {
+	if _, err := l.session(yaml).Export(ctx, "lab", "phone", taken); err != nil {
 		t.Fatal(err)
 	}
 	l.apply(yaml, Options{})

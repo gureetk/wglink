@@ -14,7 +14,7 @@ func TestRebuild(t *testing.T) {
 	l := newLab(t, "pve1", "nas", "pi")
 	yaml := withPhone(phoneKey, "pve1, nas, phone, pi") + "  home: {members: [nas, pi], subnet: 10.50.0.0/24, port: 51900}\n"
 	l.apply(yaml, Options{})
-	if _, err := l.session(yaml).Export(ctx, "lab", "phone"); err != nil {
+	if _, err := l.session(yaml).Export(ctx, "lab", "phone", taken); err != nil {
 		t.Fatal(err)
 	}
 	l.apply(yaml, Options{})

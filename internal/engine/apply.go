@@ -146,9 +146,14 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 				continue
 			}
 			if s.manual(mp.Node) {
-				// Nothing to write; export records what the device was given.
+				// Nothing to write; export records what the device was given,
+				// including the public key of the pair the config was made
+				// for, which plan compares with wglink.yaml's (planManual).
 				sm := sn.Member(mp.Node)
-				sm.IP, sm.PubKey = mp.Addr, p.keys[np.Name][mp.Node]
+				sm.IP = mp.Addr
+				if sm.Applied == "" {
+					sm.PubKey = p.keys[np.Name][mp.Node]
+				}
 				continue
 			}
 			want := s.desired(ctx, p, n, mp.Node)

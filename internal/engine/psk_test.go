@@ -128,7 +128,7 @@ func TestPresharedKeysForManualNode(t *testing.T) {
 		t.Errorf("pve1 has a preshared key for phone before its export:\n%s", c)
 	}
 
-	ex, err := l.session(yaml).Export(ctx, "lab", "phone")
+	ex, err := l.session(yaml).Export(ctx, "lab", "phone", taken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestPresharedKeysForManualNode(t *testing.T) {
 
 	// Peers it can't reach get no key.
 	l.fakes["nas"].Fail("ssh: connect to host nas: No route to host")
-	ex, err = l.session(yaml).Export(ctx, "lab", "phone")
+	ex, err = l.session(yaml).Export(ctx, "lab", "phone", taken)
 	if err != nil {
 		t.Fatal(err)
 	}

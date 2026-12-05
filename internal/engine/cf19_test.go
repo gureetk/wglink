@@ -121,7 +121,7 @@ func TestExportRecordsTheIPv6SubnetItGave(t *testing.T) {
 	l := newLab(t, "pve1", "nas", "pi")
 	inv := strings.Replace(base, "networks:\n", "  phone: {manual: {pubkey: '"+phoneKey+"'}, endpoint: none}\nnetworks:\n", 1) +
 		"  road: {ipv6: auto, members: [nas, phone]}\n"
-	ex, err := l.session(inv).Export(ctx, "road", "phone")
+	ex, err := l.session(inv).Export(ctx, "road", "phone", taken)
 	if err != nil {
 		t.Fatal(err)
 	}
