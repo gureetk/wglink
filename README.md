@@ -469,8 +469,13 @@ interface wglink set up there. `plan` reports a problem otherwise, and
 - A member already runs a WireGuard interface of that name without a config
   from wglink, as one set up by systemd-networkd, NetworkManager or
   `wg-quick up` with a config elsewhere does. `--adopt` replaces it: wglink
-  takes it down and starts its own in its place. Or give the network another
-  name with `wglink net set NETWORK --iface NAME`.
+  takes it down and starts its own in its place. That can't be undone:
+  wglink has no config to start the earlier interface from, so if the
+  change cuts wglink off, the node's timer (see "How it works") takes
+  wglink's interface down and the earlier one stays down too. `plan` warns
+  of this. Don't replace the interface that your SSH connection to the node
+  runs through. Or give the network another name with
+  `wglink net set NETWORK --iface NAME`.
 - The name is that of a link that isn't a WireGuard interface, such as
   `eth0`, `tun0` or a bridge. wglink never changes such a link, with or
   without `--adopt`: give the network another name.
@@ -672,7 +677,12 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
 
    The timer puts back what was there before the change: the config, the
    interface up or down, its unit enabled or not, and a hub's drop-in. An
-   interface the change created is taken down and its config deleted. Until
+   interface the change created is taken down and its config deleted. One
+   thing it can't put back: a running interface without a config in
+   `/etc/wireguard` that `--adopt` replaced. The timer takes wglink's
+   interface down, and the earlier one doesn't come back. `plan` warns
+   before such a change, and `apply` says what the timer does when it can't
+   confirm one. Until
    a change is confirmed, the node keeps what going back takes, including
    the preshared key files the new config stopped using. While a change
    waits, `plan` says so, and plans to write that member again even if its

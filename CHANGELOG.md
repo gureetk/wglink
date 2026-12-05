@@ -372,6 +372,16 @@ Notable changes to wglink. The format follows
     didn't load, or the node reported another config than it was sent, the
     error said nothing of the timer. It now says that the node undoes the
     change, and within what time.
+  - When a change couldn't be confirmed, `apply` said that the node "puts
+    the previous config back", whatever the change was. For an interface
+    the change set up there is none: the timer takes the interface down
+    and deletes its config, and `apply` now says so. That is also all the
+    timer can do after `--adopt` replaced a WireGuard interface that ran
+    without a config in `/etc/wireguard`: the earlier interface doesn't
+    come back, since wglink has no config to start it from. What the timer
+    does there hasn't changed; `apply`'s error now says it, `plan` warns
+    before such a change on a node that sets a timer, and the README no
+    longer says that the timer puts back whatever was there.
   - systemd starts a unit at most 5 times in 10 seconds by default, and a
     restart past that stops the unit and leaves it stopped. Changes that
     each restart an interface, and the timer's restart on top of them,

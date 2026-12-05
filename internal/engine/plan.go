@@ -301,7 +301,8 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 }
 
 // checkRevert warns about SSH nodes that will change but can't undo a
-// change that cuts wglink off from them.
+// change that cuts wglink off from them, and about the one change that a
+// node's timer can't undo.
 func (s *Session) checkRevert(p *Plan) {
 	if p.opts.NoRevert {
 		return
@@ -313,7 +314,19 @@ func (s *Session) checkRevert(p *Plan) {
 			case Keep, Skip, Export:
 				continue
 			}
-			if _, confirm := s.confirmer(mp.Node); !confirm || warned[mp.Node] || s.canRevert(p, mp.Node) {
+			if _, confirm := s.confirmer(mp.Node); !confirm {
+				continue
+			}
+			if s.canRevert(p, mp.Node) {
+				// Said with and without --adopt: it is what --adopt means
+				// here, and the plan is where its user decides.
+				if replacesRunning(p.facts[mp.Node].Ifaces[np.Iface]) {
+					p.warn("%s: --adopt replaces the %s that is running there, and that can't be undone: if the change cuts wglink off from %s, its timer takes wglink's %s down again, and the one that ran before doesn't come back, since wglink has no config to start it from",
+						mp.Node, np.Iface, mp.Node, np.Iface)
+				}
+				continue
+			}
+			if warned[mp.Node] {
 				continue
 			}
 			warned[mp.Node] = true
