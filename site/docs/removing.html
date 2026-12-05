@@ -68,8 +68,8 @@
 <main class="article">
 <h1>Removing nodes and networks</h1>
 <p><code>apply</code> also takes away what <code>wglink.yaml</code> no longer has. On each node it
-stops the interfaces that wglink wrote and that aren't wanted any more, and
-deletes their configs and keys, and a hub's drop-in:</p>
+stops the interfaces that this inventory set up and that aren't wanted any
+more, and deletes their configs and keys, and a hub's drop-in:</p>
 <pre><code class="language-sh">wglink net leave lab pi    # pi loses wg-lab, and the others drop it as a peer
 wglink net rm road         # every member loses wg-road
 wglink apply
@@ -81,6 +81,27 @@ wglink never removes a config it didn't write, and takes down only WireGuard
 interfaces: where the name of a config it wrote is that of some other kind
 of link on the node, it deletes its own files and leaves the link, and both
 <code>plan</code> and <code>apply</code> say so.</p>
+<p>&quot;This inventory&quot; means what <code>wglink.state.json</code> records: wglink removes an
+interface only if the state file has the node as a member of the
+interface's network. The marker in a config says that wglink wrote it and
+for which network, but not from which inventory, and a node can be in more
+than one (see &quot;More than one inventory on a node&quot;). An interface with the
+marker that the state file doesn't record is left alone, and <code>plan</code> lists
+it in a warning:</p>
+<pre><code>warnings
+  pve1: wg-road there has wglink's marker, for a network named road, but this
+  inventory's state file doesn't record it, so wglink leaves it alone; it may
+  be another inventory's. If it is a leftover of this one, &quot;wglink apply
+  --node pve1 --prune wg-road&quot; removes it
+</code></pre>
+<p>Such leftovers are what remains of a network that was deleted from
+<code>wglink.yaml</code> while the state file was lost. <code>--prune IFACE</code> on <code>plan</code> and
+<code>apply</code> removes the interface of that name, with its config and its keys,
+on every node the plan asks where it has the marker and isn't recorded;
+<code>--node</code> narrows that to some nodes, and the plan lists each removal before
+anything happens. The flag can be repeated. wglink asks only nodes that are
+members of a network being planned, so a leftover on a node that is in no
+network any more isn't seen: delete it there by hand.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="rotating-keys.html"><span>Previous</span>Rotating keys</a>

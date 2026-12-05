@@ -207,12 +207,25 @@ name with <code>wglink net set NETWORK --iface NAME</code>.</li>
 <li>The name is that of a link that isn't a WireGuard interface, such as
 <code>eth0</code>, <code>tun0</code> or a bridge. wglink never changes such a link, with or
 without <code>--adopt</code>: give the network another name.</li>
+<li>A member has a config of that name with wglink's marker that this
+inventory's state file doesn't record. It can be another inventory's,
+also for a network of the same name. Or it is this one's own: after the
+state file was lost, or on a node that was taken out of <code>wglink.yaml</code>
+with its interface still on it and added again. If it is this one's,
+<code>wglink state rebuild</code> records it again. <code>--adopt</code> takes it over: the
+plan line starts with &quot;take over a config this inventory has no record
+of&quot;, and whoever else manages that interface will find it changed. Or
+give the network another name.</li>
 </ul>
 <p>What wglink picks is recorded in <code>wglink.state.json</code> next to the inventory, so
 addresses don't move when you add members later. The state file holds public
 keys, addresses and hashes, and no secrets. Keep both files together, for
-example in a private git repository. If the state file is lost,
-<code>wglink state rebuild</code> recovers it from the configs on the nodes. A member it
+example in a private git repository. The state file is also what tells
+wglink which interfaces on a node are this inventory's: without it, <code>plan</code>
+stops at every config it would otherwise change, and says so. If the state
+file is lost, <code>wglink state rebuild</code> recovers it from the configs on the
+nodes, for the networks <code>wglink.yaml</code> has; what is left of a network deleted
+in the meantime takes <code>--prune</code> (see &quot;Removing nodes and networks&quot;). A member it
 can't read, such as an unreachable one, is taken from its peers' configs, and
 its public key only if every peer that names it gives the same valid key and
 no other member has it. Otherwise rebuild records no key for it and says which
@@ -233,6 +246,25 @@ address when it reads the file, and <code>plan</code> warns about it, naming the
 network and the member; the member gets a new address in the subnet at the
 next <code>apply</code>. wglink no longer writes such addresses itself, but older
 versions did.</p>
+<h3 id="more-than-one-inventory-on-a-node">More than one inventory on a node</h3>
+<p>A machine can be a node in two inventories: two directories, each with its
+own <code>wglink.yaml</code> and <code>wglink.state.json</code>, such as yours and a colleague's.
+Each inventory changes and removes only what its own state file records on
+that machine:</p>
+<ul>
+<li>The other inventory's interfaces are listed in a warning and left alone.
+Their addresses, routes and listen ports count as in use, like anything
+else on the machine, so a new network here gets a subnet and a port that
+are free there.</li>
+<li>A network here with the name of the other inventory's interface, which is
+what two networks with the same name get by default, is a plan problem on
+that machine: give one of them another name with
+<code>wglink net set NETWORK --iface NAME</code>.</li>
+<li><code>--adopt</code> and <code>--prune</code> are the two ways to change what another inventory
+set up, and both say what they will do in the plan. The other inventory's
+next <code>plan</code> then shows the difference: an adopted interface as edited, or
+as one it has no record of, and a pruned one as missing, to be made again.</li>
+</ul>
 <h3 id="renaming-an-interface">Renaming an interface</h3>
 <p>Run <code>wglink net set NETWORK --iface NEWNAME</code>, or change the network's
 <code>iface</code> in <code>wglink.yaml</code>, and apply. On each member, <code>apply</code> removes the old
@@ -241,7 +273,12 @@ new one with a new key; the plan lists both. Members keep their addresses,
 and the network keeps its subnets and port. Because the keys are new, a
 manual node in the network needs a new export; the plan says so. If the
 <code>apply</code> stops partway, run it again: a member whose old interface is gone
-gets the new one at the same address.</p>
+gets the new one at the same address. A member that an <code>apply --node</code> left
+out keeps the old interface until an apply reaches it. The state file has
+the new name by then, and wglink knows the old interface as its own by the
+public key it records for that member; if that key is gone from the state
+file or from the member, the old interface is listed in a warning, and
+<code>--prune</code> removes it.</p>
 <p>Older versions took any name <code>wg-quick</code> takes. wglink now refuses an <code>iface</code>
 with a dot, <code>+</code> or <code>=</code>, one that starts with <code>-</code> or <code>_</code>, and <code>all</code>, <code>default</code>
 and <code>interfaces</code>: <code>wg</code>, systemd or wglink's own file names read these as

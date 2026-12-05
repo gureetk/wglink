@@ -137,6 +137,22 @@ Notable changes to wglink. The format follows
 
 ### Changed
 
+- `apply` removes an interface only if this inventory's `wglink.state.json`
+  records it: the node as a member of the interface's network. Before, the
+  marker in the config was enough. So what is left of a network that was
+  deleted from `wglink.yaml` while the state file was lost is no longer
+  removed by itself: `plan` lists it in a warning, and `--prune IFACE`
+  removes it.
+- A config with wglink's marker that the state file doesn't record is a plan
+  problem where a network of this inventory wants that interface name on
+  the node. That is what `plan` now says for every member after the state
+  file was lost, instead of planning from scratch, and for a node that was
+  taken out of `wglink.yaml` with its interface still on it and added
+  again: run `wglink state rebuild`, which records what the nodes have, or
+  pass `--adopt`, which also writes each config again.
+- `apply` saves the state file before it writes a member's config, not only
+  after, so a write that fails with the file already in place leaves a
+  config the state file records.
 - An interface of wglink's whose config was deleted from `/etc/wireguard`
   while it kept running now needs `--adopt` to be written again, since
   nothing on the node says any more that it is wglink's; one that is down is
@@ -178,6 +194,33 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- One inventory no longer removes or rewrites what another inventory set up
+  on a node they share. wglink's marker names a network, not an inventory,
+  and wglink went by the marker alone:
+  - Every config with the marker on a node, for a network that
+    `wglink.yaml` didn't have, was planned for removal, as
+    "network removed from wglink.yaml". With the node in network `lab` of
+    one inventory and `home` of another, `apply --yes` in the second deleted
+    the first one's `wg-lab` and its private key there, and the first one's
+    next `apply` deleted `wg-home` in turn. Removals now come only from the
+    inventory's own state file.
+  - Where both inventories called their network the same, or gave two
+    networks the same interface name, the second one's `apply` rewrote the
+    first one's interface with its own peers, with no warning. That is now
+    a plan problem naming the node and the config; `--adopt` takes the
+    interface over, and the plan then says so.
+  - Addresses, routes and listen ports of every interface with the marker
+    were left out when picking subnets and ports, so a second inventory
+    gave its network the subnet, and with kernel WireGuard the port, that
+    the first one's interface already had on the shared node. Only this
+    inventory's own interfaces are left out now. An inventory that already
+    has such a clash gets a plan problem that names the subnet or port.
+
+  An interface with the marker that the state file doesn't record is listed
+  in a warning on every plan, with the command that removes it if it is a
+  leftover. After a rename that `apply --node` carried to only some
+  members, the others' old interfaces are still found: by the public key
+  the state file records for each member.
 - wglink no longer takes over or deletes what it didn't set up on a node.
   The marker protected config files only:
   - A WireGuard interface that ran without a config in `/etc/wireguard`, as
@@ -265,6 +308,12 @@ Notable changes to wglink. The format follows
 
 ### Added
 
+- `plan --prune IFACE` and `apply --prune IFACE` remove the interface of
+  that name on the nodes where its config has wglink's marker but isn't in
+  this inventory's state file, such as a leftover after the state file was
+  lost. The flag can be repeated, and `--node` limits where it applies. It
+  can remove another inventory's interface, so the plan lists each removal
+  with its reason before anything happens.
 - Full docs on the website: every part of the README on its own page, and a
   reference of every command with the help it prints. The pages are made
   from the README and `wglink --help` by `scripts/docgen`, and CI fails if

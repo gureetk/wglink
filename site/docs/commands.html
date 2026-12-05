@@ -445,6 +445,11 @@ that are no longer wanted, create missing keys on their own nodes, and write
 configs one node at a time. It stops at the first failure; running it again
 picks up where it stopped.
 
+Only interfaces that wglink.state.json records are removed. Others that have
+wglink&#39;s marker, such as another inventory&#39;s on a node you share, or what a
+deleted network left behind after the state file was lost, are listed as
+warnings and left alone; --prune IFACE removes the one of that name.
+
 Each change to an SSH node is confirmed over a new SSH connection. If that
 fails, for example because the change cut off the route wglink uses, the
 node puts its previous config back after a minute. This needs systemd on the
@@ -454,12 +459,13 @@ Usage:
   wglink apply [flags]
 
 Flags:
-      --adopt          replace configs wglink didn&#39;t write, and running interfaces it didn&#39;t set up
-  -h, --help           help for apply
-      --net strings    only these networks (repeatable)
-      --no-revert      don&#39;t have SSH nodes undo a change that wglink can&#39;t confirm
-      --node strings   only change these nodes (repeatable)
-  -y, --yes            don&#39;t ask for confirmation
+      --adopt           replace configs wglink didn&#39;t write or this inventory has no record of, and running interfaces it didn&#39;t set up
+  -h, --help            help for apply
+      --net strings     only these networks (repeatable)
+      --no-revert       don&#39;t have SSH nodes undo a change that wglink can&#39;t confirm
+      --node strings    only change these nodes (repeatable)
+      --prune strings   also remove these interfaces where they have wglink&#39;s marker but aren&#39;t in this inventory&#39;s state file; they may be another inventory&#39;s (repeatable)
+  -y, --yes             don&#39;t ask for confirmation
 
 Global Flags:
       --dir string   directory holding wglink.yaml (default: $WGLINK_DIR, then ., then ~/.config/wglink)
@@ -504,11 +510,12 @@ Usage:
   wglink plan [flags]
 
 Flags:
-      --adopt          replace configs wglink didn&#39;t write, and running interfaces it didn&#39;t set up
-      --exit-code      exit with status 2 when there are changes
-  -h, --help           help for plan
-      --net strings    only these networks (repeatable)
-      --node strings   only change these nodes (repeatable)
+      --adopt           replace configs wglink didn&#39;t write or this inventory has no record of, and running interfaces it didn&#39;t set up
+      --exit-code       exit with status 2 when there are changes
+  -h, --help            help for plan
+      --net strings     only these networks (repeatable)
+      --node strings    only change these nodes (repeatable)
+      --prune strings   also remove these interfaces where they have wglink&#39;s marker but aren&#39;t in this inventory&#39;s state file; they may be another inventory&#39;s (repeatable)
 
 Global Flags:
       --dir string   directory holding wglink.yaml (default: $WGLINK_DIR, then ., then ~/.config/wglink)

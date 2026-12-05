@@ -59,10 +59,10 @@ All 3 links are ok.
   machines it manages. They need only `wireguard-tools`, and nothing of
   wglink's stays running on them.
 - **Careful by default.** wglink won't overwrite configs it didn't write or
-  take over interfaces it didn't set up, keeps a backup of every config it
-  replaces, and lets only one `apply` run at a time per inventory. A change
-  that cuts wglink off from an SSH node is undone by the node itself a
-  minute later.
+  take over interfaces it didn't set up, removes only what its own state
+  file records, keeps a backup of every config it replaces, and lets only
+  one `apply` run at a time per inventory. A change that cuts wglink off
+  from an SSH node is undone by the node itself a minute later.
 
 ## Install
 
@@ -348,8 +348,8 @@ then run `wglink apply` so its peers take the new public key.
 ## Removing nodes and networks
 
 `apply` also takes away what `wglink.yaml` no longer has. On each node it
-stops the interfaces that wglink wrote and that aren't wanted any more, and
-deletes their configs and keys, and a hub's drop-in:
+stops the interfaces that this inventory set up and that aren't wanted any
+more, and deletes their configs and keys, and a hub's drop-in:
 
 ```sh
 wglink net leave lab pi    # pi loses wg-lab, and the others drop it as a peer
@@ -364,6 +364,31 @@ wglink never removes a config it didn't write, and takes down only WireGuard
 interfaces: where the name of a config it wrote is that of some other kind
 of link on the node, it deletes its own files and leaves the link, and both
 `plan` and `apply` say so.
+
+"This inventory" means what `wglink.state.json` records: wglink removes an
+interface only if the state file has the node as a member of the
+interface's network. The marker in a config says that wglink wrote it and
+for which network, but not from which inventory, and a node can be in more
+than one (see "More than one inventory on a node"). An interface with the
+marker that the state file doesn't record is left alone, and `plan` lists
+it in a warning:
+
+```
+warnings
+  pve1: wg-road there has wglink's marker, for a network named road, but this
+  inventory's state file doesn't record it, so wglink leaves it alone; it may
+  be another inventory's. If it is a leftover of this one, "wglink apply
+  --node pve1 --prune wg-road" removes it
+```
+
+Such leftovers are what remains of a network that was deleted from
+`wglink.yaml` while the state file was lost. `--prune IFACE` on `plan` and
+`apply` removes the interface of that name, with its config and its keys,
+on every node the plan asks where it has the marker and isn't recorded;
+`--node` narrows that to some nodes, and the plan lists each removal before
+anything happens. The flag can be repeated. wglink asks only nodes that are
+members of a network being planned, so a leftover on a node that is in no
+network any more isn't seen: delete it there by hand.
 
 ## The inventory
 
@@ -449,12 +474,25 @@ interface wglink set up there. `plan` reports a problem otherwise, and
 - The name is that of a link that isn't a WireGuard interface, such as
   `eth0`, `tun0` or a bridge. wglink never changes such a link, with or
   without `--adopt`: give the network another name.
+- A member has a config of that name with wglink's marker that this
+  inventory's state file doesn't record. It can be another inventory's,
+  also for a network of the same name. Or it is this one's own: after the
+  state file was lost, or on a node that was taken out of `wglink.yaml`
+  with its interface still on it and added again. If it is this one's,
+  `wglink state rebuild` records it again. `--adopt` takes it over: the
+  plan line starts with "take over a config this inventory has no record
+  of", and whoever else manages that interface will find it changed. Or
+  give the network another name.
 
 What wglink picks is recorded in `wglink.state.json` next to the inventory, so
 addresses don't move when you add members later. The state file holds public
 keys, addresses and hashes, and no secrets. Keep both files together, for
-example in a private git repository. If the state file is lost,
-`wglink state rebuild` recovers it from the configs on the nodes. A member it
+example in a private git repository. The state file is also what tells
+wglink which interfaces on a node are this inventory's: without it, `plan`
+stops at every config it would otherwise change, and says so. If the state
+file is lost, `wglink state rebuild` recovers it from the configs on the
+nodes, for the networks `wglink.yaml` has; what is left of a network deleted
+in the meantime takes `--prune` (see "Removing nodes and networks"). A member it
 can't read, such as an unreachable one, is taken from its peers' configs, and
 its public key only if every peer that names it gives the same valid key and
 no other member has it. Otherwise rebuild records no key for it and says which
@@ -478,6 +516,26 @@ network and the member; the member gets a new address in the subnet at the
 next `apply`. wglink no longer writes such addresses itself, but older
 versions did.
 
+### More than one inventory on a node
+
+A machine can be a node in two inventories: two directories, each with its
+own `wglink.yaml` and `wglink.state.json`, such as yours and a colleague's.
+Each inventory changes and removes only what its own state file records on
+that machine:
+
+- The other inventory's interfaces are listed in a warning and left alone.
+  Their addresses, routes and listen ports count as in use, like anything
+  else on the machine, so a new network here gets a subnet and a port that
+  are free there.
+- A network here with the name of the other inventory's interface, which is
+  what two networks with the same name get by default, is a plan problem on
+  that machine: give one of them another name with
+  `wglink net set NETWORK --iface NAME`.
+- `--adopt` and `--prune` are the two ways to change what another inventory
+  set up, and both say what they will do in the plan. The other inventory's
+  next `plan` then shows the difference: an adopted interface as edited, or
+  as one it has no record of, and a pruned one as missing, to be made again.
+
 ### Renaming an interface
 
 Run `wglink net set NETWORK --iface NEWNAME`, or change the network's
@@ -487,7 +545,12 @@ new one with a new key; the plan lists both. Members keep their addresses,
 and the network keeps its subnets and port. Because the keys are new, a
 manual node in the network needs a new export; the plan says so. If the
 `apply` stops partway, run it again: a member whose old interface is gone
-gets the new one at the same address.
+gets the new one at the same address. A member that an `apply --node` left
+out keeps the old interface until an apply reaches it. The state file has
+the new name by then, and wglink knows the old interface as its own by the
+public key it records for that member; if that key is gone from the state
+file or from the member, the old interface is listed in a warning, and
+`--prune` removes it.
 
 Older versions took any name `wg-quick` takes. wglink now refuses an `iface`
 with a dot, `+` or `=`, one that starts with `-` or `_`, and `all`, `default`
@@ -700,12 +763,17 @@ can't hold wglink up.
   interface that runs without a config from wglink, unless you pass
   `--adopt`; `plan` reports either as a problem, and the node's scripts
   refuse again before they change anything. It never removes anything for a
-  name without a config it wrote. And whatever the files say, it takes down,
-  deletes or loads a config into a link only if `wg` lists it as a WireGuard
-  interface: an `iface` that is the name of another link on a member, such
-  as `eth0`, is a plan problem that `--adopt` doesn't lift. If `wg` can't
-  list its interfaces on a node, wglink changes no running interface there.
-  It keeps the previous file as `IFACE.conf.prev`.
+  name without a config it wrote. The marker doesn't say which inventory
+  wrote a config, so that takes the state file as well: wglink changes a
+  config with the marker only if its state file records it, or with
+  `--adopt`, and removes one only if its state file records it, or with
+  `--prune` and the interface's name. What another inventory set up on a
+  shared node is listed and otherwise left alone. And whatever the files
+  say, it takes down, deletes or loads a config into a link only if `wg`
+  lists it as a WireGuard interface: an `iface` that is the name of another
+  link on a member, such as `eth0`, is a plan problem that `--adopt` doesn't
+  lift. If `wg` can't list its interfaces on a node, wglink changes no
+  running interface there. It keeps the previous file as `IFACE.conf.prev`.
 
 ## Compared with other tools
 

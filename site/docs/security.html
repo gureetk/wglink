@@ -151,12 +151,17 @@ there has the marker. It won't replace a config without the marker, or an
 interface that runs without a config from wglink, unless you pass
 <code>--adopt</code>; <code>plan</code> reports either as a problem, and the node's scripts
 refuse again before they change anything. It never removes anything for a
-name without a config it wrote. And whatever the files say, it takes down,
-deletes or loads a config into a link only if <code>wg</code> lists it as a WireGuard
-interface: an <code>iface</code> that is the name of another link on a member, such
-as <code>eth0</code>, is a plan problem that <code>--adopt</code> doesn't lift. If <code>wg</code> can't
-list its interfaces on a node, wglink changes no running interface there.
-It keeps the previous file as <code>IFACE.conf.prev</code>.</li>
+name without a config it wrote. The marker doesn't say which inventory
+wrote a config, so that takes the state file as well: wglink changes a
+config with the marker only if its state file records it, or with
+<code>--adopt</code>, and removes one only if its state file records it, or with
+<code>--prune</code> and the interface's name. What another inventory set up on a
+shared node is listed and otherwise left alone. And whatever the files
+say, it takes down, deletes or loads a config into a link only if <code>wg</code>
+lists it as a WireGuard interface: an <code>iface</code> that is the name of another
+link on a member, such as <code>eth0</code>, is a plan problem that <code>--adopt</code> doesn't
+lift. If <code>wg</code> can't list its interfaces on a node, wglink changes no
+running interface there. It keeps the previous file as <code>IFACE.conf.prev</code>.</li>
 </ul>
 
 <nav class="pager" aria-label="Previous and next pages">

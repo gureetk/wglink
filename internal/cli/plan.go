@@ -34,9 +34,16 @@ func (a *app) session() (*engine.Session, error) {
 	return engine.Open(dir)
 }
 
+// adoptHelp and pruneHelp describe --adopt and --prune for plan and apply.
+const (
+	adoptHelp = "replace configs wglink didn't write or this inventory has no record of, and running interfaces it didn't set up"
+	pruneHelp = "also remove these interfaces where they have wglink's marker but aren't in this inventory's state file; they may be another inventory's (repeatable)"
+)
+
 func (a *app) newPlanCmd() *cobra.Command {
 	var sc scope
 	var adopt, exitOnChange bool
+	var prune []string
 	cmd := &cobra.Command{
 		Use:   "plan",
 		Short: "Show what apply would change",
@@ -49,7 +56,7 @@ Nothing is changed. Problems listed under "problems" stop apply until fixed.`,
 			if err != nil {
 				return err
 			}
-			p, err := s.Plan(cmd.Context(), engine.Options{Networks: sc.nets, Nodes: sc.nodes, Adopt: adopt})
+			p, err := s.Plan(cmd.Context(), engine.Options{Networks: sc.nets, Nodes: sc.nodes, Adopt: adopt, Prune: prune})
 			if err != nil {
 				return err
 			}
@@ -68,7 +75,8 @@ Nothing is changed. Problems listed under "problems" stop apply until fixed.`,
 		},
 	}
 	sc.add(cmd)
-	cmd.Flags().BoolVar(&adopt, "adopt", false, "replace configs wglink didn't write, and running interfaces it didn't set up")
+	cmd.Flags().BoolVar(&adopt, "adopt", false, adoptHelp)
+	cmd.Flags().StringSliceVar(&prune, "prune", nil, pruneHelp)
 	cmd.Flags().BoolVar(&exitOnChange, "exit-code", false, "exit with status 2 when there are changes")
 	return cmd
 }
@@ -76,6 +84,7 @@ Nothing is changed. Problems listed under "problems" stop apply until fixed.`,
 func (a *app) newApplyCmd() *cobra.Command {
 	var sc scope
 	var adopt, yes, noRevert bool
+	var prune []string
 	cmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Make the nodes match wglink.yaml",
@@ -84,6 +93,11 @@ that are no longer wanted, create missing keys on their own nodes, and write
 configs one node at a time. It stops at the first failure; running it again
 picks up where it stopped.
 
+Only interfaces that wglink.state.json records are removed. Others that have
+wglink's marker, such as another inventory's on a node you share, or what a
+deleted network left behind after the state file was lost, are listed as
+warnings and left alone; --prune IFACE removes the one of that name.
+
 Each change to an SSH node is confirmed over a new SSH connection. If that
 fails, for example because the change cut off the route wglink uses, the
 node puts its previous config back after a minute. This needs systemd on the
@@ -91,11 +105,12 @@ node; --no-revert turns it off.`,
 		GroupID: "run",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.apply(cmd, engine.Options{Networks: sc.nets, Nodes: sc.nodes, Adopt: adopt, NoRevert: noRevert}, yes)
+			return a.apply(cmd, engine.Options{Networks: sc.nets, Nodes: sc.nodes, Adopt: adopt, Prune: prune, NoRevert: noRevert}, yes)
 		},
 	}
 	sc.add(cmd)
-	cmd.Flags().BoolVar(&adopt, "adopt", false, "replace configs wglink didn't write, and running interfaces it didn't set up")
+	cmd.Flags().BoolVar(&adopt, "adopt", false, adoptHelp)
+	cmd.Flags().StringSliceVar(&prune, "prune", nil, pruneHelp)
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation")
 	cmd.Flags().BoolVar(&noRevert, "no-revert", false, "don't have SSH nodes undo a change that wglink can't confirm")
 	return cmd
