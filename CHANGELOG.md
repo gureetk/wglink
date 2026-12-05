@@ -183,6 +183,17 @@ Notable changes to wglink. The format follows
   README.
 - A build for a system without file locks (Windows) says once, on standard
   error, that it can't lock the inventory.
+- `state rebuild` shows what it found before it saves, and asks first if it
+  couldn't reach a node or couldn't read the state file; `--yes` saves
+  without asking, and without a terminal the command stops unless `--yes`
+  is given. Its output lists each unreachable node with the reason, and
+  says "the state file" for a member that kept its record.
+- `state rebuild` keeps the file it replaces as
+  `wglink.state.json.TIME.bak`, with the time in UTC, such as
+  `wglink.state.json.20261205T143012Z.bak`, and no longer as
+  `wglink.state.json.bak`. It keeps none if the new file says the same.
+- The error for a state file wglink can't read now says to correct it or
+  run `wglink state rebuild`, without moving the file aside first.
 - `apply` removes an interface only if this inventory's `wglink.state.json`
   records it: the node as a member of the interface's network. Before, the
   marker in the config was enough. So what is left of a network that was
@@ -506,6 +517,47 @@ Notable changes to wglink. The format follows
   nothing, `apply` stops and drops the record it had just made of the
   member, and the next `plan` shows the config as one this inventory has
   no record of.
+- `state rebuild` replaced the state file with what the nodes said at that
+  moment, so one run with a node down, or with one edited config, could
+  lose what the file was there to keep. It now merges, member by member
+  (see "The inventory" in the README):
+  - A member whose node couldn't be reached, or has no usable config, keeps
+    the address, key and config hash the state file records for it. Before,
+    it was taken from its peers' configs, or dropped. A network none of
+    whose members could be read keeps its whole record. Before, rebuild
+    printed "not set up on any member" and deleted the network from the
+    state file, so the next `apply` treated its interfaces as another
+    inventory's.
+  - Only a member the state file doesn't know is taken from its peers'
+    configs: its key as before, only if all agree, and now its address by
+    the same rule. Before, the first peer in name order decided the
+    address. Where one peer's config is all there is, the output says whose
+    it is.
+  - A network's subnet and port are the ones its members' configs agree
+    on; if they disagree, the state file's value decides, then the one
+    `wglink.yaml` pins, then the one most configs have, and if that settles
+    nothing the network's record stays as it is. Before, the first member
+    with a usable config decided, so one edited config renumbered the
+    others at the next `apply`.
+  - Members that left a network keep their records, by which `apply`
+    removes their interfaces. Before, rebuild dropped them.
+  - A manual node's record stays, with the hashes of the preshared keys
+    its last export gave it. Before, each rebuild recorded an export that
+    hadn't happened.
+- `state rebuild` wrote the old state file over `wglink.state.json.bak`
+  before it took the lock, so a second rebuild lost the first one's copy,
+  and a rebuild that then failed had replaced the copy all the same. The
+  copy now has the time in its name, is never written over, and is made
+  under the lock just before the new file is saved.
+- `state rebuild` stopped at a state file it couldn't read, like every
+  other command, though it is the command that recovers the file. It now
+  goes on without the file, says why it can't be read, and keeps it under
+  another name; with `--net` it still stops, since the networks left out
+  would lose their records.
+- A state file whose `iface` for a network isn't a name an interface can
+  have is refused when wglink reads it, with an error that names the
+  network. Before, the first command on a node that used the name failed
+  without saying which network it came from.
 
 ### Added
 

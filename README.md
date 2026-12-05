@@ -496,23 +496,68 @@ addresses don't move when you add members later. The state file holds public
 keys, addresses and hashes, and no secrets. Keep both files together, for
 example in a private git repository. The state file is also what tells
 wglink which interfaces on a node are this inventory's: without it, `plan`
-stops at every config it would otherwise change, and says so. If the state
-file is lost, `wglink state rebuild` recovers it from the configs on the
-nodes, for the networks `wglink.yaml` has; what is left of a network deleted
-in the meantime takes `--prune` (see "Removing nodes and networks"). A member it
-can't read, such as an unreachable one, is taken from its peers' configs, and
-its public key only if every peer that names it gives the same valid key and
-no other member has it. Otherwise rebuild records no key for it and says which
-peers disagree, and plan leaves it out of its peers' configs until it can be
-reached and applied again. Rebuild also leaves out a config whose addresses
-wglink couldn't have written, such as one without an IPv4 address, and says
-why.
+stops at every config it would otherwise change, and says so.
 
-wglink checks the state file each time it reads it. A value it never
-records, such as a `null` entry, a subnet of the wrong family or size, or a
-member address with a zone, stops it with an error that names the network
-and member. Correct the file, or move it aside and run
-`wglink state rebuild`.
+`wglink state rebuild` puts the state file back together from the configs
+on the nodes, for the networks `wglink.yaml` has, when the file is lost,
+damaged or out of date. It goes member by member:
+
+- A member whose config it can read is recorded from that config: its
+  address, its public key and the hash of the config.
+- A member it can't read, because its node is unreachable or has no config
+  wglink could have written for the network, keeps what the state file
+  records for it. If the member's peers have another address or key for
+  it, rebuild says so and keeps the record.
+- A member it can't read that the state file doesn't know either, as after
+  the file was lost, is taken from its peers' configs: its address only if
+  every peer that gives it one gives the same, and its public key only if
+  every peer that names it gives the same valid key and no other member has
+  it. Otherwise rebuild records no address, or no key, and says which peers
+  disagree; plan leaves a member without a key out of its peers' configs
+  until it can be reached and applied again. Where one peer's config is all
+  there is to go by, the output says so, as in "pve1's config alone": that
+  is one node's word, with nothing to check it against.
+
+A network's subnet and port are the ones its members' configs agree on. If
+they disagree, as after one config was edited by hand, the value the state
+file records decides, then the one `wglink.yaml` pins, then the one most
+configs have. Rebuild lists the members that differ, and `plan` shows the
+change that brings them back. If none of these settles it, or no member's
+config could be read, the network's record stays as it is, and rebuild
+says what to pin. A config whose addresses wglink couldn't have written,
+such as one without an IPv4 address, isn't used, and rebuild says why.
+What else the state file records stays: networks you leave out with
+`--net`, networks no longer in `wglink.yaml` and members that left a
+network. What is left of a network deleted in the meantime takes `--prune`
+(see "Removing nodes and networks").
+
+Rebuild reads the nodes, shows what it found and then saves. If it couldn't
+reach a node, which it lists as `unreachable:` with the reason, or couldn't
+read the state file, it asks before it saves; `--yes` saves without asking.
+Run it again once the node is back, to record that member from its own
+config. The file rebuild replaces is kept beside the new one under a name
+with the time in it, in UTC, such as
+`wglink.state.json.20261205T143012Z.bak`. No rebuild writes over an earlier
+copy; delete the ones you no longer need.
+
+Rebuild can't tell this inventory's interface from another inventory's for
+a network of the same name: both configs carry the same marker (see "More
+than one inventory on a node"). On a machine that is a node in both, it
+records whichever config has this network's interface name as this
+inventory's own. Before you rebuild a state file that no longer records
+such a member, look at that member's line in what rebuild shows, and give
+one of the two networks another interface name
+(`wglink net set NETWORK --iface NAME`) if the config there isn't yours.
+
+wglink checks the state file each time it reads it. A file that is cut off
+or isn't JSON, one of another version, or a value wglink never records,
+such as a `null` entry, a subnet of the wrong family or size, an interface
+name no interface can have, or a member address with a zone, stops every
+command but `state rebuild` with an error that says what is wrong and,
+for a value, names the network and member. Correct the file, or run
+`wglink state rebuild`: it shows the error, asks, keeps the file under
+another name as above and starts from what the nodes have. `--net` isn't
+for that case, as the networks left out would lose their records.
 
 A member address outside its network's recorded subnet, or at the subnet's
 network or broadcast address, is different: a change of subnet or prefix
