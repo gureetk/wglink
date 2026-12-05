@@ -16,12 +16,24 @@ import (
 
 // Load reads the inventory in dir, both parsed and as an editable document.
 func Load(dir string) (path string, doc *config.Doc, inv *config.Inventory, err error) {
+	return loadWith(dir, config.Parse)
+}
+
+// LoadToFix is Load without validating the inventory, for an edit that can
+// correct a setting validation refuses, such as an interface name older
+// versions took. The inventory it returns may be invalid; Doc.Save
+// validates the edited one before writing it.
+func LoadToFix(dir string) (path string, doc *config.Doc, inv *config.Inventory, err error) {
+	return loadWith(dir, config.Decode)
+}
+
+func loadWith(dir string, parse func(string, []byte) (*config.Inventory, error)) (path string, doc *config.Doc, inv *config.Inventory, err error) {
 	path = filepath.Join(dir, config.FileName)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	if inv, err = config.Parse(path, data); err != nil {
+	if inv, err = parse(path, data); err != nil {
 		return "", nil, nil, err
 	}
 	if doc, err = config.ParseDoc(data); err != nil {

@@ -120,10 +120,16 @@ Notable changes to wglink. The format follows
   subnet than the state file. It no longer saves them, and it never saves a
   state file it would refuse to read.
 - An `iface` outside the rule above stops every command that reads
-  `wglink.yaml`, with an error that names the network and the rule. Rename it by editing `wglink.yaml`; see
-  "Renaming an interface" in the README. wglink still probes and removes
-  interfaces by the names it used to take, so `apply` cleans up the old
-  one.
+  `wglink.yaml`, with an error that names the network and the rule, except
+  `net set`. Rename it with `wglink net set NETWORK --iface NEWNAME` or by
+  editing `wglink.yaml`; see "Renaming an interface" in the README. wglink
+  still probes and removes interfaces by the names it used to take, so
+  `apply` cleans up the old one.
+- `wglink net set` no longer checks `wglink.yaml` before its change, only
+  after it, before saving. So it can correct a setting the check refuses,
+  such as an interface name older versions took. It still saves nothing the
+  check refuses, and still refuses a file that isn't an inventory at all,
+  such as one with an unknown setting.
 - Scripts on nodes name systemd units in full, such as
   `wg-quick@wg0.service` and `wglink-revert-wg0.service`, so systemd takes
   the whole interface name as the instance. For the names wglink creates

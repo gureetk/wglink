@@ -233,13 +233,15 @@ gets the new one at the same address.</p>
 with a dot, <code>+</code> or <code>=</code>, one that starts with <code>-</code> or <code>_</code>, and <code>all</code>, <code>default</code>
 and <code>interfaces</code>: <code>wg</code>, systemd or wglink's own file names read these as
 something else. Until such a name is changed, wglink stops with an error
-naming the network whenever it reads <code>wglink.yaml</code>, so edit the file by hand.
-<code>apply</code> can still remove the interface with the old name: wglink probes and
-removes interfaces by the names it used to take, and names their systemd
-units in full, so removing an old <code>wg9.service</code> leaves an unrelated
-<code>wg-quick@wg9</code> alone. A name that starts with <code>-</code> is the exception: wglink
-won't pass one to any tool, so take that interface down and delete its files
-by hand, then run <code>wglink state rebuild --net NETWORK</code>.</p>
+naming the network whenever it reads <code>wglink.yaml</code>, except in
+<code>wglink net set</code>, which checks the file after its change: rename it with
+<code>wglink net set NETWORK --iface NEWNAME</code>, or edit the file by hand. <code>apply</code>
+can still remove the interface with the old name: wglink probes and removes
+interfaces by the names it used to take, and names their systemd units in
+full, so removing an old <code>wg9.service</code> leaves an unrelated <code>wg-quick@wg9</code>
+alone. A name that starts with <code>-</code> is the exception: wglink won't pass one to
+any tool, so take that interface down and delete its files by hand, then run
+<code>wglink state rebuild --net NETWORK</code>.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="quick-start.html"><span>Previous</span>Quick start</a>

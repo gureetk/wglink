@@ -476,13 +476,15 @@ Older versions took any name `wg-quick` takes. wglink now refuses an `iface`
 with a dot, `+` or `=`, one that starts with `-` or `_`, and `all`, `default`
 and `interfaces`: `wg`, systemd or wglink's own file names read these as
 something else. Until such a name is changed, wglink stops with an error
-naming the network whenever it reads `wglink.yaml`, so edit the file by hand.
-`apply` can still remove the interface with the old name: wglink probes and
-removes interfaces by the names it used to take, and names their systemd
-units in full, so removing an old `wg9.service` leaves an unrelated
-`wg-quick@wg9` alone. A name that starts with `-` is the exception: wglink
-won't pass one to any tool, so take that interface down and delete its files
-by hand, then run `wglink state rebuild --net NETWORK`.
+naming the network whenever it reads `wglink.yaml`, except in
+`wglink net set`, which checks the file after its change: rename it with
+`wglink net set NETWORK --iface NEWNAME`, or edit the file by hand. `apply`
+can still remove the interface with the old name: wglink probes and removes
+interfaces by the names it used to take, and names their systemd units in
+full, so removing an old `wg9.service` leaves an unrelated `wg-quick@wg9`
+alone. A name that starts with `-` is the exception: wglink won't pass one to
+any tool, so take that interface down and delete its files by hand, then run
+`wglink state rebuild --net NETWORK`.
 
 ## Status
 

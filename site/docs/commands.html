@@ -291,7 +291,9 @@ Global Flags:
       --dir string   directory holding wglink.yaml (default: $WGLINK_DIR, then ., then ~/.config/wglink)
 </pre>
 <h3 id="wglink-net-set"><code>wglink net set</code></h3>
-<pre>Change a network&#39;s settings
+<pre>Change a network&#39;s settings. wglink.yaml is checked as a whole after the
+change, before it is saved, so this can also correct a setting the check
+refuses, such as an interface name older versions took.
 
 Usage:
   wglink net set NETWORK [flags]
@@ -299,6 +301,7 @@ Usage:
 Examples:
   wglink net set lab --subnet 10.50.0.0/24
   wglink net set lab --port auto --mtu 1380
+  wglink net set lab --iface wglab
 
 Flags:
   -h, --help                   help for set

@@ -251,6 +251,21 @@ func Load(path string) (*Inventory, error) {
 
 // Parse decodes and validates inventory data; name is used in errors.
 func Parse(name string, data []byte) (*Inventory, error) {
+	inv, err := Decode(name, data)
+	if err != nil {
+		return nil, err
+	}
+	if err := inv.Validate(); err != nil {
+		return nil, fmt.Errorf("%s:\n  %s", name, strings.ReplaceAll(err.Error(), "\n", "\n  "))
+	}
+	return inv, nil
+}
+
+// Decode is Parse without Validate: it refuses data that isn't an
+// inventory, such as an unknown setting or a value of the wrong type, but
+// takes settings Validate refuses. It is for an edit that corrects such a
+// setting; Doc.Save validates the result before writing it.
+func Decode(name string, data []byte) (*Inventory, error) {
 	inv := &Inventory{}
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := yaml.Load(data, inv, yaml.WithKnownFields()); err != nil {
@@ -258,9 +273,6 @@ func Parse(name string, data []byte) (*Inventory, error) {
 		}
 	}
 	inv.fill()
-	if err := inv.Validate(); err != nil {
-		return nil, fmt.Errorf("%s:\n  %s", name, strings.ReplaceAll(err.Error(), "\n", "\n  "))
-	}
 	return inv, nil
 }
 
