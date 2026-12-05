@@ -68,6 +68,21 @@ func TestResolveEach(t *testing.T) {
 			failed: "network a: port 51820 is already in use on x (picked earlier; pin a different one with --port)\nnetwork c: port 51820 is already in use on x",
 		},
 		{
+			name: "recorded port in use held against a pin on another shared node",
+			req: func() Request {
+				r := base(
+					Net{Name: "a", Members: members("x", "y"), Prev: Assigned{Subnet: pfx("10.99.0.0/24"), Port: 51820}},
+					Net{Name: "c", Port: 51820, Members: members("y", "z")},
+				)
+				r.Ports = map[string][]uint16{"x": {51820}}
+				return r
+			}(),
+			// The port is free on y and z, but a keeps it, and a and c
+			// share y.
+			want:   "",
+			failed: "network a: port 51820 is already in use on x (picked earlier; pin a different one with --port)\nnetwork c: port 51820 is also used by network a, which shares a node with it",
+		},
+		{
 			name: "pinned IPv6 subnet held",
 			req: func() Request {
 				r := base(
