@@ -361,28 +361,61 @@ func sortedKeys[V any](m map[string]V) []string {
 // ErrNotFound is returned, wrapped, when Find finds no wglink.yaml.
 var ErrNotFound = errors.New("no " + FileName)
 
+// Source says which of Find's places an inventory was found in.
+type Source int
+
+const (
+	FromFlag       Source = iota // the directory given with --dir
+	FromEnv                      // $WGLINK_DIR
+	FromWorkingDir               // the current directory
+	FromConfigDir                // ~/.config/wglink
+)
+
 // Find returns the directory holding wglink.yaml, checking dir, then
 // $WGLINK_DIR, the working directory and ~/.config/wglink.
 func Find(dir string) (string, error) {
+	dir, _, err := Locate(dir)
+	return dir, err
+}
+
+// Locate is Find, and also says where it found the inventory. A command
+// that finds one in the working directory can say so: whoever wrote that
+// file, such as a downloaded project, decides what the command runs.
+func Locate(dir string) (string, Source, error) {
+	src := FromFlag
 	if dir == "" {
-		dir = os.Getenv("WGLINK_DIR")
+		dir, src = os.Getenv("WGLINK_DIR"), FromEnv
 	}
 	if dir != "" {
 		if _, err := os.Stat(filepath.Join(dir, FileName)); err != nil {
-			return "", fmt.Errorf("%w in %s; run \"wglink init\" there first", ErrNotFound, dir)
+			return "", src, fmt.Errorf("%w in %s; run \"wglink init\" there first", ErrNotFound, dir)
 		}
-		return dir, nil
+		return dir, src, nil
 	}
 	candidates := []string{"."}
 	if home, err := os.UserConfigDir(); err == nil {
 		candidates = append(candidates, filepath.Join(home, "wglink"))
 	}
-	for _, d := range candidates {
+	for i, d := range candidates {
 		if _, err := os.Stat(filepath.Join(d, FileName)); err == nil {
-			return d, nil
+			src := []Source{FromWorkingDir, FromConfigDir}[i]
+			if i == 0 && len(candidates) == 2 && sameDir(".", candidates[1]) {
+				src = FromConfigDir // the user's own, with their shell in it
+			}
+			return d, src, nil
 		}
 	}
-	return "", fmt.Errorf("%w here or in ~/.config/wglink; run \"wglink init\" first", ErrNotFound)
+	return "", FromConfigDir, fmt.Errorf("%w here or in ~/.config/wglink; run \"wglink init\" first", ErrNotFound)
+}
+
+// sameDir reports whether a and b are one directory.
+func sameDir(a, b string) bool {
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	return err == nil && os.SameFile(sa, sb)
 }
 
 var (

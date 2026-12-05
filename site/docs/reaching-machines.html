@@ -105,6 +105,21 @@
 </table>
 <p>Add <code>--sudo</code> to SSH and local nodes to use <code>sudo -n</code> when the login isn't
 root. wglink never asks for or stores a password.</p>
+<p>An SSH node's destination is a host or address, <code>user@host</code>,
+<code>ssh://user@host:port</code> or the name of a <code>Host</code> entry in <code>~/.ssh/config</code>. A
+host name or alias, and a user, may hold letters, digits and <code>.</code>, <code>_</code> and
+<code>-</code>, and a user also <code>+</code> and, outside a URI, <code>@</code> (<code>me@example.com@host</code>). An
+IPv6 address is written as it is, with the zone of a link-local one if it
+has one (<code>root@fe80::1%eth0</code>), and not in a URI, where ssh doesn't read it.
+A port goes in the URI form only, as <code>host:port</code> isn't one ssh reads.
+Nothing else is accepted, so a value can't hold a character that a
+<code>ProxyCommand</code> or <code>Match exec</code> line of your ssh config, which can expand the
+user and host into a shell command, would read as more than a word. A jump
+host, an IPv6 address with a port or a login with other characters belong
+in a <code>Host</code> entry of <code>~/.ssh/config</code>, which the <code>ssh:</code> value then names.
+wglink runs <code>ssh</code> and <code>ssh -G</code> with your own <code>~/.ssh/config</code>; set
+<code>WGLINK_SSH_CONFIG</code> to the path of another file to use that one instead
+(wglink passes it to <code>ssh -F</code>, for every SSH node).</p>
 <p>On a Proxmox host that is already a node, <code>wglink discover</code> lists its
 containers and VMs with their addresses. With <code>--add</code>, it adds the running
 ones as nodes, reached through the host:</p>

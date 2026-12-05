@@ -68,6 +68,19 @@
 <main class="article">
 <h1>Security</h1>
 <ul>
+<li><strong>An inventory is as trusted as a script.</strong> wglink runs what
+<code>wglink.yaml</code> says to run. The <code>exec:</code> prefixes of its nodes are commands
+that run on the machine wglink runs on, with your rights, for <code>plan</code>,
+<code>status</code> and <code>wglink ui</code> as much as for <code>apply</code>; its <code>ssh:</code> values go to
+your <code>ssh</code>, which expands them in any <code>ProxyCommand</code> or <code>Match exec</code> line
+of your ssh config (and of the file <code>WGLINK_SSH_CONFIG</code> names). So read a
+<code>wglink.yaml</code> that someone else wrote before you run wglink next to it.
+<code>ssh:</code> takes only a host, user and port in the forms ssh reads (see
+&quot;Reaching machines&quot;), so it can't carry a command into those lines; <code>exec:</code>
+is the field that runs commands. A <code>wglink.yaml</code> in the current directory
+outranks the one in <code>~/.config/wglink</code>, as a project you downloaded and
+entered may hold one, so a command that takes it says which file on
+stderr; <code>--dir</code> and <code>$WGLINK_DIR</code> choose the inventory instead.</li>
 <li><strong>Private keys stay on their nodes.</strong> Each is created with <code>wg genkey</code> on
 the machine that uses it, stored as <code>/etc/wireguard/IFACE.key</code> with mode
 0600, and never printed. The scripts hide keys in everything they report.

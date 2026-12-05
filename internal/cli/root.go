@@ -45,7 +45,10 @@ func (e *exitCode) Error() string { return fmt.Sprintf("exit status %d", e.code)
 
 // app holds flags shared by every command.
 type app struct {
-	dir string
+	dir  string
+	root *cobra.Command // for the error stream, see find
+	// told is set once a command has said where it found the inventory.
+	told bool
 }
 
 // newRoot builds a fresh command tree; commands keep parsed flags between runs.
@@ -61,6 +64,7 @@ on the machines that use them, and nothing runs in the background.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	a.root = root
 	root.PersistentFlags().StringVar(&a.dir, "dir", "", "directory holding wglink.yaml (default: $WGLINK_DIR, then ., then ~/.config/wglink)")
 	root.AddGroup(
 		&cobra.Group{ID: "inventory", Title: "Describe nodes and networks:"},

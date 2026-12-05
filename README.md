@@ -192,6 +192,22 @@ Run "wglink apply" to make these changes.
 Add `--sudo` to SSH and local nodes to use `sudo -n` when the login isn't
 root. wglink never asks for or stores a password.
 
+An SSH node's destination is a host or address, `user@host`,
+`ssh://user@host:port` or the name of a `Host` entry in `~/.ssh/config`. A
+host name or alias, and a user, may hold letters, digits and `.`, `_` and
+`-`, and a user also `+` and, outside a URI, `@` (`me@example.com@host`). An
+IPv6 address is written as it is, with the zone of a link-local one if it
+has one (`root@fe80::1%eth0`), and not in a URI, where ssh doesn't read it.
+A port goes in the URI form only, as `host:port` isn't one ssh reads.
+Nothing else is accepted, so a value can't hold a character that a
+`ProxyCommand` or `Match exec` line of your ssh config, which can expand the
+user and host into a shell command, would read as more than a word. A jump
+host, an IPv6 address with a port or a login with other characters belong
+in a `Host` entry of `~/.ssh/config`, which the `ssh:` value then names.
+wglink runs `ssh` and `ssh -G` with your own `~/.ssh/config`; set
+`WGLINK_SSH_CONFIG` to the path of another file to use that one instead
+(wglink passes it to `ssh -F`, for every SSH node).
+
 On a Proxmox host that is already a node, `wglink discover` lists its
 containers and VMs with their addresses. With `--add`, it adds the running
 ones as nodes, reached through the host:
@@ -458,7 +474,12 @@ remove
 Commands such as `wglink node add` and `wglink connect` edit `wglink.yaml`
 for you, keeping its comments and layout. You can also edit it by hand.
 wglink looks for it in the directory given by `--dir` or `$WGLINK_DIR`, or
-else in the current directory, then `~/.config/wglink`. A typical file:
+else in the current directory, then `~/.config/wglink`. When it takes the
+one in the current directory, it says which file on stderr, once per
+command (stdout, and what `--json` prints, stay as they are); `--dir` and
+`$WGLINK_DIR` name the inventory you mean and leave the notice out. Treat a
+`wglink.yaml` as you would a script: wglink runs what it says (see
+"Security" below). A typical file:
 
 ```yaml
 version: 1
@@ -946,6 +967,19 @@ can't hold wglink up.
 
 ## Security
 
+- **An inventory is as trusted as a script.** wglink runs what
+  `wglink.yaml` says to run. The `exec:` prefixes of its nodes are commands
+  that run on the machine wglink runs on, with your rights, for `plan`,
+  `status` and `wglink ui` as much as for `apply`; its `ssh:` values go to
+  your `ssh`, which expands them in any `ProxyCommand` or `Match exec` line
+  of your ssh config (and of the file `WGLINK_SSH_CONFIG` names). So read a
+  `wglink.yaml` that someone else wrote before you run wglink next to it.
+  `ssh:` takes only a host, user and port in the forms ssh reads (see
+  "Reaching machines"), so it can't carry a command into those lines; `exec:`
+  is the field that runs commands. A `wglink.yaml` in the current directory
+  outranks the one in `~/.config/wglink`, as a project you downloaded and
+  entered may hold one, so a command that takes it says which file on
+  stderr; `--dir` and `$WGLINK_DIR` choose the inventory instead.
 - **Private keys stay on their nodes.** Each is created with `wg genkey` on
   the machine that uses it, stored as `/etc/wireguard/IFACE.key` with mode
   0600, and never printed. The scripts hide keys in everything they report.

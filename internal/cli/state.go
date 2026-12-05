@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/engine"
 	"github.com/gureetk/wglink/internal/sanitize"
 	"github.com/gureetk/wglink/internal/state"
@@ -52,7 +51,7 @@ A state file that can't be read is kept like any other, and rebuild starts
 from what the nodes have.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			dir, err := config.Find(a.dir)
+			dir, err := a.find()
 			if err != nil {
 				return err
 			}

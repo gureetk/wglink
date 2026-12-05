@@ -70,7 +70,12 @@
 <p>Commands such as <code>wglink node add</code> and <code>wglink connect</code> edit <code>wglink.yaml</code>
 for you, keeping its comments and layout. You can also edit it by hand.
 wglink looks for it in the directory given by <code>--dir</code> or <code>$WGLINK_DIR</code>, or
-else in the current directory, then <code>~/.config/wglink</code>. A typical file:</p>
+else in the current directory, then <code>~/.config/wglink</code>. When it takes the
+one in the current directory, it says which file on stderr, once per
+command (stdout, and what <code>--json</code> prints, stay as they are); <code>--dir</code> and
+<code>$WGLINK_DIR</code> name the inventory you mean and leave the notice out. Treat a
+<code>wglink.yaml</code> as you would a script: wglink runs what it says (see
+&quot;Security&quot; below). A typical file:</p>
 <pre><code class="language-yaml">version: 1
 
 defaults:

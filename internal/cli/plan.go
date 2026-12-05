@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/engine"
 	"github.com/gureetk/wglink/internal/sanitize"
 )
@@ -28,7 +27,7 @@ func (s *scope) add(cmd *cobra.Command) {
 
 // session opens the inventory and state for running against nodes.
 func (a *app) session() (*engine.Session, error) {
-	dir, err := config.Find(a.dir)
+	dir, err := a.find()
 	if err != nil {
 		return nil, err
 	}

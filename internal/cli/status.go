@@ -50,7 +50,7 @@ WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			if !f.local {
-				dir, err := config.Find(a.dir)
+				dir, err := a.find()
 				switch {
 				case errors.Is(err, config.ErrNotFound) && a.dir == "" && os.Getenv("WGLINK_DIR") == "" && len(f.nets) == 0:
 					fmt.Fprintln(cmd.ErrOrStderr(), "No wglink.yaml found, so showing this machine's WireGuard interfaces.")

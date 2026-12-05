@@ -201,19 +201,6 @@ func (inv *Inventory) validateNetwork(n *Network) []error {
 	return errs
 }
 
-// checkSSHDest rejects destinations ssh could read as options or that hold odd bytes.
-func checkSSHDest(s string) error {
-	if strings.HasPrefix(s, "-") {
-		return fmt.Errorf("%q must not start with -", s)
-	}
-	for _, c := range s {
-		if c <= ' ' || c > '~' {
-			return fmt.Errorf("%q contains spaces or unprintable characters", s)
-		}
-	}
-	return nil
-}
-
 // checkArgv validates a command prefix run without a shell.
 func checkArgv(argv []string) error {
 	if len(argv) == 0 {
