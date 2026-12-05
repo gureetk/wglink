@@ -564,6 +564,15 @@ Notable changes to wglink. The format follows
   have is refused when wglink reads it, with an error that names the
   network. Before, the first command on a node that used the name failed
   without saying which network it came from.
+- One network whose addresses couldn't be worked out stopped the plan of
+  every network: as when its recorded subnet came to overlap an address on
+  one of its members, or a pinned subnet was too small, `plan` listed that
+  problem and nothing else, with no removals and no checks of the nodes,
+  also with `--net` naming only other networks, and `export` couldn't work
+  out addresses for any network. Each network is now resolved on its own:
+  the broken one is a problem, or a warning when `--net` leaves it out,
+  and the others are planned, and can be applied with `--net`. Its pinned
+  or recorded subnets and port stay taken while the others are resolved.
 - An `apply` that was cut off can be run again to the end state it would
   have reached:
   - A removal whose answer was lost, with the interface already gone from

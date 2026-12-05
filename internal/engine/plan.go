@@ -301,17 +301,28 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 		p.problem("%s: endpoint: %v", name, err)
 	}
 
-	assigned, err := ipam.Resolve(s.ipamRequest(p))
+	// Each network is resolved on its own: one that can't be, as when its
+	// subnet now overlaps an address on a member, is a problem for that
+	// network, and only a warning when --net leaves it out. The others are
+	// planned all the same, and keep clear of what it pins or has recorded.
+	assigned, failed, err := ipam.ResolveEach(s.ipamRequest(p))
 	if err != nil {
-		for _, line := range strings.Split(err.Error(), "\n") {
-			p.problem("%s", line)
-		}
+		p.problem("%v", err)
 		return p, nil
 	}
 	p.assigned = assigned
+	for _, name := range keys(failed) {
+		for _, line := range strings.Split(failed[name].Error(), "\n") {
+			if p.inNetScope(name) {
+				p.problem("%s", line)
+			} else {
+				p.warn("%s", line)
+			}
+		}
+	}
 
 	for _, name := range scoped {
-		if n, ok := s.Inv.Networks[name]; ok {
+		if n, ok := s.Inv.Networks[name]; ok && assigned[name] != nil {
 			p.Networks = append(p.Networks, s.planNetwork(ctx, p, n))
 		}
 	}
