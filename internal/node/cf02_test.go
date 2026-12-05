@@ -122,7 +122,7 @@ func TestWriteLeavesForeignInterface(t *testing.T) {
 			// The foreign one was taken down first.
 			want := "wg-quick down wg-lab\nwg-quick up wg-lab\n"
 			if e.n.Service == "systemd" {
-				want = "wg-quick down wg-lab\nsystemctl restart wg-quick@wg-lab.service\n"
+				want = "wg-quick down wg-lab\nsystemctl show -p InvocationID --value wg-quick@wg-lab.service\nsystemctl restart wg-quick@wg-lab.service\n"
 			}
 			if !strings.Contains(e.Log(), want) {
 				t.Errorf("not replaced:\n%s", e.Log())

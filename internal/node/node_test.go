@@ -135,7 +135,14 @@ func testHub(t *testing.T, shell []string) {
 			t.Errorf("drop-in lacks %q:\n%s", want, withV6)
 		}
 	}
-	if log := e.Log(); !strings.Contains(log, "systemctl daemon-reload\nsystemctl enable --quiet wg-quick@wg-lab.service\nsystemctl restart wg-quick@wg-lab.service\n") {
+	// The order of the changes, without queries such as systemctl show.
+	var changes strings.Builder
+	for _, call := range strings.SplitAfter(e.Log(), "\n") {
+		if !strings.HasPrefix(call, "systemctl show ") {
+			changes.WriteString(call)
+		}
+	}
+	if log := changes.String(); !strings.Contains(log, "systemctl daemon-reload\nsystemctl enable --quiet wg-quick@wg-lab.service\nsystemctl restart wg-quick@wg-lab.service\n") {
 		t.Errorf("systemd didn't load the drop-in before the restart:\n%s", log)
 	}
 	if strings.Contains(conf(), "PostUp") {

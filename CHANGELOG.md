@@ -70,13 +70,22 @@ Notable changes to wglink. The format follows
   arrives with every line that isn't one wglink writes, in the form it
   writes it, replaced by `# (wglink hid a line here that it did not
   write)`, so a hand edit still shows as one in `plan` and `status`; for a
-  config wglink didn't write, a node reports only that it exists and the
-  public key of its private key, enough for `plan` to ask for `--adopt`.
+  config wglink didn't write, a node reports only that it exists, its
+  listen port and the public key of its private key, enough for `plan` to
+  ask for `--adopt`. A config's listen port is sent as a number, also from
+  a line wglink hides, so that where `wg` reports port 0 (`wireguard-go` on
+  a host without IPv6) `plan` still knows the interface's own port and
+  doesn't call it taken.
   Preshared key hashes are named only by a peer name in the form wglink
   writes. Every node script now runs in the C locale. Hashes of configs
   wglink wrote, and of exports, are unchanged, so nothing reads as edited
   after the upgrade. `status --local` shows an interface whose config
   wglink didn't write as `wg` reports it, without addresses or peer names.
+- When a systemd unit fails to start, a node sends wglink the journal lines
+  of that start alone, found by the unit's invocation id. Before, it sent
+  the unit's last 15 lines, whatever start they came from, and `wg-quick`
+  logs each hook it runs, so with `--adopt` or after a hand edit they could
+  hold the hooks of the config the start replaced, secrets and all.
 - In a network with preshared keys, a member without `sha256sum` is a plan
   problem naming the member, and `apply` refuses until it's installed.
   Before, its probe reported no hashes, which read as "no key", so every
@@ -161,15 +170,20 @@ Notable changes to wglink. The format follows
   state file it would refuse to read.
 - An `iface` outside the rule above stops every command that reads
   `wglink.yaml`, with an error that names the network and the rule, except
-  `net set`. Rename it with `wglink net set NETWORK --iface NEWNAME` or by
-  editing `wglink.yaml`; see "Renaming an interface" in the README. wglink
+  `net set`. `wglink net set NETWORK --iface NEWNAME` renames it when it is
+  the only name refused; with refused names in more than one network, such
+  as old names on every network, edit `wglink.yaml` by hand, because
+  `net set` saves nothing while another one remains. See "Renaming an
+  interface" in the README. wglink
   still probes and removes interfaces by the names it used to take, so
   `apply` cleans up the old one.
 - `wglink net set` no longer checks `wglink.yaml` before its change, only
   after it, before saving. So it can correct a setting the check refuses,
-  such as an interface name older versions took. It still saves nothing the
-  check refuses, and still refuses a file that isn't an inventory at all,
-  such as one with an unknown setting.
+  such as an interface name older versions took, when every refused setting
+  is in the network it changes. It still saves nothing the check refuses,
+  so with refused settings in more than one network it saves nothing at
+  all, and it still refuses a file that isn't an inventory at all, such as
+  one with an unknown setting.
 - Scripts on nodes name systemd units in full, such as
   `wg-quick@wg0.service` and `wglink-revert-wg0.service`, so systemd takes
   the whole interface name as the instance. For the names wglink creates
