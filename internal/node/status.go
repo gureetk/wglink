@@ -153,7 +153,11 @@ func pingTime(s string) (time.Duration, bool) {
 // front of every line, and moves its private key to where the public key
 // should be.
 func (st *IfaceStatus) parseDump(raw []byte) error {
-	for i, l := range lines(raw) {
+	ls, err := lines(raw)
+	if err != nil {
+		return fmt.Errorf("wg's dump: %w", err)
+	}
+	for i, l := range ls {
 		f := strings.Split(l, "\t")
 		if want := map[bool]int{true: 4, false: 8}[i == 0]; len(f) != want {
 			return fmt.Errorf("line %d of wg's dump has %d fields, not %d", i+1, len(f), want)

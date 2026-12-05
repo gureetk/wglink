@@ -105,6 +105,10 @@ addresses, and hashes of configs and preshared keys, with the secrets
 removed before hashing.</li>
 <li><strong>No shell on the controller.</strong> wglink runs commands as argument lists.
 Values sent to remote shells are validated and single-quoted.</li>
+<li><strong>Bounded output from nodes.</strong> A node can't make wglink hold more than
+32 MiB of its output and 1 MiB of its messages per command, or keep a
+command running past its timeout by holding its output open; see &quot;How it
+works&quot;.</li>
 <li><strong>Your SSH setup, unchanged.</strong> wglink uses your SSH client in batch mode
 with your keys, agent and known hosts, and only ever runs <code>sudo -n</code>.</li>
 <li><strong>Hands off foreign configs.</strong> wglink marks the files it writes and won't

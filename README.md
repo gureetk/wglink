@@ -571,6 +571,19 @@ be read, wglink takes the safe reading: a user id that isn't a number is
 not root, and `status` leaves out a ping whose time isn't a plain number of
 milliseconds.
 
+wglink keeps at most 32 MiB of what a command on a node prints, and 1 MiB of
+its error messages. A command that prints more is stopped, and the call
+fails with an error that says so, and so does a report holding a single line
+over 1 MiB. The probe prints every route in every routing table on the node,
+about 60 bytes each, so it reaches the limit at roughly 500,000 routes: a
+node holding a full Internet routing table, about a million IPv4 routes and
+a quarter of a million IPv6 ones, fails every command that probes it, such
+as `plan` and `apply`. There is no setting for the limit yet. A hub with
+10,000 peers stays well under it. Once a command has
+exited, or run out of time, wglink waits at most 5 seconds for its output
+to close, so something it left running, such as an SSH `ProxyCommand`,
+can't hold wglink up.
+
 ## Security
 
 - **Private keys stay on their nodes.** Each is created with `wg genkey` on
@@ -610,6 +623,10 @@ milliseconds.
   removed before hashing.
 - **No shell on the controller.** wglink runs commands as argument lists.
   Values sent to remote shells are validated and single-quoted.
+- **Bounded output from nodes.** A node can't make wglink hold more than
+  32 MiB of its output and 1 MiB of its messages per command, or keep a
+  command running past its timeout by holding its output open; see "How it
+  works".
 - **Your SSH setup, unchanged.** wglink uses your SSH client in batch mode
   with your keys, agent and known hosts, and only ever runs `sudo -n`.
 - **Hands off foreign configs.** wglink marks the files it writes and won't

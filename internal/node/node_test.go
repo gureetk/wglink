@@ -641,8 +641,12 @@ broadcast 192.168.1.255 dev eth0 table local proto kernel scope link
 fe80::/64 dev eth0 proto kernel metric 256 pref medium
 multicast ff00::/8 dev eth0 table local proto kernel metric 256 pref medium
 `)
+	routes, err := parseRoutes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got []string
-	for _, r := range parseRoutes(raw) {
+	for _, r := range routes {
 		got = append(got, r.Prefix.String()+" "+r.Dev+" "+r.Table)
 	}
 	want := []string{
@@ -661,8 +665,8 @@ func TestParseUDP(t *testing.T) {
   sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops
   3: 00000000000000000000000000000000:CA6C 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 0 2 0000000000000000 0
 `)
-	if got := parseUDP(raw); len(got) != 2 || got[0] != 51820 || got[1] != 53 {
-		t.Errorf("ports = %v", got)
+	if got, err := parseUDP(raw); err != nil || len(got) != 2 || got[0] != 51820 || got[1] != 53 {
+		t.Errorf("ports = %v, %v", got, err)
 	}
 }
 
