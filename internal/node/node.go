@@ -236,7 +236,17 @@ type Write struct {
 	Revert time.Duration
 }
 
-// Write installs and loads a config, and returns its public form as now on disk.
+// ArmedError is why a Write with Revert failed after the node had set its
+// timer: whatever the write changed by then, the node undoes when the
+// timer runs out.
+type ArmedError struct{ Err error }
+
+func (e *ArmedError) Error() string { return e.Err.Error() }
+func (e *ArmedError) Unwrap() error { return e.Err }
+
+// Write installs and loads a config, and returns its public form as now on
+// disk. If it fails with the revert timer already set, the error is an
+// *ArmedError.
 func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 	if err := checkNewIface(w.Iface); err != nil {
 		return nil, err
@@ -266,6 +276,12 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 		"WG_REVERT": strconv.Itoa(int(w.Revert.Seconds())), "WG_FORWARD": forward,
 	})
 	if err != nil {
+		// The script says so as soon as its timer is set.
+		for _, d := range parse(out) {
+			if d.key == "revert" {
+				return nil, &ArmedError{Err: err}
+			}
+		}
 		return nil, err
 	}
 	for _, d := range parse(out) {
@@ -308,8 +324,10 @@ func checkConfig(text []byte) (wgconf.Interface, error) {
 	return i, nil
 }
 
-// Confirm keeps a change made by Write with Revert set. It fails if the
-// timer has already undone the change.
+// Confirm keeps a change made by Write with Revert set: the node then
+// keeps the config the change replaced as IFACE.conf.prev and deletes the
+// preshared key files the new config stopped using. It fails if the timer
+// has already undone the change, or is undoing it.
 func (n Node) Confirm(ctx context.Context, iface string) error {
 	if err := checkNewIface(iface); err != nil {
 		return err

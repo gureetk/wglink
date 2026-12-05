@@ -666,6 +666,21 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    either `apply` reports the change as kept and it is, or it reports that
    the timer undid it and the previous config is back.
 
+   The timer puts back what was there before the change: the config, the
+   interface up or down, its unit enabled or not, and a hub's drop-in. An
+   interface the change created is taken down and its config deleted. Until
+   a change is confirmed, the node keeps what going back takes, including
+   the preshared key files the new config stopped using. While a change
+   waits, `plan` says so, and plans to write that member again even if its
+   config already matches: an `apply` inside the minute sets the timer
+   anew and confirms, which settles the change. If that one can't be
+   confirmed either, the timer still goes back to the last config that was
+   confirmed, however many tries lie in between. The timer doesn't outlive
+   a restart of the node: a change that waited then stays, and `plan` says
+   that it is unconfirmed until an `apply` settles it. If a write fails
+   after the timer is set, as when the new config doesn't load, `apply`
+   says that the node undoes the change.
+
 The scripts are embedded in the binary and fed to `sh -s` over stdin. They
 are tested under dash, bash and busybox. Only a few `WG_*` variables change
 between runs, and each is validated and quoted. wglink counts a script as
@@ -783,7 +798,9 @@ can't hold wglink up.
   lists it as a WireGuard interface: an `iface` that is the name of another
   link on a member, such as `eth0`, is a plan problem that `--adopt` doesn't
   lift. If `wg` can't list its interfaces on a node, wglink changes no
-  running interface there. It keeps the previous file as `IFACE.conf.prev`.
+  running interface there. It keeps the config that the last change
+  replaced as `IFACE.conf.prev`, once that change is confirmed; a change
+  that is undone leaves the file as it was.
 
 ## Compared with other tools
 

@@ -185,9 +185,18 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 		return err
 	})
 	if err != nil {
+		// A write can fail with the node's timer already set, as when the
+		// new config doesn't load. The timer then undoes what was written.
+		var armed *node.ArmedError
+		if errors.As(err, &armed) {
+			return fmt.Errorf("writing %s on %s: %w; %s had set its timer by then, and undoes the change within %s", np.Iface, mp.Node, err, mp.Node, s.RevertAfter)
+		}
 		return fmt.Errorf("writing %s on %s: %w", np.Iface, mp.Node, err)
 	}
 	if wgconf.Hash(got) != wgconf.Hash(text) {
+		if confirm {
+			return fmt.Errorf("%s on %s doesn't match what was sent, so wglink didn't confirm the change, and %s undoes it within %s; check the file by hand if it happens again", np.Iface, mp.Node, mp.Node, s.RevertAfter)
+		}
 		return fmt.Errorf("%s on %s doesn't match what was sent; check the file by hand", np.Iface, mp.Node)
 	}
 	if confirm {

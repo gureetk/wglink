@@ -161,7 +161,9 @@ say, it takes down, deletes or loads a config into a link only if <code>wg</code
 lists it as a WireGuard interface: an <code>iface</code> that is the name of another
 link on a member, such as <code>eth0</code>, is a plan problem that <code>--adopt</code> doesn't
 lift. If <code>wg</code> can't list its interfaces on a node, wglink changes no
-running interface there. It keeps the previous file as <code>IFACE.conf.prev</code>.</li>
+running interface there. It keeps the config that the last change
+replaced as <code>IFACE.conf.prev</code>, once that change is confirmed; a change
+that is undone leaves the file as it was.</li>
 </ul>
 
 <nav class="pager" aria-label="Previous and next pages">

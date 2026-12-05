@@ -177,6 +177,15 @@ esac
 	// while it runs. Without those files a unit is "active" if it was
 	// started here, else "inactive", and has no job.
 	//
+	// "enable" and "disable" keep $STUB/enabled/UNIT, which "is-enabled"
+	// reads; "stop" of a wg-quick unit takes its interface down, as its
+	// ExecStop does. A timer is active while $STUB/timers has it.
+	//
+	// With $STUB/start-limit holding a number, a unit starts at most that
+	// many times until "reset-failed" names it, as systemd's
+	// StartLimitBurst allows a unit 5 starts in 10 seconds: a restart past
+	// the limit stops the unit and then fails to start it.
+	//
 	// A call waits at a hold a test placed on its verb (Fake.Hold).
 	"systemctl": `#!/bin/sh
 echo "systemctl $*" >> "$STUB/log"
@@ -191,7 +200,10 @@ iface=${unit#wg-quick@}
 iface=${iface%.service}
 case $1 in
 daemon-reload) rm -rf "$STUB/loaded"; cp -R "$STUB_UNITS" "$STUB/loaded" ;;
-is-active) [ -e "$STUB/active/$unit" ] ;;
+is-active) [ -e "$STUB/active/$unit" ] || [ -e "$STUB/timers/$unit" ] ;;
+is-enabled) [ -e "$STUB/enabled/$unit" ] ;;
+enable) mkdir -p "$STUB/enabled"; touch "$STUB/enabled/$unit" ;;
+reset-failed) shift; for u; do rm -f "$STUB/starts.$u"; done ;;
 show)
 	case "$2 $3 $4 $5" in
 	"-p InvocationID --value "*) cat "$STUB/invocation.$unit" 2>/dev/null; echo ;;
@@ -208,6 +220,14 @@ restart|start)
 	fi
 	mkdir -p "$STUB/active"
 	STUB_QUIET=1 wg-quick down "$iface"
+	if [ -e "$STUB/start-limit" ]; then
+		starts=$(cat "$STUB/starts.$unit" 2>/dev/null || echo 0); starts=$((starts + 1)); echo "$starts" > "$STUB/starts.$unit"
+		if [ "$starts" -gt "$(cat "$STUB/start-limit")" ]; then
+			rm -f "$STUB/active/$unit"
+			echo "Job for $unit failed. See \"systemctl status $unit\" for details. (start-limit-hit: Start request repeated too quickly.)" >&2
+			exit 1
+		fi
+	fi
 	n=$(cat "$STUB/invocations" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB/invocations"
 	id=$(printf '%032x' "$n")
 	printf '%s' "$id" > "$STUB/invocation.$unit"
@@ -228,9 +248,17 @@ restart|start)
 		exit 1
 	fi ;;
 disable)
+	rm -f "$STUB/enabled/$unit"
 	# Only --now stops the unit, which runs wg-quick down.
 	case " $* " in *" --now "*) rm -f "$STUB/active/$unit"; STUB_QUIET=1 wg-quick down "$iface" ;; esac ;;
-stop) shift; for u; do rm -f "$STUB/timers/$u"; done ;;
+stop)
+	shift
+	for u; do
+		case $u in
+		wg-quick@*.service) rm -f "$STUB/active/$u"; u=${u#wg-quick@}; STUB_QUIET=1 wg-quick down "${u%.service}" ;;
+		*) rm -f "$STUB/timers/$u" ;;
+		esac
+	done ;;
 esac
 `,
 	// pvesh answers "get PATH" from $STUB/pvesh_PATH, with slashes as
@@ -246,9 +274,11 @@ exit 1
 `,
 	// Timers are files holding the command to run; FireRevert runs one.
 	// The timer is named as systemd-run names it: after a service or timer
-	// --unit names, else --unit with ".timer" added.
+	// --unit names, else --unit with ".timer" added. With $STUB/no-timers
+	// it fails and sets none.
 	"systemd-run": `#!/bin/sh
 echo "systemd-run $*" >> "$STUB/log"
+if [ -e "$STUB/no-timers" ]; then echo "Failed to start transient timer unit" >&2; exit 1; fi
 unit=
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -912,6 +942,24 @@ func (f *Fake) SetLink(name, kind string) {
 func (f *Fake) Up(name string) bool {
 	_, err := os.Stat(filepath.Join(f.Stub, "up", name))
 	return err == nil
+}
+
+// Enabled reports whether systemd would start the interface's unit at boot.
+func (f *Fake) Enabled(iface string) bool {
+	_, err := os.Stat(filepath.Join(f.Stub, "enabled", "wg-quick@"+iface+".service"))
+	return err == nil
+}
+
+// Active reports whether the interface's unit is active.
+func (f *Fake) Active(iface string) bool {
+	_, err := os.Stat(filepath.Join(f.Stub, "active", "wg-quick@"+iface+".service"))
+	return err == nil
+}
+
+// LoseTimer takes the revert timer for iface away without running it, as a
+// reboot does: systemd-run's timers don't outlive one.
+func (f *Fake) LoseTimer(iface string) {
+	os.Remove(filepath.Join(f.Stub, "timers", "wglink-revert-"+iface+".timer"))
 }
 
 // SetDown marks an interface as down.

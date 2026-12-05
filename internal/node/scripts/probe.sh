@@ -91,6 +91,23 @@ probe_iface() {
 		out "@link $kind"
 		if [ "$kind" = wireguard ] && ! reserved "$1" && pub=$(wg show "$1" public-key 2>/dev/null); then out "@livepub $pub"; fi
 	fi
+	# A change write.sh made with a timer that was neither confirmed nor
+	# undone since, or that the timer's script hasn't finished undoing:
+	# "armed" while its timer runs or its script is at work, "stale" if
+	# neither is, as after a reboot, so that nothing will undo it. Only
+	# names wglink writes configs for can have one.
+	case $1 in
+	*[!a-zA-Z0-9_-]*) ;;
+	*)
+		if [ -e "$WG_DIR/.$1.pending" ] || [ -e "$WG_DIR/.$1.rearming" ] || [ -e "$WG_DIR/.$1.reverting" ]; then
+			if use_systemd && { systemctl is-active --quiet "wglink-revert-$1.timer" 2>/dev/null || fired "wglink-revert-$1.service"; }; then
+				out "@pending armed"
+			else
+				out "@pending stale"
+			fi
+		fi
+		;;
+	esac
 	# Preshared keys, by hash: in their files, and as the config has them.
 	if have sha256sum; then
 		psk_peers "$1" | while read -r peer; do

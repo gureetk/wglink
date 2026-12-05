@@ -80,6 +80,21 @@ const (
 	LinkOther // some other kind, such as the machine's own eth0
 )
 
+// Pending says whether a change to an interface still waits for its
+// confirmation: Write made it with Revert set, and since then neither
+// Confirm nor the node's timer has settled it.
+type Pending int
+
+const (
+	NotPending Pending = iota
+	// PendingArmed: the node's timer is running, or its script is at work,
+	// so the node undoes the change by itself unless Confirm comes first.
+	PendingArmed
+	// PendingStale: the timer is gone, as after the node restarted, so
+	// the change stays, unconfirmed, until the next Write or Confirm.
+	PendingStale
+)
+
 // Iface is what Probe saw for one interface.
 type Iface struct {
 	Conf   ConfState
@@ -106,6 +121,9 @@ type Iface struct {
 	// Hashes of preshared keys by peer name: in their files, and as the
 	// config file has them.
 	PSKFile, PSKConf map[string]string
+	// Pending: the config on the node is one an apply wrote and couldn't
+	// confirm.
+	Pending Pending
 }
 
 // StaleKey reports whether the config file or the running interface still
@@ -203,6 +221,14 @@ func parseProbe(out []byte) (*Facts, error) {
 			// won't touch.
 			if cur != nil {
 				cur.Link = map[string]LinkKind{"wireguard": LinkWireGuard, "other": LinkOther}[d.arg]
+			}
+		case "pending":
+			// Anything but "armed" reads as the case nothing will undo.
+			if cur != nil {
+				cur.Pending = PendingStale
+				if d.arg == "armed" {
+					cur.Pending = PendingArmed
+				}
 			}
 		case "confpub":
 			if cur != nil {

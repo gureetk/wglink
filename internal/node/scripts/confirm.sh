@@ -1,6 +1,9 @@
 # shellcheck shell=sh
 # Confirms a change to WG_IFACE: stops the timer write.sh set to undo it,
-# and makes sure the timer's script can't act on the change any more.
+# makes sure the timer's script can't act on the change any more, and
+# settles it: the config the change replaced becomes IFACE.conf.prev, and
+# the preshared key files the new config stopped using are deleted. Until
+# here write.sh kept both, for the timer to go back to.
 #
 # The script may be about to run, or running: a timer that has run out
 # can't be stopped. So the change counts as confirmed only once this script
@@ -12,6 +15,7 @@
 main() {
 	exec </dev/null
 	timer=$WG_REVERT_UNIT
+	conf="$WG_DIR/$WG_IFACE.conf"
 	pending="$WG_DIR/.$WG_IFACE.pending"
 	mine="$WG_DIR/.$WG_IFACE.confirming"
 	# Once the timer is stopped it can't run out; then see whether it has.
@@ -22,6 +26,13 @@ main() {
 	mv -f -- "$pending" "$mine" 2>/dev/null ||
 		die "its timer already undid the change to $WG_IFACE"
 	systemctl reset-failed "$timer.timer" "$timer.service" 2>/dev/null || true
-	rm -f -- "$WG_DIR/$WG_IFACE.conf.revert" "$WG_DIR/.$WG_IFACE.revert" "$mine"
+	if [ -f "$conf.revert" ]; then mv -f -- "$conf.revert" "$conf.prev"; fi
+	# The pending file lists the peers whose key files the change stopped
+	# using, one name a line, as write.sh found them.
+	while read -r peer; do
+		case $peer in '' | *[!a-z0-9-]*) continue ;; esac
+		rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"
+	done <"$mine"
+	rm -f -- "$WG_DIR/.$WG_IFACE.revert" "$mine"
 	out "@confirmed"
 }

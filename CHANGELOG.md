@@ -322,6 +322,51 @@ Notable changes to wglink. The format follows
   act, and only the one whose rename works goes on; and the confirmation
   leaves a change alone whose timer's service is queued, starting or
   running, and reports that the timer is undoing it.
+- What a node's undo timer goes back to now survives until the change is
+  confirmed, and a change that still waits shows in `plan`:
+  - After a confirmation that failed, the node held the new config, so the
+    next `plan` found nothing to do, and an `apply` inside the minute
+    recorded the config as applied while the timer went on to undo it. The
+    probe now reports a change that waits, and `plan` warns about it and
+    plans to write that member again ("settle a change that wasn't
+    confirmed"), which sets a new timer and confirms. If the node restarted
+    meanwhile, the timer is gone and the change stays; `plan` says that the
+    change is unconfirmed until an `apply` settles it. A config that waits
+    is no longer reported as edited by hand.
+  - A second change while the first still waited, as when `apply` was run
+    again after a failed confirmation or after a config that didn't load,
+    took the first, unconfirmed config as its backup and as
+    `IFACE.conf.prev`, so the timer put that one back and the last good
+    config was in neither file. The node now keeps the backup and the
+    timer's script of the first unconfirmed change until one is confirmed,
+    and only starts the timer anew. `IFACE.conf.prev` is written when a
+    change is confirmed, and is the config that change replaced.
+  - A write without a timer (`--no-revert`, or from a machine that reaches
+    the node another way) left an earlier change's timer running, which
+    later put its backup over that write. Such a write now stops the timer
+    and settles the earlier change.
+  - The timer always restarted the interface and left its unit enabled. An
+    interface that was stopped before the change, or whose unit wasn't
+    enabled, is now stopped, or not enabled, again afterwards. The timer
+    also puts the hub drop-in for `wg-quick@IFACE` back as it was before
+    the first unconfirmed change, also when that was "none".
+  - Preshared key files that a new config stopped using were deleted
+    before the change was confirmed, so the config the timer put back
+    named keys the node no longer had on file, and the next `apply` made
+    new keys for both ends. They are deleted when the change is confirmed.
+  - A write or a removal that reached a node while its timer was undoing a
+    change ran across it. Both now stop first and say that the node is
+    undoing a change.
+  - When a write failed after the timer was set, as when the new config
+    didn't load, or the node reported another config than it was sent, the
+    error said nothing of the timer. It now says that the node undoes the
+    change, and within what time.
+  - systemd starts a unit at most 5 times in 10 seconds by default, and a
+    restart past that stops the unit and leaves it stopped. Changes that
+    each restart an interface, and the timer's restart on top of them,
+    could reach that. wglink now clears the unit's count before each of
+    its restarts (`systemctl reset-failed`), in a write and in the timer's
+    script.
 - Hubs start on Ubuntu 26.04. AppArmor confines wg-quick there, and the
   `PostUp` hook that turned on a hub's forwarding can't write to
   `/proc/sys`, so wg-quick deleted the interface again: when `apply`

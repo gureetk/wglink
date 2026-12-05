@@ -41,7 +41,7 @@ func TestSSHSystemd(t *testing.T) {
 		if out, _ := l.tryRoot("systemctl", "is-active", "wglink-revert-"+iface+".timer"); strings.TrimSpace(out) == "active" {
 			t.Error("the undo timer is still armed after apply")
 		}
-		for _, f := range []string{"." + iface + ".revert", iface + ".conf.revert"} {
+		for _, f := range []string{"." + iface + ".revert", iface + ".conf.revert", "." + iface + ".pending", "." + iface + ".rearming", "." + iface + ".confirming"} {
 			if _, err := l.tryRoot("test", "-e", "/etc/wireguard/"+f); err == nil {
 				t.Errorf("%s was left behind", f)
 			}
@@ -140,6 +140,52 @@ func TestSSHSystemd(t *testing.T) {
 		if plan := l.wglink("plan"); !strings.Contains(plan, "Everything is up to date.") {
 			t.Errorf("plan:\n%s", plan)
 		}
+	})
+
+	// CF-05: a confirmation that failed, and wglink is back inside the
+	// minute. The host holds the new config, so comparing configs finds
+	// nothing to do; before, plan said "up to date", and the timer went on
+	// to undo a change that apply had meanwhile recorded as applied.
+	t.Run("a change that waits is settled by the next apply", func(t *testing.T) {
+		l := l.in(t)
+		l.wglink("net", "set", "sys", "--keepalive", "40")
+		l.wglink("plan")
+		sshd.stopListening(l)
+		out, err := l.tryWglink("apply", "--yes")
+		if err == nil || !strings.Contains(out, "couldn't confirm the change to "+iface+" on host") {
+			t.Fatalf("apply without a way back in: %v\n%s", err, out)
+		}
+		sshd.start(l)
+		if got := keepalive(t); !strings.HasSuffix(got, "\t40") {
+			t.Fatalf("the change wasn't made: keepalive %q", got)
+		}
+		if out, _ := l.tryRoot("systemctl", "is-active", "wglink-revert-"+iface+".timer"); strings.TrimSpace(out) != "active" {
+			t.Fatalf("the undo timer is %s after the failed confirmation", out)
+		}
+		plan := l.wglink("plan")
+		for _, want := range []string{
+			"settle a change that wasn't confirmed",
+			"host: an earlier apply changed " + iface + " there and couldn't confirm it; host undoes that change when its timer runs out",
+		} {
+			if !strings.Contains(plan, want) {
+				t.Errorf("plan inside the minute lacks %q:\n%s", want, plan)
+			}
+		}
+		if strings.Contains(plan, "Everything is up to date.") || strings.Contains(plan, "edited on the node") {
+			t.Errorf("plan inside the minute:\n%s", plan)
+		}
+		// This apply confirms, and checks that no timer is left.
+		apply(t, "host: updated live "+iface)
+		if got := keepalive(t); !strings.HasSuffix(got, "\t40") {
+			t.Errorf("keepalive after the apply: %q", got)
+		}
+		if prev := l.nodeFile("host", iface+".conf.prev"); !strings.Contains(prev, "PersistentKeepalive = 35") {
+			t.Errorf(".prev is not the config before the change:\n%s", prev)
+		}
+		if plan := l.wglink("plan"); !strings.Contains(plan, "Everything is up to date.") || strings.Contains(plan, "couldn't confirm") {
+			t.Errorf("plan after the apply:\n%s", plan)
+		}
+		l.pingAll([]string{"alpha", "host"}, addrs)
 	})
 
 	t.Run("removing the network removes the unit", func(t *testing.T) {
