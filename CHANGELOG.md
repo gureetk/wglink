@@ -194,6 +194,10 @@ Notable changes to wglink. The format follows
   covers kernel and userspace (wireguard-go) interfaces alike. Where `wg`
   can't list them, a running interface is a plan problem and wglink changes
   nothing for it.
+- When picking subnets and ports, wglink left out everything on a link named
+  like any network's interface, on every node. It now leaves a name out only
+  on the members of that network, so another link of that name on a node
+  outside the network counts as in use, like any other.
 - A probe that says anything but "managed" or "unmanaged" of a config
   fails. Before, any other answer read as "no config", for which wglink
   plans a new interface.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gureetk/wglink/internal/node"
 	"github.com/gureetk/wglink/internal/nodetest"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
@@ -227,5 +228,45 @@ func TestLinkOfUnknownKind(t *testing.T) {
 	_, p := l.plan(changedNet, Options{})
 	if len(p.Problems) != 1 || !strings.Contains(p.Problems[0], "nas: wireguard-tools is not installed") {
 		t.Errorf("problems without wg: %q", p.Problems)
+	}
+}
+
+// TestUsedCountsLinksOutsideTheNetwork: pi isn't in lab, but has a link
+// named wg-lab of its own, with an address in the first subnet wglink
+// picks. Before, a link with the name of any network's interface was left
+// out on every node, so home, which pi is in, got that subnet and clashed
+// with the link on pi.
+func TestUsedCountsLinksOutsideTheNetwork(t *testing.T) {
+	const yaml = base + "  lab: {members: [pve1, nas]}\n  home: {members: [nas, pi]}\n"
+	l := newLab(t, "pve1", "nas", "pi")
+	l.fakes["pi"].WriteStub("addr", "7: wg-lab    inet 10.99.0.7/24 scope global wg-lab\n")
+	l.fakes["pi"].WriteStub("route4", "10.99.0.0/24 dev wg-lab proto kernel scope link src 10.99.0.7\n")
+	// On a member, the network's own interface doesn't count.
+	l.fakes["nas"].WriteStub("addr", "7: wg-lab    inet 10.99.0.2/24 scope global wg-lab\n")
+	_, p := l.plan(yaml, Options{})
+	if len(p.Problems) > 0 {
+		t.Fatalf("problems: %v", p.Problems)
+	}
+	subnets := map[string]string{}
+	for _, n := range p.Networks {
+		subnets[n.Name] = n.Subnet.String()
+	}
+	// Networks get their subnets in name order: home first.
+	if subnets["home"] != "10.99.1.0/24" || subnets["lab"] != "10.99.0.0/24" {
+		t.Errorf("subnets = %v, want home past pi's own 10.99.0.0/24, and lab, which pi isn't in, at 10.99.0.0/24", subnets)
+	}
+
+	s := l.session(yaml)
+	ours := s.ownIfaces()
+	if !ours["nas"]["wg-lab"] || !ours["nas"]["wg-home"] || !ours["pve1"]["wg-lab"] || ours["pve1"]["wg-home"] || ours["pi"]["wg-lab"] || !ours["pi"]["wg-home"] {
+		t.Errorf("ownIfaces = %v", ours)
+	}
+	// A config of wglink's still makes an interface wglink's anywhere.
+	f := &node.Facts{
+		Addrs:   []node.Addr{{Iface: "wg-lab", Prefix: netip.MustParsePrefix("10.99.1.7/24")}, {Iface: "wg-old", Prefix: netip.MustParsePrefix("10.99.9.1/24")}},
+		Managed: map[string]string{"wg-old": "old"},
+	}
+	if uses, _ := used(f, ours["pi"]); len(uses) != 1 || uses[0].What != "address on wg-lab" {
+		t.Errorf("used on pi = %v", uses)
 	}
 }

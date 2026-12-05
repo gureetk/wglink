@@ -364,10 +364,7 @@ func (s *Session) ipamRequest(facts map[string]*node.Facts) ipam.Request {
 	host, _ := os.Hostname()
 	dir, _ := filepath.Abs(s.Dir)
 	req.Seed = host + "\x00" + dir
-	ours := map[string]bool{}
-	for _, n := range s.Inv.Networks {
-		ours[n.IfaceName()] = true
-	}
+	ours := s.ownIfaces()
 	for _, name := range s.Inv.NetworkNames() {
 		n := s.Inv.Networks[name]
 		net := ipam.Net{Name: name, Subnet: n.Subnet.Prefix, IPv6: n.IPv6.On, Subnet6: n.IPv6.Subnet, Port: uint16(n.Port)}
@@ -386,13 +383,33 @@ func (s *Session) ipamRequest(facts map[string]*node.Facts) ipam.Request {
 		req.Networks = append(req.Networks, net)
 	}
 	for name, f := range facts {
-		uses, ports := used(f, ours)
+		uses, ports := used(f, ours[name])
 		req.Used[name], req.Ports[name] = append(req.Used[name], uses...), ports
 	}
 	return req
 }
 
-// used lists a node's addresses, routes and UDP ports, leaving out wglink's own interfaces.
+// ownIfaces lists, for each node, the interface names wglink.yaml gives
+// it: one for each network it is a member of. What has such a name on the
+// node is wglink's, or apply replaces it (--adopt), or the plan has a
+// problem with it. The same name on a node outside the network is just
+// another link there.
+func (s *Session) ownIfaces() map[string]map[string]bool {
+	ours := map[string]map[string]bool{}
+	for _, n := range s.Inv.Networks {
+		for _, m := range n.Members {
+			if ours[m.Name] == nil {
+				ours[m.Name] = map[string]bool{}
+			}
+			ours[m.Name][n.IfaceName()] = true
+		}
+	}
+	return ours
+}
+
+// used lists a node's addresses, routes and UDP ports, leaving out
+// wglink's own interfaces there: the ones named in ours, and the ones whose
+// config wglink wrote.
 func used(f *node.Facts, ours map[string]bool) ([]ipam.Use, []uint16) {
 	skip := func(iface string) bool { return ours[iface] || f.Managed[iface] != "" }
 	var out []ipam.Use
@@ -727,10 +744,7 @@ func (s *Session) desired(ctx context.Context, p *Plan, n *config.Network, membe
 // routes, where wg-quick couldn't add the route, and routing members that
 // won't forward.
 func (s *Session) checkRoutes(p *Plan, n *config.Network) {
-	ours := map[string]bool{}
-	for _, other := range s.Inv.Networks {
-		ours[other.IfaceName()] = true
-	}
+	ours := s.ownIfaces()
 	for _, m := range n.Members {
 		if len(m.Routes) == 0 {
 			continue
@@ -755,7 +769,7 @@ func (s *Session) checkRoutes(p *Plan, n *config.Network) {
 			if other.Name == m.Name || f == nil {
 				continue
 			}
-			uses, _ := used(f, ours)
+			uses, _ := used(f, ours[other.Name])
 			for _, r := range m.Routes {
 				for _, u := range uses {
 					if u.Prefix.Overlaps(r) {
