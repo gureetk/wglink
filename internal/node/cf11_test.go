@@ -150,8 +150,8 @@ func TestProbePSKHashes(t *testing.T) {
 		"63 digits":         pskHash[:63],
 		"65 digits":         pskHash + "0",
 		"not hex":           "g" + pskHash[1:],
-		"escape":            "\x1b[2J" + pskHash[7:],
-		"escape byte":       "" + pskHash[1:],
+		"escape as text":    `\x1b[2J` + pskHash[7:],
+		"escape byte":       "\x1b" + pskHash[1:],
 		"a second word":     pskHash + " MARK",
 		"a key, not a hash": "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=",
 	} {
