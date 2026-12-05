@@ -47,8 +47,8 @@ All 3 links are ok.
   IPv6 subnet and every pair of peers a preshared key, and replace keys with
   one command.
 - **Plan before you apply.** Every change is previewed. Peer changes load
-  live with `wg syncconf`; only address, port and MTU changes restart an
-  interface.
+  live with `wg syncconf`; only changes to `[Interface]`, such as the
+  address, port or MTU, restart an interface.
 - **Drift detection.** Edits made by hand on a machine show up in `plan` and
   `status`, and `apply` puts the file back.
 - **Health at a glance.** `status` judges every link from handshakes and pings
@@ -813,7 +813,12 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    port and addresses count as in use too.
 3. **Diff.** wglink renders each member's `wg-quick` config and compares it
    with what's on the node. Peer changes can load live. Address, port and MTU
-   changes need a restart. A config whose hash no longer matches the last
+   changes need a restart, and so does any line in `[Interface]` that
+   wglink doesn't write there, such as a `PostUp`, `DNS` or `Table` added
+   by hand: `wg-quick` reads those only when the interface starts, and a
+   live load would leave what they did as it is. The plan line says
+   "settings in [Interface] that wglink doesn't write", without the line.
+   A config whose hash no longer matches the last
    apply was edited by hand, unless it is exactly the config wglink would
    write: then an apply stopped after putting it in place and before
    loading it, or before it heard back, and the plan restarts the

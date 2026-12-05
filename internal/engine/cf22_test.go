@@ -92,14 +92,15 @@ func TestConfigKeyGoneOrDamaged(t *testing.T) {
 
 // A key line written another way than wglink's, which wg reads all the
 // same, isn't taken for a damaged one: plan shows the hand edit as one,
-// as before, and nothing about the key.
+// and nothing about the key. The probe hides such a line, so it can be any
+// setting of wg-quick's, which only a restart undoes (CF-23).
 func TestConfigKeyWrittenAnotherWay(t *testing.T) {
 	l := newLab(t, "pve1", "nas")
 	l.apply(labNet, Options{})
 	line := l.keyLine("nas")
 	l.editConf("nas", line+"\n", strings.ReplaceAll(line, " ", "")+" # by hand\n")
 	_, p := l.plan(labNet, Options{})
-	if m := members(p, "lab"); m["nas"].Action != Live || !slices.Equal(m["nas"].Reasons, []string{"edited on the node since the last apply", "undo edits made on the node"}) {
+	if m := members(p, "lab"); m["nas"].Action != Restart || !slices.Equal(m["nas"].Reasons, []string{"edited on the node since the last apply", "settings in [Interface] that wglink doesn't write"}) {
 		t.Errorf("plan:\n%s", render(p))
 	}
 }

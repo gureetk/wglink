@@ -95,7 +95,12 @@ port and addresses count as in use too.</p>
 <li>
 <p><strong>Diff.</strong> wglink renders each member's <code>wg-quick</code> config and compares it
 with what's on the node. Peer changes can load live. Address, port and MTU
-changes need a restart. A config whose hash no longer matches the last
+changes need a restart, and so does any line in <code>[Interface]</code> that
+wglink doesn't write there, such as a <code>PostUp</code>, <code>DNS</code> or <code>Table</code> added
+by hand: <code>wg-quick</code> reads those only when the interface starts, and a
+live load would leave what they did as it is. The plan line says
+&quot;settings in [Interface] that wglink doesn't write&quot;, without the line.
+A config whose hash no longer matches the last
 apply was edited by hand, unless it is exactly the config wglink would
 write: then an apply stopped after putting it in place and before
 loading it, or before it heard back, and the plan restarts the
