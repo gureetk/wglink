@@ -170,6 +170,12 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 		}
 	}
 
+	// Addresses Load dropped from the state file: the allocator gives
+	// those members new ones below.
+	for _, msg := range s.State.Dropped {
+		p.warn("%s", msg)
+	}
+
 	// Ask each node about the interfaces it has, or should have.
 	ifaces := map[string]map[string]bool{}
 	want := func(nodeName, iface string) {

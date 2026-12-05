@@ -201,7 +201,9 @@ func (s *Session) Check(ctx context.Context, name string) (*node.Facts, error) {
 	return nd.Probe(ctx, nil)
 }
 
-// SaveState writes the state file.
+// SaveState writes the state file. Like state.Save, it drops member
+// addresses the recorded subnet can't hold and never writes a file Load
+// would refuse.
 func (s *Session) SaveState() error { return s.State.Save(s.Dir) }
 
 // each runs fn for every name, at most Parallel at a time, and returns
