@@ -15,6 +15,8 @@ import (
 // Facts is what Probe learns about a node.
 type Facts struct {
 	Hostname string
+	// UID is the user id scripts run as, or -1 if the node didn't report
+	// one that reads as a number, so that only a plain 0 counts as root.
 	UID      int
 	OS       string // ID from /etc/os-release
 	Have     map[string]bool
@@ -114,7 +116,7 @@ func (n Node) Probe(ctx context.Context, ifaces []string) (*Facts, error) {
 }
 
 func parseProbe(out []byte) (*Facts, error) {
-	f := &Facts{Have: map[string]bool{}, WGPorts: map[string]uint16{}, Managed: map[string]string{}, Ifaces: map[string]*Iface{}}
+	f := &Facts{UID: -1, Have: map[string]bool{}, WGPorts: map[string]uint16{}, Managed: map[string]string{}, Ifaces: map[string]*Iface{}}
 	var cur *Iface
 	sawEnd := false
 	for _, d := range parse(out) {
@@ -122,7 +124,7 @@ func parseProbe(out []byte) (*Facts, error) {
 		case "hostname":
 			f.Hostname = d.arg
 		case "uid":
-			f.UID, _ = strconv.Atoi(d.arg)
+			f.UID = parseUID(d.arg)
 		case "os":
 			f.OS = d.arg
 		case "have":
@@ -201,6 +203,17 @@ func parseProbe(out []byte) (*Facts, error) {
 		return nil, fmt.Errorf("probe output ended early")
 	}
 	return f, nil
+}
+
+// parseUID reads what "id -u" printed: decimal digits that fit a uid_t, or
+// else -1, so that a missing or garbled value never reads as root.
+// ParseUint in base 10 takes no sign, prefix, underscore or space.
+func parseUID(s string) int {
+	uid, err := strconv.ParseUint(s, 10, 32)
+	if err != nil {
+		return -1
+	}
+	return int(uid)
 }
 
 func lines(b []byte) []string {

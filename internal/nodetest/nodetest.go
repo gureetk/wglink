@@ -210,8 +210,9 @@ echo "64 bytes from $ip: icmp_seq=1 ttl=64 time=0.42 ms"
 	"journalctl": "#!/bin/sh\necho 'journal: handshake failed'\n",
 	// The clock reads $STUB/now when set.
 	"date": "#!/bin/sh\nif [ \"$1\" = +%s ] && [ -e \"$STUB/now\" ]; then cat \"$STUB/now\"; exit 0; fi\nPATH=$STUB_SYSPATH\nexec date \"$@\"\n",
-	// Pretend to be root, as wglink requires.
-	"id": "#!/bin/sh\nif [ \"$1\" = -u ]; then echo 0; else PATH=$STUB_SYSPATH; exec id \"$@\"; fi\n",
+	// Pretend to be root, as wglink requires, or print $STUB/uid as the
+	// user id when set.
+	"id": "#!/bin/sh\nif [ \"$1\" = -u ]; then if [ -e \"$STUB/uid\" ]; then cat \"$STUB/uid\"; else echo 0; fi; else PATH=$STUB_SYSPATH; exec id \"$@\"; fi\n",
 }
 
 // Shells lists the shells scripts must work under, by name.
@@ -376,6 +377,7 @@ type Fake struct {
 	shell    []string
 	env      []string
 	bin      string // the stubs
+	sys      string // the userland's PATH
 	Userland string // System or Busybox
 	Stub     string // stub tool state
 	Dir      string // stands in for /etc/wireguard
@@ -414,6 +416,7 @@ func NewIn(t testing.TB, shell []string, keyBase int, userland string) *Fake {
 		}
 	}
 	sys := sysPath(t, userland)
+	f.sys = sys
 	f.env = []string{
 		"PATH=" + bin + ":" + sys,
 		"STUB=" + f.Stub,
@@ -431,6 +434,32 @@ func NewIn(t testing.TB, shell []string, keyBase int, userland string) *Fake {
 func (f *Fake) SetEnv(key, value string) {
 	f.env = slices.DeleteFunc(f.env, func(e string) bool { return strings.HasPrefix(e, key+"=") })
 	f.env = append(f.env, key+"="+value)
+}
+
+// Hide takes tools out of the userland the fake's scripts see, as on a node
+// without them; the stubs stay. Call it before Exec.
+func (f *Fake) Hide(tools ...string) {
+	f.t.Helper()
+	dir := f.t.TempDir()
+	for _, d := range filepath.SplitList(f.sys) {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		for _, e := range entries {
+			link := filepath.Join(dir, e.Name())
+			if slices.Contains(tools, e.Name()) {
+				continue
+			}
+			if _, err := os.Lstat(link); err == nil {
+				continue // an earlier PATH entry has it
+			}
+			if err := os.Symlink(filepath.Join(d, e.Name()), link); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	f.SetEnv("PATH", f.bin+":"+dir)
 }
 
 // Exec writes a wrapper that runs wglink's scripts as if on this fake and

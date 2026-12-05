@@ -85,8 +85,11 @@ func (n Node) Discover(ctx context.Context) (string, []Guest, error) {
 	for i := range guests {
 		byID[guests[i].Type+"/"+strconv.Itoa(guests[i].VMID)] = &guests[i]
 	}
+	sawEnd = false
 	for _, d := range parse(out) {
 		switch d.key {
+		case "end":
+			sawEnd = true
 		case "guest":
 			if g := byID[d.arg]; g != nil {
 				g.Addrs, g.Err = guestAddrs(g.Type, d.raw)
@@ -97,6 +100,9 @@ func (n Node) Discover(ctx context.Context) (string, []Guest, error) {
 				g.Err = msg
 			}
 		}
+	}
+	if !sawEnd {
+		return "", nil, fmt.Errorf("%s: discover output ended early", n.Runner)
 	}
 	return host, guests, nil
 }

@@ -807,7 +807,10 @@ func (s *Session) checkNodes(p *Plan, members map[string]bool) {
 		if !f.Have["ip"] {
 			p.problem("%s: iproute2 is not installed (%s)", name, InstallHint(f.OS, "iproute2"))
 		}
-		if f.UID != 0 {
+		switch {
+		case f.UID < 0:
+			p.problem("%s: couldn't tell which user wglink runs as there (\"id -u\" printed no number); wglink needs root there", name)
+		case f.UID != 0:
 			p.problem("%s: wglink needs root there; connect as root or set sudo: true", name)
 		}
 		if !f.Systemd && n.Service != "none" {

@@ -42,6 +42,21 @@ func (s *Session) planPSKs(p *Plan, n *config.Network, sn *state.Network) {
 	if !n.PSK {
 		return
 	}
+	// Nodes report preshared keys only by their SHA-256. A node without
+	// sha256sum reports none, which must not read as "no key": every apply
+	// would make new ones for its pairs.
+	hashless := map[string]bool{}
+	for _, m := range n.Members {
+		if f := p.facts[m.Name]; f != nil && !f.Have["sha256sum"] {
+			hashless[m.Name] = true
+			msg := fmt.Sprintf("%s: sha256sum is not installed (%s); network %s has preshared keys, which wglink compares by their hashes", m.Name, InstallHint(f.OS, "coreutils"), n.Name)
+			if p.inNodeScope(m.Name) {
+				p.problem("%s", msg)
+			} else {
+				p.warn("%s", msg)
+			}
+		}
+	}
 	for i, ma := range n.Members {
 		for _, mb := range n.Members[i+1:] {
 			a, b := ma.Name, mb.Name
@@ -54,6 +69,13 @@ func (s *Session) planPSKs(p *Plan, n *config.Network, sn *state.Network) {
 			fa, fb := p.pskFile(n, a, b), p.pskFile(n, b, a)
 			st := pskNone
 			switch {
+			case hashless[a] || hashless[b]:
+				// Their keys can't be compared. A member in --node stops
+				// apply above; one outside isn't written. Each keeps the
+				// key it has, unless one that's written has none.
+				if !(p.applies(a) && !hashless[a] && fa == "" || p.applies(b) && !hashless[b] && fb == "") {
+					st = pskKeep
+				}
 			case s.manual(b):
 				if h := given(sn, b, a); h != "" && h == fa {
 					st = pskKeep
@@ -141,12 +163,13 @@ func andList(names []string) string {
 }
 
 // changedPSKs lists the peers whose preshared key for a manual node is no
-// longer the one its last export gave it.
+// longer the one its last export gave it. A peer without sha256sum, which
+// can't say, isn't listed; planPSKs reports it.
 func (s *Session) changedPSKs(p *Plan, n *config.Network, member string, sm *state.Member) []string {
 	var out []string
 	for _, peer := range n.Members {
 		h := sm.PSKs[peer.Name]
-		if h != "" && p.facts[peer.Name] != nil && p.pskFile(n, peer.Name, member) != h {
+		if f := p.facts[peer.Name]; h != "" && f != nil && f.Have["sha256sum"] && p.pskFile(n, peer.Name, member) != h {
 			out = append(out, peer.Name)
 		}
 	}

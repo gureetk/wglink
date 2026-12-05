@@ -77,9 +77,11 @@ wglink net set lab --psk          # or for an existing network
 <code>/etc/wireguard/IFACE.psk.PEER</code> with mode 0600, before either config uses
 it. <code>plan</code> compares keys by their SHA-256 hashes, so it can tell when a pair
 doesn't match, or a new key isn't loaded yet, without the keys leaving the
-nodes. <code>wglink rotate</code> replaces a member's preshared keys along with its key
-pair. For a phone, each <code>wglink export</code> makes new keys: its peers store
-theirs, and the config carries the phone's.</p>
+nodes. The nodes need <code>sha256sum</code> for that: <code>plan</code> reports a member without
+it as a problem, and <code>apply</code> makes no keys until it's installed.
+<code>wglink rotate</code> replaces a member's preshared keys along with its key pair.
+For a phone, each <code>wglink export</code> makes new keys: its peers store theirs,
+and the config carries the phone's.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="ipv6.html"><span>Previous</span>IPv6</a>
