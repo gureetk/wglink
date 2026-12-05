@@ -780,7 +780,10 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    for that network, or a warning when `--net` leaves it out, and the
    other networks are planned and can be applied with `--net`. What the
    broken network pins or has recorded, its subnets and its port, stays
-   taken, so no other network is given them in the meantime.
+   taken, so no other network is given them in the meantime. An interface
+   wglink set up that this run doesn't remove, as one of a network deleted
+   from `wglink.yaml` while `--net` names another, keeps running, so its
+   port and addresses count as in use too.
 3. **Diff.** wglink renders each member's `wg-quick` config and compares it
    with what's on the node. Peer changes can load live. Address, port and MTU
    changes need a restart. A config whose hash no longer matches the last

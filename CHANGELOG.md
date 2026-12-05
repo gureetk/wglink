@@ -597,6 +597,13 @@ Notable changes to wglink. The format follows
   differently from one run to the next: the endpoint problems of several
   nodes, the networks a pinned or recorded subnet overlaps, and the network
   named when a port is taken by more than one. They are in name order now.
+- An interface left from a network deleted from `wglink.yaml`, or from a
+  network a node left, counted as free while it still ran, whenever `--net`
+  or `--node` left its removal out of the run: `apply --net new` could give
+  `new` the old interface's port or subnet, and `new` then couldn't start
+  beside it. Such an interface now counts as in use until a run removes
+  it. One that a network still has under its old name, after
+  `net set --iface`, still holds that network's own port and subnet.
 - An `apply` that was cut off can be run again to the end state it would
   have reached:
   - A removal whose answer was lost, with the interface already gone from
