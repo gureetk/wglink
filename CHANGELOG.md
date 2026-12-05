@@ -261,6 +261,12 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- Standard input from `/dev/null`, as in a cron job or a CI step, passed
+  for a terminal, being a character device: `apply`, `rotate` and
+  `state rebuild` asked, read the end of the file as "no", said
+  "Nothing changed." or "Nothing saved." and exited 0, and `wglink ui`
+  started. They now stop with an error that names `--yes`, as they did
+  with input from a pipe.
 - One inventory no longer removes or rewrites what another inventory set up
   on a node they share. wglink's marker names a network, not an inventory,
   and wglink went by the marker alone:
