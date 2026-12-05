@@ -47,14 +47,7 @@ type Node struct {
 	Service string // auto, systemd or none
 }
 
-var (
-	// oldIfaceRE is wg-quick's pattern for interface names, wider than the
-	// one wglink creates names by (wgconf.ValidIface). Names that match it
-	// may exist from before wglink narrowed its own, so probing, reading
-	// status and removing still take them: see existingIface.
-	oldIfaceRE = regexp.MustCompile(`^[a-zA-Z0-9_=+.-]{1,15}$`)
-	nameRE     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-)
+var nameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 // run builds the named script with vars and runs it.
 func (n Node) run(ctx context.Context, name string, vars map[string]string) ([]byte, error) {
@@ -150,7 +143,7 @@ func checkNewIface(iface string) error {
 // "-", which tools would read as an option, and "." and "..", which can't
 // name a device and would name directories.
 func existingIface(s string) bool {
-	return oldIfaceRE.MatchString(s) && s[0] != '-' && s != "." && s != ".."
+	return wgconf.QuickIface(s) && s[0] != '-' && s != "." && s != ".."
 }
 
 // Removable reports whether Probe and Remove take an interface named s: a
