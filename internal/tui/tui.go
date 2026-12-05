@@ -18,6 +18,7 @@ import (
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/edit"
 	"github.com/gureetk/wglink/internal/engine"
+	"github.com/gureetk/wglink/internal/sanitize"
 )
 
 // Backend is what the dashboard drives: the engine, or a fake in tests.
@@ -226,7 +227,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.finish(log, msg.err != nil), nil
 	case formMsg:
 		if msg.err != nil {
-			m.note = "Couldn't read the inventory: " + msg.err.Error()
+			m.note = "Couldn't read the inventory: " + sanitize.Text(msg.err.Error())
 			return m, nil
 		}
 		m.screen = msg.screen
@@ -238,7 +239,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.form.start()
 	case addedMsg:
 		if msg.err != nil {
-			m.form.err = msg.err.Error()
+			m.form.err = sanitize.Text(msg.err.Error())
 			return m, nil
 		}
 		m.screen, m.form = dashboard, nil
@@ -246,7 +247,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case connectedMsg:
 		if msg.err != nil {
-			m.form.err = msg.err.Error()
+			m.form.err = sanitize.Text(msg.err.Error())
 			return m, nil
 		}
 		m.form = nil
@@ -268,10 +269,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// finish shows lines of output until a key is pressed.
+// finish shows lines of output until a key is pressed. They hold errors
+// and names from nodes, so they are shown through sanitize.Text.
 func (m Model) finish(lines []string, failed bool) Model {
 	m.screen, m.failed = done, failed
-	m.vp.SetContent(strings.Join(lines, "\n"))
+	m.vp.SetContent(sanitize.Text(strings.Join(lines, "\n")))
 	m.vp.GotoTop()
 	return m
 }
@@ -393,7 +395,7 @@ func (m Model) View() tea.View {
 			help = m.note + "\n" + faint.Render(help)
 		}
 	case planning:
-		body, help = m.spin.View()+" Planning "+m.network+"…", "ctrl+c quit"
+		body, help = m.spin.View()+" Planning "+sanitize.Line(m.network)+"…", "ctrl+c quit"
 	case reviewing:
 		body, help = m.vp.View(), "↑/↓ scroll · esc back"
 		switch {
@@ -405,9 +407,9 @@ func (m Model) View() tea.View {
 			help = "a apply · " + help
 		}
 	case confirming:
-		body, help = m.vp.View(), bold.Render("Apply these changes to "+m.network+"? y/n")
+		body, help = m.vp.View(), bold.Render("Apply these changes to "+sanitize.Line(m.network)+"? y/n")
 	case applying:
-		body, help = m.spin.View()+" Applying "+m.network+"…", "Changes run to the end; nodes undo any they can't confirm."
+		body, help = m.spin.View()+" Applying "+sanitize.Line(m.network)+"…", "Changes run to the end; nodes undo any they can't confirm."
 	case done:
 		body, help = m.vp.View(), "any key: back to the dashboard"
 	case addingNode, connecting:
@@ -429,7 +431,7 @@ func (m Model) View() tea.View {
 func (m Model) dashboard() string {
 	switch {
 	case m.report == nil && m.err != nil:
-		return red.Render("Couldn't check the networks: " + m.err.Error())
+		return red.Render("Couldn't check the networks: " + sanitize.Text(m.err.Error()))
 	case m.report == nil:
 		return "Checking your networks…"
 	case len(m.report.Networks) == 0:
@@ -455,7 +457,7 @@ func (m Model) dashboard() string {
 		if mark == "" {
 			mark = yellow.Render("•")
 		}
-		line := fmt.Sprintf("%s %s %d/%d", mark, n.Name, ok, all)
+		line := fmt.Sprintf("%s %s %d/%d", mark, sanitize.Line(n.Name), ok, all)
 		if i == m.sel {
 			line = picked.Render(" " + line + " ")
 		} else {
@@ -465,7 +467,7 @@ func (m Model) dashboard() string {
 	}
 	left := bold.Render("NETWORKS") + "\n" + strings.Join(list, "\n")
 	if m.err != nil {
-		left += "\n\n" + red.Render("Last check failed:\n"+m.err.Error())
+		left += "\n\n" + red.Render("Last check failed:\n"+sanitize.Text(m.err.Error()))
 	}
 	n := m.report.Networks[m.sel]
 	var b bytes.Buffer

@@ -12,6 +12,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/engine"
+	"github.com/gureetk/wglink/internal/sanitize"
 )
 
 // scope holds the flags that narrow plan, apply and status.
@@ -131,7 +132,7 @@ func (a *app) apply(cmd *cobra.Command, opts engine.Options, yes bool) error {
 	}
 	fmt.Fprintln(out)
 	err = s.Apply(cmd.Context(), p, func(format string, args ...any) {
-		fmt.Fprintf(out, "  %s\n", fmt.Sprintf(format, args...))
+		fmt.Fprintf(out, "  %s\n", sanitize.Text(fmt.Sprintf(format, args...)))
 	})
 	if err != nil {
 		return err

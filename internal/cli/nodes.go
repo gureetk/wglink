@@ -12,6 +12,7 @@ import (
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/edit"
 	"github.com/gureetk/wglink/internal/engine"
+	"github.com/gureetk/wglink/internal/sanitize"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
@@ -117,7 +118,7 @@ func check(cmd *cobra.Command, i *inventory, name string) {
 	defer cancel()
 	facts, err := s.Check(ctx, name)
 	if err != nil {
-		fmt.Fprintf(out, "Couldn't reach %s yet (saved anyway): %v\n", name, err)
+		fmt.Fprintf(out, "Couldn't reach %s yet (saved anyway): %s\n", name, sanitize.Text(err.Error()))
 		return
 	}
 	var notes []string

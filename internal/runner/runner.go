@@ -14,6 +14,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/gureetk/wglink/internal/sanitize"
 )
 
 // What wglink keeps of a command's output. A command that prints more is
@@ -52,6 +54,8 @@ type Runner interface {
 type ExitError struct {
 	Target string
 	Code   int
+	// Stderr is what the command printed there, as it printed it. Error
+	// shows it through sanitize.Text, since it comes from the node.
 	Stderr string
 }
 
@@ -60,7 +64,7 @@ func (e *ExitError) Error() string {
 	if msg == "" {
 		return fmt.Sprintf("%s: exit status %d", e.Target, e.Code)
 	}
-	return fmt.Sprintf("%s: %s", e.Target, msg)
+	return sanitize.Text(fmt.Sprintf("%s: %s", e.Target, msg))
 }
 
 // Local runs commands on this machine.

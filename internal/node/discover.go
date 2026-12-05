@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/gureetk/wglink/internal/sanitize"
 )
 
 // Guest is a container or VM on a Proxmox VE host.
@@ -67,7 +69,7 @@ func (n Node) Discover(ctx context.Context) (string, []Guest, error) {
 		if g.Node != host || g.Template != 0 || (g.Type != "lxc" && g.Type != "qemu") {
 			continue
 		}
-		guests = append(guests, Guest{Type: g.Type, VMID: g.VMID, Name: g.Name, Status: g.Status})
+		guests = append(guests, Guest{Type: g.Type, VMID: g.VMID, Name: sanitize.Line(g.Name), Status: sanitize.Line(g.Status)})
 		if g.Status == "running" {
 			running = append(running, g.Type+"/"+strconv.Itoa(g.VMID))
 		}
@@ -97,7 +99,7 @@ func (n Node) Discover(ctx context.Context) (string, []Guest, error) {
 		case "failed":
 			id, msg, _ := strings.Cut(d.arg, " ")
 			if g := byID[id]; g != nil {
-				g.Err = msg
+				g.Err = sanitize.Line(msg)
 			}
 		}
 	}

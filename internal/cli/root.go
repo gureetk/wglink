@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/spf13/cobra"
+
+	"github.com/gureetk/wglink/internal/sanitize"
 )
 
 // Main runs wglink with os.Args and returns the exit code.
@@ -25,8 +28,14 @@ func Main() int {
 	if errors.As(err, &ec) {
 		return ec.code
 	}
-	fmt.Fprintln(os.Stderr, "wglink:", err)
+	printError(os.Stderr, err)
 	return 1
+}
+
+// printError prints the error a command ended with. It can quote a node
+// or the state file, so it is shown through sanitize.Text.
+func printError(w io.Writer, err error) {
+	fmt.Fprintln(w, "wglink:", sanitize.Text(err.Error()))
 }
 
 // exitCode ends wglink with a code and no message, when output already explains why.

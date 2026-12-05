@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/netip"
 	"strings"
+
+	"github.com/gureetk/wglink/internal/sanitize"
 )
 
 // Style colors terminal output; the zero value prints plain text.
@@ -31,20 +33,21 @@ func Subnets(v4, v6 netip.Prefix) string {
 	return v4.String()
 }
 
-// WritePlan prints a plan for people.
+// WritePlan prints a plan for people. Names and messages can come from
+// nodes and the state file, so they are shown through sanitize.
 func WritePlan(w io.Writer, p *Plan, st Style) {
 	for i, n := range p.Networks {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		fmt.Fprintf(w, "%s   %s   %s   udp/%d\n", st.Bold("network "+n.Name), n.Iface, Subnets(n.Subnet, n.Subnet6), n.Port)
+		fmt.Fprintf(w, "%s   %s   %s   udp/%d\n", st.Bold("network "+sanitize.Line(n.Name)), sanitize.Line(n.Iface), Subnets(n.Subnet, n.Subnet6), n.Port)
 		width := 0
 		for _, m := range n.Members {
-			width = max(width, len(m.Node))
+			width = max(width, len(sanitize.Line(m.Node)))
 		}
 		for _, m := range n.Members {
 			sym, text := memberLine(m)
-			fmt.Fprintf(w, "  %s %-*s  %-15s %s\n", colorSym(st, sym), width, m.Node, addrOrDash(m), text)
+			fmt.Fprintf(w, "  %s %-*s  %-15s %s\n", colorSym(st, sym), width, sanitize.Line(m.Node), addrOrDash(m), sanitize.Line(text))
 		}
 	}
 	if len(p.Removals) > 0 {
@@ -53,11 +56,12 @@ func WritePlan(w io.Writer, p *Plan, st Style) {
 		}
 		fmt.Fprintln(w, st.Bold("remove"))
 		for _, r := range p.Removals {
+			node, iface, reason := sanitize.Line(r.Node), sanitize.Line(r.Iface), sanitize.Line(r.Reason)
 			if r.Gone {
-				fmt.Fprintf(w, "  %s %s %s   %s (forget only)\n", st.Dim("-"), r.Node, r.Iface, r.Reason)
+				fmt.Fprintf(w, "  %s %s %s   %s (forget only)\n", st.Dim("-"), node, iface, reason)
 				continue
 			}
-			fmt.Fprintf(w, "  %s %s %s   %s\n", st.Red("-"), r.Node, r.Iface, r.Reason)
+			fmt.Fprintf(w, "  %s %s %s   %s\n", st.Red("-"), node, iface, reason)
 		}
 	}
 	if len(p.Warnings) > 0 {
@@ -134,8 +138,11 @@ func addrOrDash(m *MemberPlan) string {
 	return "-"
 }
 
-// indentRest keeps multi-line messages aligned under their first line.
-func indentRest(s string) string { return strings.ReplaceAll(strings.TrimSpace(s), "\n", "\n    ") }
+// indentRest shows a message, which may hold text from a node, through
+// sanitize.Text, and keeps its lines aligned under the first.
+func indentRest(s string) string {
+	return strings.ReplaceAll(sanitize.Text(strings.TrimSpace(s)), "\n", "\n    ")
+}
 
 // WriteStatus prints a status report for people.
 func WriteStatus(w io.Writer, r *Report, st Style) {
@@ -151,17 +158,17 @@ func WriteStatus(w io.Writer, r *Report, st Style) {
 		if n.Subnet.IsValid() {
 			where = fmt.Sprintf("%s   udp/%d", Subnets(n.Subnet, n.Subnet6), n.Port)
 		}
-		fmt.Fprintf(w, "%s   %s   %s\n", st.Bold("network "+n.Name), n.Iface, where)
+		fmt.Fprintf(w, "%s   %s   %s\n", st.Bold("network "+sanitize.Line(n.Name)), sanitize.Line(n.Iface), where)
 		width := 0
 		for _, m := range n.Members {
-			width = max(width, len(m.Node))
+			width = max(width, len(sanitize.Line(m.Node)))
 		}
 		for _, m := range n.Members {
 			addr := "-"
 			if m.Addr.IsValid() {
 				addr = m.Addr.String()
 			}
-			fmt.Fprintf(w, "  %-*s  %-15s %s\n", width, m.Node, addr, memberStatus(st, m))
+			fmt.Fprintf(w, "  %-*s  %-15s %s\n", width, sanitize.Line(m.Node), addr, memberStatus(st, m))
 		}
 		if len(n.Links) == 0 {
 			continue
@@ -170,7 +177,7 @@ func WriteStatus(w io.Writer, r *Report, st Style) {
 		var rows [][3]string
 		var states []LinkState
 		for _, l := range n.Links {
-			rows = append(rows, [3]string{l.A + " <-> " + l.B, l.Note, traffic(l.Health)})
+			rows = append(rows, [3]string{sanitize.Line(l.A + " <-> " + l.B), sanitize.Line(l.Note), traffic(l.Health)})
 			states = append(states, l.State)
 		}
 		writeHealth(w, rows, states, st)
@@ -179,7 +186,7 @@ func WriteStatus(w io.Writer, r *Report, st Style) {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, st.Red("unreachable"))
 		for _, name := range keys(r.Errors) {
-			fmt.Fprintf(w, "  %s: %s\n", name, indentRest(r.Errors[name].Error()))
+			fmt.Fprintf(w, "  %s: %s\n", sanitize.Line(name), indentRest(r.Errors[name].Error()))
 		}
 	}
 	fmt.Fprintln(w)
@@ -199,7 +206,7 @@ func StatusSummary(r *Report) string {
 		s = summarize(states, "link", "links")
 	}
 	if len(r.Errors) > 0 {
-		s += fmt.Sprintf(" Couldn't reach %s.", strings.Join(keys(r.Errors), ", "))
+		s += sanitize.Line(fmt.Sprintf(" Couldn't reach %s.", strings.Join(keys(r.Errors), ", ")))
 	}
 	return s
 }
@@ -222,9 +229,9 @@ func WriteLocalStatus(w io.Writer, ifaces []*IfaceReport, st Style) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		head := []string{st.Bold("interface " + r.Name)}
+		head := []string{st.Bold("interface " + sanitize.Line(r.Name))}
 		if r.Network != "" {
-			head = append(head, "network "+r.Network)
+			head = append(head, "network "+sanitize.Line(r.Network))
 		}
 		for _, a := range r.Addresses {
 			head = append(head, a.String())
@@ -242,11 +249,11 @@ func WriteLocalStatus(w io.Writer, ifaces []*IfaceReport, st Style) {
 		var rows [][3]string
 		var states []LinkState
 		for _, p := range r.Peers {
-			name := p.Name
+			name := sanitize.Line(p.Name)
 			if name == "" {
 				name = shortKey(p.PublicKey)
 			}
-			rows = append(rows, [3]string{name, p.Note, traffic(p.Health)})
+			rows = append(rows, [3]string{name, sanitize.Line(p.Note), traffic(p.Health)})
 			states = append(states, p.State)
 		}
 		writeHealth(w, rows, states, st)

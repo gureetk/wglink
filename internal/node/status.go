@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gureetk/wglink/internal/sanitize"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
@@ -89,6 +90,7 @@ func parseStatus(out []byte) (*Status, error) {
 			}
 		case "iface":
 			name, state, _ := strings.Cut(d.arg, " ")
+			name = sanitize.Line(name)
 			st := &IfaceStatus{Up: state == "up"}
 			if st.Up {
 				if err := st.parseDump(d.raw); err != nil {
@@ -97,7 +99,7 @@ func parseStatus(out []byte) (*Status, error) {
 			}
 			s.Ifaces[name] = st
 		case "config":
-			if st := s.Ifaces[d.arg]; st != nil {
+			if st := s.Ifaces[sanitize.Line(d.arg)]; st != nil {
 				st.Config = d.raw
 			}
 		case "ping":
@@ -120,7 +122,7 @@ func parseStatus(out []byte) (*Status, error) {
 				}
 				p.RTT = rtt
 			}
-			s.Pings[PingTarget{Iface: f[0], Addr: a}] = p
+			s.Pings[PingTarget{Iface: sanitize.Line(f[0]), Addr: a}] = p
 		case "end":
 			sawEnd = true
 		}
@@ -180,7 +182,7 @@ func (st *IfaceStatus) parseDump(raw []byte) error {
 		}
 		p := PeerStatus{PublicKey: f[0], PresharedKey: f[1] != "(none)"}
 		if f[2] != "(none)" {
-			p.Endpoint = f[2]
+			p.Endpoint = sanitize.Line(f[2])
 		}
 		if f[3] != "(none)" {
 			for _, a := range strings.Split(f[3], ",") {

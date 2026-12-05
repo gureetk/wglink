@@ -16,6 +16,7 @@ import (
 	"sort"
 
 	"github.com/gureetk/wglink/internal/atomicfile"
+	"github.com/gureetk/wglink/internal/sanitize"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
@@ -90,12 +91,13 @@ func Load(dir string) (*State, error) {
 // over or carry into configs: a null network or member, a subnet of the
 // wrong family, shape or size, a member address outside its network's
 // subnet or with a zone, and a public key that isn't a valid WireGuard key.
-// The error names the first network and member at fault, in name order.
-// It quotes addresses and subnets, which can only be well-formed ones, but
+// The error names the first network and member at fault, in name order,
+// through sanitize.Line, since names in the file can be any text. It
+// quotes addresses and subnets, which can only be well-formed ones, but
 // never a key or a zone, which can be any text.
 func (st *State) Check() error {
-	for _, name := range slices.Sorted(maps.Keys(st.Networks)) {
-		n := st.Networks[name]
+	for _, key := range slices.Sorted(maps.Keys(st.Networks)) {
+		n, name := st.Networks[key], sanitize.Line(key)
 		if n == nil {
 			return fmt.Errorf("network %s: null instead of a network", name)
 		}
@@ -105,8 +107,8 @@ func (st *State) Check() error {
 		if err := CheckSubnet6(n.Subnet6); n.Subnet6.IsValid() && err != nil {
 			return fmt.Errorf("network %s: subnet6 %w", name, err)
 		}
-		for _, member := range n.MemberNames() {
-			m := n.Members[member]
+		for _, mkey := range n.MemberNames() {
+			m, member := n.Members[mkey], sanitize.Line(mkey)
 			if m == nil {
 				return fmt.Errorf("network %s, member %s: null instead of a member", name, member)
 			}
