@@ -609,8 +609,8 @@ Global Flags:
 <h3 id="wglink-status"><code>wglink status</code></h3>
 <pre>Ask every member for its live WireGuard state and show each pair&#39;s link.
 A link is ok after a handshake in the last 3 minutes or a ping reply through
-the tunnel. wglink pings each peer&#39;s tunnel address unless --no-ping is set;
-a node without ping tests nothing, and status says so. Each member&#39;s line
+the tunnel. wglink pings each link from one end unless --no-ping is set; a
+node without ping tests nothing, and status says so. Each member&#39;s line
 also says when a change an apply made there waits for its confirmation.
 
 With --local, or when no wglink.yaml is found, status shows this machine&#39;s

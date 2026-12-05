@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Status · wglink docs</title>
-<meta name="description" content="wglink status asks every member for its live WireGuard state and pings each peer through the tunnel. Each pair gets one of these states.">
+<meta name="description" content="wglink status asks every member for its live WireGuard state and pings each link through the tunnel. Each pair gets one of these states.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -68,7 +68,7 @@
 <main class="article">
 <h1>Status</h1>
 <p><code>wglink status</code> asks every member for its live WireGuard state and pings each
-peer through the tunnel. Each pair gets one of these states:</p>
+link through the tunnel. Each pair gets one of these states:</p>
 <table>
 <thead>
 <tr>
@@ -102,7 +102,10 @@ peer through the tunnel. Each pair gets one of these states:</p>
 <p>One reachable end is enough to judge a link. Handshake ages are measured with
 the clock of the node that saw them, so clock differences between machines
 don't skew the result. Each node pings before it reads its handshakes, so a
-handshake that a ping brings about counts, also where the peer drops ICMP.</p>
+handshake that a ping brings about counts, also where the peer drops ICMP.
+A link is pinged from one end, and from the other only if the first can't be
+reached or has no <code>ping</code>: pings from both ends at once start two handshakes
+that cross, and WireGuard drops both.</p>
 <p>Each member's line says <code>up</code>, <code>down</code>, <code>unreachable</code>, <code>not applied yet</code> or
 <code>manual</code>, and what else is known: a link under the network's interface
 name that isn't WireGuard (<code>down</code>, and its links <code>missing</code>), an interface

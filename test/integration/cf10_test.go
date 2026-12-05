@@ -93,6 +93,9 @@ func TestStatusWithRealTools(t *testing.T) {
 		l.restart("wg-lab", "alpha", "bravo")
 		// The pings bring the tunnel up, and the dump after them has the
 		// handshake. Before, the dump came first: "idle, ping 0.1 ms".
+		// Each link is pinged from one end: from both at once, the two
+		// handshakes crossed and neither ping got through ("down, no
+		// handshake yet, no ping reply" in 3 runs of 15).
 		out := l.wglink("status", "--exit-code")
 		if !strings.Contains(out, "alpha <-> bravo  ok  handshake ") || !strings.Contains(out, ", ping ") {
 			t.Errorf("status:\n%s", out)

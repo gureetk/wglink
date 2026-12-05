@@ -35,8 +35,8 @@ func (a *app) newStatusCmd() *cobra.Command {
 		Short: "Show whether each tunnel is up and passing traffic",
 		Long: `Ask every member for its live WireGuard state and show each pair's link.
 A link is ok after a handshake in the last 3 minutes or a ping reply through
-the tunnel. wglink pings each peer's tunnel address unless --no-ping is set;
-a node without ping tests nothing, and status says so. Each member's line
+the tunnel. wglink pings each link from one end unless --no-ping is set; a
+node without ping tests nothing, and status says so. Each member's line
 also says when a change an apply made there waits for its confirmation.
 
 With --local, or when no wglink.yaml is found, status shows this machine's

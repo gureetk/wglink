@@ -755,7 +755,7 @@ any tool, so take that interface down and delete its files by hand, then run
 ## Status
 
 `wglink status` asks every member for its live WireGuard state and pings each
-peer through the tunnel. Each pair gets one of these states:
+link through the tunnel. Each pair gets one of these states:
 
 | State | Meaning |
 | --- | --- |
@@ -769,6 +769,9 @@ One reachable end is enough to judge a link. Handshake ages are measured with
 the clock of the node that saw them, so clock differences between machines
 don't skew the result. Each node pings before it reads its handshakes, so a
 handshake that a ping brings about counts, also where the peer drops ICMP.
+A link is pinged from one end, and from the other only if the first can't be
+reached or has no `ping`: pings from both ends at once start two handshakes
+that cross, and WireGuard drops both.
 
 Each member's line says `up`, `down`, `unreachable`, `not applied yet` or
 `manual`, and what else is known: a link under the network's interface

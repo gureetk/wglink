@@ -1,10 +1,16 @@
 package engine
 
 import (
+	"context"
+	"net/netip"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/node"
+	"github.com/gureetk/wglink/internal/runner"
 )
 
 // CF-10: status without ping, handshakes read after the pings, --exit-code
@@ -77,6 +83,173 @@ func TestStatusReadsHandshakesAfterThePings(t *testing.T) {
 	if k.State != LinkOK || k.Note != "handshake 0s ago, no ping reply" {
 		t.Errorf("got %s %q", k.State, k.Note)
 	}
+}
+
+// loggedPing answers as the fake's ping does, and logs each ping.
+const loggedPing = "#!/bin/sh\nfor ip; do :; done\necho \"ping $ip\" >> \"$STUB/log\"\ngrep -qx \"$ip\" \"$STUB/pingable\" 2>/dev/null || exit 1\necho \"64 bytes from $ip: icmp_seq=1 ttl=64 time=0.42 ms\"\n"
+
+// pingLab is a lab of pve1, nas and pi with inv applied, whose pings are
+// logged and answered, and whose handshakes are 10 minutes old.
+func pingLab(t *testing.T, inv string) *lab {
+	l := newLab(t, "pve1", "nas", "pi")
+	l.apply(inv, Options{})
+	for _, name := range []string{"pve1", "nas", "pi"} {
+		l.clock(name, 1700000100, 600)
+		l.fakes[name].SetTool("ping", loggedPing)
+		l.fakes[name].WriteStub("pingable", "10.99.0.1\n10.99.0.2\n10.99.0.3\n")
+		l.fakes[name].WriteStub("log", "")
+	}
+	return l
+}
+
+// asked is what status asked of a node: the addresses it pinged, sorted,
+// and how many times it read wg-lab.
+type asked struct {
+	pinged []string
+	reads  int
+}
+
+// checkAsked checks what status asked of each node, and that every link of
+// r is ok after a ping, if r isn't nil.
+func (l *lab) checkAsked(t *testing.T, r *Report, want map[string]asked) {
+	t.Helper()
+	if r != nil {
+		for _, k := range r.Networks[0].Links {
+			if k.State != LinkOK || k.Note != "idle, ping 0.4 ms" {
+				t.Errorf("%s <-> %s: %s %q", k.A, k.B, k.State, k.Note)
+			}
+		}
+	}
+	for name, w := range want {
+		var got asked
+		for line := range strings.Lines(l.fakes[name].Log()) {
+			if a, ok := strings.CutPrefix(strings.TrimSpace(line), "ping "); ok {
+				got.pinged = append(got.pinged, a)
+			}
+			if strings.TrimSpace(line) == "wg show wg-lab dump" {
+				got.reads++
+			}
+		}
+		slices.Sort(got.pinged)
+		if !slices.Equal(got.pinged, w.pinged) || got.reads != w.reads {
+			t.Errorf("%s: pinged %v, read %d times; want %v, %d", name, got.pinged, got.reads, w.pinged, w.reads)
+		}
+	}
+}
+
+// TestStatusPingsEachLinkFromOneEnd: each link is pinged from one end.
+// Before, both ends pinged at once; through an idle tunnel both then start
+// a handshake, the two cross and WireGuard drops both, so a link that
+// works read "down, no handshake yet, no ping reply" (seen with the real
+// tools in TestStatusWithRealTools, 3 runs in 15).
+func TestStatusPingsEachLinkFromOneEnd(t *testing.T) {
+	t.Run("mesh", func(t *testing.T) {
+		l := pingLab(t, threeNet)
+		l.checkAsked(t, l.status(threeNet, StatusOptions{}), map[string]asked{
+			"pve1": {[]string{"10.99.0.2", "10.99.0.3"}, 1},
+			"nas":  {[]string{"10.99.0.3"}, 1},
+			"pi":   {nil, 1},
+		})
+	})
+	t.Run("an address not recorded", func(t *testing.T) {
+		// The state file has pi's address outside the subnet, which
+		// loading it drops: nobody pings pi, and pi pings the others.
+		l := pingLab(t, threeNet)
+		st := loadsClean(t, l.dir, "apply")
+		st.Networks["lab"].Members["pi"].IP = netip.MustParseAddr("10.50.0.3")
+		saveUnchecked(t, l.dir, st)
+		l.status(threeNet, StatusOptions{})
+		l.checkAsked(t, nil, map[string]asked{
+			"pve1": {[]string{"10.99.0.2"}, 1},
+			"nas":  {nil, 1},
+			"pi":   {[]string{"10.99.0.1", "10.99.0.2"}, 1},
+		})
+	})
+	t.Run("hub", func(t *testing.T) {
+		// The spokes have no link between them to ping.
+		l := pingLab(t, hubNet)
+		l.checkAsked(t, l.status(hubNet, StatusOptions{}), map[string]asked{
+			"pve1": {[]string{"10.99.0.2", "10.99.0.3"}, 1},
+			"nas":  {nil, 1},
+			"pi":   {nil, 1},
+		})
+	})
+}
+
+// countingRunner counts the commands run through it.
+type countingRunner struct {
+	runner.Runner
+	n *atomic.Int32
+}
+
+func (c countingRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, error) {
+	c.n.Add(1)
+	return c.Runner.Run(ctx, argv, stdin)
+}
+
+// TestStatusAsksAnUnreachableNodeOnce: a node that couldn't be reached
+// isn't asked to ping in the second round, which would wait for it again.
+func TestStatusAsksAnUnreachableNodeOnce(t *testing.T) {
+	l := pingLab(t, threeNet)
+	l.fakes["pve1"].Fail("ssh: connect to host pve1 port 22: Connection timed out")
+	l.fakes["nas"].Fail("ssh: connect to host nas port 22: Connection timed out")
+	s := l.session(threeNet)
+	tries := map[string]*atomic.Int32{"pve1": {}, "nas": {}, "pi": {}}
+	s.newRunner = func(n *config.Node) (runner.Runner, error) {
+		return countingRunner{l.fakes[n.Name].Runner(), tries[n.Name]}, nil
+	}
+	r, err := s.Status(ctx, StatusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]int32{"pve1": 1, "nas": 1, "pi": 2} {
+		if got := tries[name].Load(); got != want {
+			t.Errorf("%s asked %d times, want %d", name, got, want)
+		}
+	}
+	// pi pings both in the second round.
+	for _, k := range r.Networks[0].Links {
+		want := "idle, ping 0.4 ms"
+		if k.B != "pi" {
+			want = "can't reach either end"
+		}
+		if k.Note != want {
+			t.Errorf("%s <-> %s: %s %q, want %q", k.A, k.B, k.State, k.Note, want)
+		}
+	}
+}
+
+// TestStatusPingsFromTheOtherEnd: the other end pings a link if the first
+// can't: it can't be reached, or has no ping. A node asked again is read
+// again, and its first pings still count.
+func TestStatusPingsFromTheOtherEnd(t *testing.T) {
+	t.Run("first end unreachable", func(t *testing.T) {
+		l := pingLab(t, threeNet)
+		l.fakes["pve1"].Fail("ssh: connect to host pve1 port 22: Connection refused")
+		l.checkAsked(t, l.status(threeNet, StatusOptions{}), map[string]asked{
+			"nas": {[]string{"10.99.0.1", "10.99.0.3"}, 2},
+			"pi":  {[]string{"10.99.0.1"}, 2},
+		})
+	})
+	t.Run("first end without ping", func(t *testing.T) {
+		l := pingLab(t, threeNet)
+		l.fakes["pve1"].Uninstall("ping")
+		l.checkAsked(t, l.status(threeNet, StatusOptions{}), map[string]asked{
+			"pve1": {nil, 1},
+			"nas":  {[]string{"10.99.0.1", "10.99.0.3"}, 2},
+			"pi":   {[]string{"10.99.0.1"}, 2},
+		})
+	})
+	t.Run("first end manual", func(t *testing.T) {
+		// The phone is first, and can't ping: the others ping it at once.
+		inv := strings.Replace(base, "networks:\n", "  phone: {manual: {pubkey: '"+phoneKey+"'}, endpoint: none}\nnetworks:\n", 1) +
+			"  lab: {members: [phone, pve1, nas]}\n"
+		l := pingLab(t, inv)
+		l.checkAsked(t, l.status(inv, StatusOptions{}), map[string]asked{
+			"pve1": {[]string{"10.99.0.1", "10.99.0.3"}, 1},
+			"nas":  {[]string{"10.99.0.1"}, 1},
+		})
+	})
 }
 
 // TestStatusExitCodeCountsNodes: --exit-code (AllOK) fails when a node
