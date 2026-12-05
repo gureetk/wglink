@@ -318,7 +318,10 @@ doesn't match, or a new key isn't loaded yet, without the keys leaving the
 nodes. The nodes need `sha256sum` for that: `plan` reports a member without
 it as a problem, and `apply` makes no keys until it's installed.
 `wglink rotate` replaces a member's preshared keys along with its key pair.
-For a phone, each `wglink export` makes new keys: its peers store theirs,
+A key file that `wg` can't read, say after a hand edit, gets a new key when
+`apply` covers both members of the pair; an `apply --node` that covers only
+one stops at it with an error that names the file, and `wglink rotate`
+replaces it. For a phone, each `wglink export` makes new keys: its peers store theirs,
 and the config carries the phone's.
 
 ## Rotating keys
@@ -589,6 +592,13 @@ can't hold wglink up.
   members over the same connection as the scripts, on standard input. It
   never writes them on the controller; nodes report only their hashes. The
   tests fail if a preshared key shows up in any script's output.
+- **Damaged key files refused, not quoted.** `wg` quotes a key it can't read
+  in its error message. Before a node puts its private key and preshared
+  keys into a config, it checks each file with `wg pubkey`, which never
+  quotes one, and refuses a damaged file with an error that names the file
+  and shows nothing of it; nothing on the node changes. Should `wg` quote a
+  value all the same, the scripts hide it in what they send back, including
+  the journal lines of a unit that failed to start.
 - **Every public key checked.** wglink takes a public key only in the form
   `wg` itself takes: the standard base64 of 32 bytes, 44 characters, with
   nothing before or after. That goes for keys from nodes, from the state

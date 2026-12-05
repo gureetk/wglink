@@ -58,13 +58,25 @@ func Userlands() []string {
 // call to $STUB/log. Private keys look like "priv000…1A=" and their public
 // keys like "pub0000…1A=": canonical base64 of 32 bytes, as wg prints keys,
 // so that wglink's key validator takes them.
+//
+// Like the real tools, wg pubkey refuses a damaged key without quoting it,
+// while wg syncconf and wg-quick up quote the value they can't read (Stage
+// 0.2 item 4), and under systemd that goes to the journal ($STUB/journal),
+// which journalctl prints.
 var stubs = map[string]string{
 	"wg": `#!/bin/sh
 echo "wg $*" >> "$STUB/log"
 case $1 in
 genkey) n=$(cat "$STUB/keyseq" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB/keyseq"; printf 'priv%038dA=\n' "$((n + ${STUB_KEYBASE:-0}))" ;;
-pubkey) sed 's/^priv/pub0/' ;;
-syncconf) cp "$3" "$STUB/synced.$2" ;;
+pubkey)
+	# A key, then nothing but whitespace, or a message without the key.
+	in=$(cat)
+	if ! printf '%s\n' "$in" | awk 'NR == 1 { k = $0; sub(/[ \t\r]+$/, "", k); ok = length(k) == 44 && k ~ /^[A-Za-z0-9+\/]+=$/; next } /[^ \t\r]/ { ok = 0 } END { exit !ok }'; then
+		echo "wg: Key is not the correct length or format" >&2
+		exit 1
+	fi
+	printf '%s\n' "$in" | head -n 1 | tr -d ' \t\r' | sed 's/^priv/pub0/' ;;
+syncconf) stub-wg-read "$3" >&2 || exit 1; cp "$3" "$STUB/synced.$2" ;;
 show)
 	if [ "$2" = all ] && [ "$3" = listen-port ]; then cat "$STUB/listen" 2>/dev/null; exit 0; fi
 	if [ "$2" = interfaces ]; then
@@ -112,6 +124,8 @@ esac
 [ -n "$STUB_QUIET" ] || echo "wg-quick $*" >> "$STUB/log"
 case $1 in
 up)
+	# wg setconf reads the config before the hooks run.
+	stub-wg-read "$STUB_WGDIR/$2.conf" >&2 || exit 1
 	if [ -e "$STUB/confined" ] && grep -q '^PostUp = .*/proc/sys/' "$STUB_WGDIR/$2.conf"; then
 		echo "/usr/bin/wg-quick: line 295: /proc/sys/net/ipv4/conf/$2/forwarding: Permission denied" >&2
 		exit 1
@@ -151,11 +165,22 @@ is-active) [ -e "$STUB/active/$unit" ] ;;
 restart|start)
 	mkdir -p "$STUB/active"
 	STUB_QUIET=1 wg-quick down "$iface"
-	STUB_QUIET=1 wg-quick up "$iface" || { rm -f "$STUB/active/$unit"; exit 1; }
+	# What the unit prints goes to the journal, not to systemctl's caller.
+	STUB_QUIET=1 wg-quick up "$iface" 2>"$STUB/unit.err"
+	up=$?
+	sed "s/^/wg-quick[1]: /" "$STUB/unit.err" >> "$STUB/journal"
+	if [ "$up" != 0 ]; then
+		rm -f "$STUB/active/$unit"
+		echo "Job for $unit failed because the control process exited with error code." >&2
+		exit 1
+	fi
 	touch "$STUB/active/$unit"
 	cat "$STUB/loaded/$unit.d"/*.conf 2>/dev/null | sed -n 's/^ExecStartPost=-\{0,1\}//p' |
 		while IFS= read -r cmd; do eval "$cmd" || true; done
-	[ ! -e "$STUB/fail" ] ;;
+	if [ -e "$STUB/fail" ]; then
+		echo 'journal: handshake failed' >> "$STUB/journal"
+		exit 1
+	fi ;;
 disable) rm -f "$STUB/active/$unit"; STUB_QUIET=1 wg-quick down "$iface" ;;
 stop) shift; for u; do rm -f "$STUB/timers/$u"; done ;;
 esac
@@ -210,7 +235,38 @@ for ip; do :; done
 grep -qx "$ip" "$STUB/pingable" 2>/dev/null || exit 1
 echo "64 bytes from $ip: icmp_seq=1 ttl=64 time=0.42 ms"
 `,
-	"journalctl": "#!/bin/sh\necho 'journal: handshake failed'\n",
+	"journalctl": "#!/bin/sh\ntail -n 15 \"$STUB/journal\" 2>/dev/null\n",
+	// stub-wg-read FILE reads a config as wg setconf and syncconf do, and
+	// fails as they do on a line it can't read, quoting the value or the
+	// line. With $STUB/wg-refuses holding "key" or "line", it refuses the
+	// private key all the same, as a key it can't read or as a line it
+	// doesn't know, as when a key file changed after write.sh checked it.
+	// wg-quick's own settings pass, as wg-quick takes them out first.
+	"stub-wg-read": `#!/bin/sh
+awk -v refuse="$(cat "$STUB/wg-refuses" 2>/dev/null)" '
+function bad(msg) { print msg; print "Configuration parsing error"; failed = 1; exit }
+{
+	line = $0
+	sub(/#.*/, "", line)
+	gsub(/[ \t\r]/, "", line)
+	if (line == "") next
+	if (line ~ /^\[/) {
+		if (tolower(line) != "[interface]" && tolower(line) != "[peer]") bad("Line unrecognized: \140" line "\047")
+		next
+	}
+	i = index(line, "=")
+	if (i == 0) bad("Line unrecognized: \140" line "\047")
+	key = tolower(substr(line, 1, i - 1))
+	value = substr(line, i + 1)
+	if (key == "privatekey" && refuse == "line") bad("Line unrecognized: \140" line "\047")
+	if (key == "privatekey" || key == "presharedkey" || key == "publickey") {
+		if (length(value) != 44 || value !~ /^[A-Za-z0-9+\/]+=$/ || (key == "privatekey" && refuse == "key"))
+			bad("Key is not the correct length or format: \140" value "\047")
+	} else if (key !~ /^(listenport|fwmark|endpoint|allowedips|persistentkeepalive|address|dns|mtu|table|preup|postup|predown|postdown|saveconfig)$/)
+		bad("Line unrecognized: \140" line "\047")
+}
+END { exit failed }' "$1"
+`,
 	// The clock reads $STUB/now when set.
 	"date": "#!/bin/sh\nif [ \"$1\" = +%s ] && [ -e \"$STUB/now\" ]; then cat \"$STUB/now\"; exit 0; fi\nPATH=$STUB_SYSPATH\nexec date \"$@\"\n",
 	// Pretend to be root, as wglink requires, or print $STUB/uid as the
