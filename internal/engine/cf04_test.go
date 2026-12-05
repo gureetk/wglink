@@ -434,13 +434,16 @@ func TestRebuildKeepsTheLockForManualNodes(t *testing.T) {
 	s.newRunner = func(n *config.Node) (runner.Runner, error) {
 		r, err := inner(n)
 		return hookRunner{r, func() {
+			// One look at a time: the probes run at once, and a look
+			// that holds the lock for a moment must not be taken for
+			// rebuild's own hold by another.
+			mu.Lock()
+			defer mu.Unlock()
 			unlock, err := state.Lock(l.dir)
 			if err == nil {
 				unlock()
 			}
-			mu.Lock()
 			held = append(held, err != nil)
-			mu.Unlock()
 		}}, err
 	}
 	if _, err := s.Rebuild(ctx, nil); err != nil {
