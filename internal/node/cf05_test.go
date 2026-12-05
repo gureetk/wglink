@@ -709,6 +709,217 @@ func nodeState(t *testing.T, e *env) string {
 	return s
 }
 
+// seenBy is wg-lab's config as a plan's probe reports it at this moment.
+func seenBy(t *testing.T, e *env) []byte {
+	t.Helper()
+	f, err := e.n.Probe(ctx, []string{"wg-lab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.Ifaces["wg-lab"].Config
+}
+
+// TestLiveWriteOnlyOverThePlannedConfig: a live write names the config it
+// was planned from (Write.Have), and the node makes it only over that one.
+// "wg syncconf" loads peers and keys and nothing else, so over another
+// config the file and the interface end up apart, in MTU or address, and
+// no plan shows it. Before, the node went ahead whatever it held: when its
+// timer had undone an unconfirmed change after the plan was made, the write
+// planned to settle that change put the new file over the restored one and
+// loaded it live.
+func TestLiveWriteOnlyOverThePlannedConfig(t *testing.T) {
+	const refused = "wg-lab.conf changed on this node after wglink planned this change"
+	live := func(e *env, port string, have []byte) error {
+		w := Write{Iface: "wg-lab", Config: withPort(port), Mode: wgconf.Live, Have: have}
+		if e.n.Service == "systemd" {
+			w.Revert = time.Minute
+		}
+		_, err := e.n.Write(ctx, w)
+		return err
+	}
+	// edit changes the config as a hand edit does; wglink's marker stays.
+	edit := func(e *env) { e.WriteFile("wg-lab.conf", readFile(e.Dir, "wg-lab.conf")+"# a note\n") }
+	// nothing checks a refusal that must leave the node as it was.
+	nothing := func(t *testing.T, e *env, err error, before string, logged int) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), refused) || !strings.Contains(err.Error(), "so wglink changed nothing; plan again") {
+			t.Errorf("Write = %v", err)
+		}
+		if after := nodeState(t, e); after != before {
+			t.Errorf("the refused write changed the node:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+		for _, cmd := range []string{"syncconf", "systemd-run", "systemctl stop", "restart", "enable", "wg-quick"} {
+			if did := e.Log()[logged:]; strings.Contains(did, cmd) {
+				t.Errorf("the refused write ran %q:\n%s", cmd, did)
+			}
+		}
+	}
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name+"/over the config the plan saw", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			if err := live(e, "51821", seenBy(t, e)); err != nil {
+				t.Fatal(err)
+			}
+			if got := portOf(e, "wg-lab.conf"); got != "51821" || !strings.Contains(e.Log(), "wg syncconf wg-lab") {
+				t.Errorf("port %s in place; commands:\n%s", got, e.Log())
+			}
+		})
+		// The write the plan makes of a change that waits: it finds the
+		// config it saw, and the change with it.
+		t.Run(name+"/over a change that waits", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			change(t, e, "51821")
+			if err := live(e, "51821", seenBy(t, e)); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.n.Confirm(ctx, "wg-lab"); err != nil {
+				t.Fatal(err)
+			}
+			if got, prev := portOf(e, "wg-lab.conf"), portOf(e, "wg-lab.conf.prev"); got != "51821" || prev != "51820" || len(leftovers(e)) > 0 {
+				t.Errorf("port %s in place, .prev %s, left behind %v", got, prev, leftovers(e))
+			}
+		})
+		// The sign-off's case: the plan saw the unconfirmed config, and
+		// the timer put the confirmed one back before the write came.
+		t.Run(name+"/the timer undid the change first", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			change(t, e, "51821")
+			have := seenBy(t, e)
+			e.FireRevert("wg-lab")
+			before, logged := nodeState(t, e), len(e.Log())
+			nothing(t, e, live(e, "51821", have), before, logged)
+			if got := portOf(e, "wg-lab.conf"); got != "51820" {
+				t.Errorf("port %s in place, want the restored 51820", got)
+			}
+		})
+		// The same a moment later: the timer runs out when the write has
+		// looked at the config already and is about to stop the timer.
+		t.Run(name+"/the timer undoes the change during the write", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			change(t, e, "51821")
+			have := seenBy(t, e)
+			hold := e.Hold("stop")
+			done := make(chan error, 1)
+			go func() { done <- live(e, "51821", have) }()
+			hold.Reached()
+			e.FireRevert("wg-lab")
+			logged := len(e.Log())
+			hold.Release()
+			err := <-done
+			if err == nil || !strings.Contains(err.Error(), refused) || !strings.Contains(err.Error(), "so wglink changed nothing; plan again") {
+				t.Errorf("Write = %v", err)
+			}
+			if got := portOf(e, "wg-lab.conf"); got != "51820" || len(leftovers(e)) > 0 || strings.Contains(e.Log()[logged:], "syncconf") {
+				t.Errorf("port %s in place, left behind %v; commands after the timer:\n%s", got, leftovers(e), e.Log()[logged:])
+			}
+		})
+		// A config edited after the plan, while a change waits: the write
+		// stops before it touches that change's timer.
+		t.Run(name+"/an edit while a change waits", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			change(t, e, "51821")
+			have := seenBy(t, e)
+			edit(e)
+			before, logged := nodeState(t, e), len(e.Log())
+			nothing(t, e, live(e, "51822", have), before, logged)
+			if !e.Timer("wg-lab") || pendingOf(t, e) != PendingArmed {
+				t.Errorf("the waiting change lost its timer: timer %v, pending %v", e.Timer("wg-lab"), pendingOf(t, e))
+			}
+			e.FireRevert("wg-lab")
+			if got := portOf(e, "wg-lab.conf"); got != "51820" || len(leftovers(e)) > 0 {
+				t.Errorf("after the timer: port %s, left behind %v", got, leftovers(e))
+			}
+		})
+		// The same edit a moment later, when the write has stopped the
+		// timer: it writes nothing, and says what it leaves.
+		t.Run(name+"/an edit during the write", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			change(t, e, "51821")
+			have := seenBy(t, e)
+			hold := e.Hold("stop")
+			done := make(chan error, 1)
+			go func() { done <- live(e, "51822", have) }()
+			hold.Reached()
+			edit(e)
+			logged := len(e.Log())
+			hold.Release()
+			err := <-done
+			if err == nil || !strings.Contains(err.Error(), refused) || !strings.Contains(err.Error(), "an earlier change to wg-lab that wasn't confirmed stays there, and its timer is stopped") ||
+				strings.Contains(err.Error(), "changed nothing") {
+				t.Errorf("Write = %v", err)
+			}
+			if conf := readFile(e.Dir, "wg-lab.conf"); portOf(e, "wg-lab.conf") != "51821" || !strings.Contains(conf, "# a note") || strings.Contains(e.Log()[logged:], "syncconf") {
+				t.Errorf("the edited config isn't in place as it was, or was loaded:\n%s\n%s", hidePrivate(conf), e.Log()[logged:])
+			}
+			if got, kept := pendingOf(t, e), portOf(e, "wg-lab.conf.revert"); got != PendingStale || kept != "51820" {
+				t.Errorf("pending %v, want stale; the backup holds port %q, want 51820", got, kept)
+			}
+			// The next write takes the waiting change up as before.
+			change(t, e, "51823")
+			if err := e.n.Confirm(ctx, "wg-lab"); err != nil {
+				t.Fatal(err)
+			}
+			if got, prev := portOf(e, "wg-lab.conf"), portOf(e, "wg-lab.conf.prev"); got != "51823" || prev != "51820" || len(leftovers(e)) > 0 {
+				t.Errorf("after the next change: port %s, .prev %s, left behind %v", got, prev, leftovers(e))
+			}
+		})
+		t.Run(name+"/the config is gone", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			have := seenBy(t, e)
+			e.SetDown("wg-lab")
+			os.Remove(filepath.Join(e.Dir, "wg-lab.conf"))
+			before, logged := nodeState(t, e), len(e.Log())
+			nothing(t, e, live(e, "51821", have), before, logged)
+		})
+		t.Run(name+"/without systemd", func(t *testing.T) {
+			nodetest.NeedStubs(t, shell)
+			e := setup(t, shell, "none")
+			e.n.EnsureKey(ctx, "wg-lab")
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51820")}); err != nil {
+				t.Fatal(err)
+			}
+			have := seenBy(t, e)
+			edit(e)
+			before, logged := nodeState(t, e), len(e.Log())
+			nothing(t, e, live(e, "51821", have), before, logged)
+			// Planned again, from what is there now, it goes through.
+			if err := live(e, "51821", seenBy(t, e)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestWriteHaveIsWhatProbeSends: Have is text a node sent, on its way back
+// to that node inside a script. Only text of the form the scripts' public
+// function prints is sent; anything else is refused here.
+func TestWriteHaveIsWhatProbeSends(t *testing.T) {
+	e := setup(t, nodetest.Shell(t), "systemd")
+	for _, have := range []string{
+		"PrivateKey = cHJpdmF0ZSBrZXkgcHJpdmF0ZSBrZXkgcHJpdmF0ZSE=\n",
+		"[Interface]\nAddress = 10.99.0.1/24",
+		"[Interface]\x00\n",
+		"PostUp = touch /tmp/x\n",
+		"'; touch /tmp/x; '\n",
+	} {
+		_, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false), Mode: wgconf.Live, Have: []byte(have)})
+		if err == nil || !strings.Contains(err.Error(), "isn't in the form wglink's scripts send one in") {
+			t.Errorf("Write with Have %q = %v", have, err)
+		}
+	}
+	if e.Log() != "" {
+		t.Errorf("a refused Write ran commands on the node:\n%s", e.Log())
+	}
+	// What a probe sends is taken.
+	e.n.EnsureKey(ctx, "wg-lab")
+	if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false), Mode: wgconf.Live, Have: seenBy(t, e)}); err != nil {
+		t.Errorf("Write with the probe's own text: %v", err)
+	}
+}
+
 // TestTimerThatCantBeSet: if systemd-run fails, a first change leaves
 // nothing that says one is waiting, and a change that was already waiting
 // keeps its backup and shows as waiting without a timer.

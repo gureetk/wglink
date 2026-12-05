@@ -12,6 +12,9 @@
 # last confirmed config, not the unconfirmed one, is what the timer puts
 # back, and with it how the interface and its unit were before.
 #
+# With WG_HAVE, the write is made only if the config here is still that
+# one: the config wglink planned the write from. See check_have.
+#
 # A hub's interface forwards, for the address families in WG_FORWARD. This
 # script turns that on once the interface is up, and under systemd a
 # drop-in for wg-quick@IFACE turns it on at every start. wg-quick's own
@@ -38,11 +41,15 @@ main() {
 	if [ "$WG_REVERT" -gt 0 ] && { ! use_systemd || ! have systemd-run; }; then
 		die "undoing a change needs systemd; apply with --no-revert to go ahead without it"
 	fi
+	waiting=
+	# Before anything changes here, a timer included; and again once no
+	# timer's script can put another config in place any more.
+	check_have
 	# A new file, never one that is there already: it gets the key.
 	rm -f -- "$conf.new"
 	fill >"$conf.new"
-	waiting=
 	take_pending
+	check_have
 	unused=$(unused_psks)
 	if [ "$WG_REVERT" -gt 0 ]; then
 		arm_revert
@@ -112,6 +119,30 @@ take_pending() {
 cleanup() {
 	rm -f -- "$WG_DIR/$WG_IFACE.conf.new" "$WG_DIR/.$WG_IFACE.strip" "$WG_DIR/.$WG_IFACE.strip.raw" \
 		"$WG_DIR/.$WG_IFACE.err"
+}
+
+# check_have stops this write if the config on this node is no longer the
+# one wglink planned the write from: WG_HAVE, that config in the public form
+# the probe sent it in. With WG_HAVE empty nothing is checked.
+#
+# A live write comes with one. "wg syncconf" loads peers and keys and
+# nothing else, so a live write is right only over a config that differs
+# from the new one in nothing else, and wglink worked that out from the
+# config its plan saw. Loaded over another config, the new file would say
+# one address or MTU and the interface keep another, and the next plan,
+# which compares files, would find nothing to do. The node's own timer
+# makes that case: it runs out between the plan and this write, and puts
+# back the config from before a change that wasn't confirmed.
+check_have() {
+	if [ -z "$WG_HAVE" ]; then return 0; fi
+	# The "." keeps the newlines at the end, which $() drops.
+	if [ -f "$conf" ] && [ "$(public "$conf" && echo .)" = "$WG_HAVE." ]; then return 0; fi
+	changed="$conf changed on this node after wglink planned this change, as when the node undoes a change that wasn't confirmed"
+	if [ -n "$waiting" ]; then
+		# take_pending has stopped that change's timer by now.
+		die "$changed, so wglink didn't write the new config; an earlier change to $WG_IFACE that wasn't confirmed stays there, and its timer is stopped; plan again"
+	fi
+	die "$changed, so wglink changed nothing; plan again"
 }
 
 # check_link refuses, before anything on this node changes, a link named
