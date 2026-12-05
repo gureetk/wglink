@@ -491,6 +491,10 @@ it is, so an export whose config can&#39;t be written can just be run again. A
 device has one key pair for all its networks; after a new one, export it
 for each of the others too.
 
+-o writes a new file, mode 0600, and moves it into place. It refuses a path
+that is a symlink, a FIFO, a device or a directory, which the move would
+replace with a file holding the private key; &#34;-o -&#34; is stdout.
+
 Then run &#34;wglink apply&#34; so the other members add the device as a peer.
 &#34;wglink plan&#34; says when a device&#39;s config has changed and needs exporting
 again.
@@ -508,7 +512,7 @@ Examples:
 Flags:
   -h, --help            help for export
       --new-key         make a new key pair; the device needs the new config
-  -o, --output string   write the config to this file (mode 0600) instead of stdout
+  -o, --output string   write the config to this file (mode 0600) instead of stdout; a path that exists must be a regular file, and - is stdout
 
 Global Flags:
       --dir string   directory holding wglink.yaml (default: $WGLINK_DIR, then ., then ~/.config/wglink)
@@ -522,7 +526,7 @@ Usage:
 
 Flags:
       --adopt           replace configs wglink didn&#39;t write or this inventory has no record of, and running interfaces it didn&#39;t set up, each with a new key
-      --exit-code       exit with status 2 when there are changes
+      --exit-code       exit with status 2 when there are changes, or manual configs to export
   -h, --help            help for plan
       --net strings     only these networks (repeatable)
       --node strings    only change these nodes (repeatable)

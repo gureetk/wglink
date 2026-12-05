@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -35,6 +37,10 @@ it is, so an export whose config can't be written can just be run again. A
 device has one key pair for all its networks; after a new one, export it
 for each of the others too.
 
+-o writes a new file, mode 0600, and moves it into place. It refuses a path
+that is a symlink, a FIFO, a device or a directory, which the move would
+replace with a file holding the private key; "-o -" is stdout.
+
 Then run "wglink apply" so the other members add the device as a peer.
 "wglink plan" says when a device's config has changed and needs exporting
 again.`,
@@ -65,11 +71,12 @@ again.`,
 				return fmt.Errorf("%s isn't in %s; add it with: wglink net join %s %s", name, network, network, name)
 			}
 			errOut := cmd.ErrOrStderr()
-			// A directory takes no config: the rename into it would fail
-			// once the key pair is made.
+			if output == "-" {
+				output = "" // stdout, as without -o
+			}
 			if output != "" {
-				if fi, err := os.Stat(output); err == nil && fi.IsDir() {
-					return fmt.Errorf("-o %s is a directory; give the name of the file to write the config to", output)
+				if err := checkOutput(output); err != nil {
+					return err
 				}
 			}
 			// Make sure the config has somewhere to go before making a key.
@@ -153,7 +160,7 @@ again.`,
 			return err
 		},
 	}
-	cmd.Flags().StringVarP(&output, "output", "o", "", "write the config to this file (mode 0600) instead of stdout")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "write the config to this file (mode 0600) instead of stdout; a path that exists must be a regular file, and - is stdout")
 	cmd.Flags().BoolVar(&newKey, "new-key", false, "make a new key pair; the device needs the new config")
 	return cmd
 }
@@ -181,6 +188,39 @@ func warnOtherNetworks(w io.Writer, i *inventory, network, name string, hadKey b
 	}
 	fmt.Fprintf(w, "%s is also in %s: export %s there too with %s, and fill in the private key from this config.\n",
 		name, strings.Join(others, ", "), name, strings.Join(cmds, ", "))
+}
+
+// checkOutput refuses an -o path that exists and isn't a regular file,
+// before a key pair is made. The config is written to a temp file and
+// renamed over the path, which would replace a symlink, a FIFO or a device
+// with a file holding the private key: run as root, "-o /dev/stdout" would
+// replace /dev/stdout itself. A directory can't take the rename at all. A
+// symlink is refused whatever it points to: the rename would replace the
+// link, not write to its target.
+func checkOutput(path string) error {
+	fi, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("-o %s: %w", path, err)
+	case fi.Mode().IsRegular():
+		return nil
+	case fi.IsDir():
+		return fmt.Errorf("-o %s is a directory; give the name of the file to write the config to", path)
+	}
+	what := "isn't a regular file"
+	switch m := fi.Mode(); {
+	case m&fs.ModeSymlink != 0:
+		what = "is a symlink"
+	case m&fs.ModeNamedPipe != 0:
+		what = "is a FIFO"
+	case m&fs.ModeDevice != 0:
+		what = "is a device"
+	case m&fs.ModeSocket != 0:
+		what = "is a socket"
+	}
+	return fmt.Errorf("-o %s %s, which wglink would replace with a file holding the private key; give the name of a regular file, or leave -o out to write the config to stdout", path, what)
 }
 
 // finishPrivate writes data to a temp file made by os.CreateTemp, which only

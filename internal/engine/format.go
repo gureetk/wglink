@@ -94,6 +94,10 @@ func Summary(p *Plan) string {
 		return fmt.Sprintf("%d %s to fix before apply.", len(p.Problems), plural(len(p.Problems), "problem", "problems"))
 	}
 	if p.Empty() {
+		// A "!" line asks for an export, which apply doesn't do.
+		if e := p.Exports(); e > 0 {
+			return fmt.Sprintf("Nothing for apply to change; %d manual %s to export.", e, plural(e, "config", "configs"))
+		}
 		return "Everything is up to date."
 	}
 	c, l, r, d := p.Changes()

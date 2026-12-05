@@ -71,6 +71,9 @@ Nothing is changed. Problems listed under "problems" stop apply until fixed.`,
 					return &exitCode{2}
 				}
 				fmt.Fprintln(out, `Run "wglink apply" to make these changes.`)
+			case p.Exports() > 0 && exitOnChange:
+				// Only exports left: the setup isn't up to date either.
+				return &exitCode{2}
 			}
 			return nil
 		},
@@ -78,7 +81,7 @@ Nothing is changed. Problems listed under "problems" stop apply until fixed.`,
 	sc.add(cmd)
 	cmd.Flags().BoolVar(&adopt, "adopt", false, adoptHelp)
 	cmd.Flags().StringSliceVar(&prune, "prune", nil, pruneHelp)
-	cmd.Flags().BoolVar(&exitOnChange, "exit-code", false, "exit with status 2 when there are changes")
+	cmd.Flags().BoolVar(&exitOnChange, "exit-code", false, "exit with status 2 when there are changes, or manual configs to export")
 	return cmd
 }
 

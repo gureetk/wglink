@@ -84,7 +84,10 @@ that <code>wg</code> can't read it, and writes it again; the node tells wglink o
 that the key is missing or unreadable. A key file that is gone gets a new
 key: the plan line says &quot;new key, as its key file is gone&quot;, and when the
 state file recorded the old key, a warning says that the member's peers
-need an <code>apply</code> to take the new one. Once the new
+need an <code>apply</code> to take the new one. A key file that is there but that
+<code>wg</code> can't read, say after a hand edit, is a plan problem instead: wglink
+doesn't replace a key it can't read on its own, and
+<code>wglink rotate NETWORK NODE</code> does. Once the new
 key is loaded and confirmed, no file on the node holds the old one:
 wglink keeps no <code>IFACE.conf.prev</code> of a config whose private or preshared
 key was replaced or dropped, however the key's line was written, if

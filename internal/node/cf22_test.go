@@ -59,6 +59,9 @@ func TestProbeReadsTheConfigKeyAsWgDoes(t *testing.T) {
 				{"empty", "PrivateKey =", "", "invalid"},
 				{"with more after it", line + " x", "", "invalid"},
 				{"before a damaged one", line + "\nPrivateKey = not-a-key", "", "invalid"},
+				// Every line ends in CR LF, [Interface] too, as after an
+				// edit on Windows; wg reads it all the same.
+				{"CR LF on every line", "@crlf", pub, ""},
 			} {
 				text := strings.Replace(string(written), line+"\n", tc.line+"\n", 1)
 				switch tc.line {
@@ -66,6 +69,8 @@ func TestProbeReadsTheConfigKeyAsWgDoes(t *testing.T) {
 					text = strings.Replace(string(written), line+"\n", "", 1)
 				case "@peer":
 					text = strings.Replace(string(written), line+"\n", "", 1) + line + "\n"
+				case "@crlf":
+					text = strings.ReplaceAll(string(written), "\n", "\r\n")
 				}
 				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 					t.Fatal(err)
@@ -123,6 +128,52 @@ func TestConfKeyParsed(t *testing.T) {
 		}
 		if i := f.Ifaces["wg-lab"]; i.ConfKeyBad != want || !i.StaleKey() {
 			t.Errorf("@confkey %q: bad %q, stale %v", arg, i.ConfKeyBad, i.StaleKey())
+		}
+	}
+}
+
+// TestProbeTellsADamagedKeyFileFromAGoneOne: a key file wg can't read
+// gives "@pub" with nothing after it, and one that is gone or empty no
+// "@pub" line; Go reads the first as KeyFileBad. The probe's output is as
+// it was: nothing new leaves the node.
+func TestProbeTellsADamagedKeyFileFromAGoneOne(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		for _, tc := range []struct {
+			name, key string // "" removes the file
+			bad       bool
+		}{
+			{"a key", "keep", false},
+			{"gone", "", false},
+			{"empty", "empty", false}, // key.sh replaces it, as a gone one
+			{"a newline", "\n", true}, // key.sh keeps it
+			{"damaged", "not a key\n", true},
+			{"a key and more", "more", true},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				e := setup(t, shell, "none")
+				e.n.EnsureKey(ctx, "wg-lab")
+				path := filepath.Join(e.Dir, "wg-lab.key")
+				b, _ := os.ReadFile(path)
+				switch tc.key {
+				case "keep":
+				case "":
+					os.Remove(path)
+				case "empty":
+					e.WriteFile("wg-lab.key", "")
+				case "more":
+					e.WriteFile("wg-lab.key", strings.TrimSpace(string(b))+" and more\n")
+				default:
+					e.WriteFile("wg-lab.key", tc.key)
+				}
+				f, err := e.n.Probe(ctx, []string{"wg-lab"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := f.Ifaces["wg-lab"]
+				if i == nil || i.KeyFileBad != tc.bad || tc.key != "keep" && i.PubKey != "" || len(i.BadKeys) > 0 {
+					t.Errorf("probe: %+v", i)
+				}
+			})
 		}
 	}
 }

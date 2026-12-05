@@ -78,16 +78,17 @@ func TestScopedApplyAfterAKeyStoredOnOneSide(t *testing.T) {
 		name  string
 		setup func(l *lab) // leaves nas with a key for pve1 that pve1 doesn't have
 		then  string       // wglink.yaml for the apply that writes nas alone
+		keeps string       // how the warning ends
 	}{
 		{"preshared keys turned on", func(l *lab) {
 			l.apply(labNet, Options{})
 			l.cutApply(cf15Net, 2, "pve1 psk wg-lab")
-		}, cf15Net},
+		}, cf15Net, "; nas runs without one until both are applied, as its config has none"},
 		{"a new key for a pair", func(l *lab) {
 			l.apply(cf15Net, Options{})
 			l.dropPSK("nas", "pve1")
 			l.cutApply(cf15Net, 2, "pve1 psk wg-lab")
-		}, cf15MTU},
+		}, cf15MTU, "; nas keeps the one its config has until both are applied"},
 	} {
 		for _, how := range []string{"--node nas", "--node nas, pve1 unreachable"} {
 			t.Run(tc.name+", "+how, func(t *testing.T) {
@@ -107,7 +108,7 @@ func TestScopedApplyAfterAKeyStoredOnOneSide(t *testing.T) {
 				if r := reasons(members(p, "lab")["nas"]); strings.Contains(r, "preshared") {
 					t.Errorf("nas: %s", r)
 				}
-				if !strings.Contains(strings.Join(p.Warnings, "\n"), "nas doesn't load the preshared key it has stored for pve1") {
+				if w := strings.Join(p.Warnings, "\n"); !strings.Contains(w, "nas doesn't load the preshared key it has stored for pve1") || !strings.Contains(w, tc.keeps) {
 					t.Errorf("warnings:\n%s", strings.Join(p.Warnings, "\n"))
 				}
 				if !p.Empty() {
@@ -194,5 +195,53 @@ func TestScopedApplyWithTheKeyBothHave(t *testing.T) {
 	l.apply(cf15MTU, Options{Nodes: []string{"nas"}})
 	if l.pskIn("nas", "pve1") != key {
 		t.Error("nas's key for pve1 changed")
+	}
+}
+
+// TestScopedApplyAfterAKeyFileIsGone: nas's preshared key file for pve1 is
+// gone (deleted by hand, or lost with the disk), and nas is applied alone.
+// It keeps the key its config has, which pve1 runs too, instead of dropping
+// it and parting the pair; the plan says the two have different keys when
+// it can see pve1's; and an apply of both gives them one key again. The
+// Stage 4 sign-off's change 1: CF-15's CHANGELOG entry claims this.
+func TestScopedApplyAfterAKeyFileIsGone(t *testing.T) {
+	for _, how := range []string{"pve1 reached", "pve1 unreachable"} {
+		t.Run(how, func(t *testing.T) {
+			l := newLab(t, "pve1", "nas")
+			l.apply(cf15Net, Options{})
+			had := l.pskIn("nas", "pve1")
+			if had == "" || had != l.pskIn("pve1", "nas") {
+				t.Fatal("nas and pve1 should share a preshared key after the first apply")
+			}
+			l.dropPSK("nas", "pve1")
+			if how == "pve1 unreachable" {
+				l.fakes["pve1"].Fail("ssh: connect to host pve1: No route to host")
+			}
+			opts := Options{Nodes: []string{"nas"}}
+			_, p := l.plan(cf15MTU, opts)
+			if m := members(p, "lab")["nas"]; m.Action == Keep || strings.Contains(reasons(m), "preshared") {
+				t.Errorf("plan --node nas:\n%s", render(p))
+			}
+			differ := strings.Contains(strings.Join(p.Warnings, "\n"), "pve1 and nas have different preshared keys; apply both to replace them")
+			if want := how == "pve1 reached"; differ != want {
+				t.Errorf("warning that the two differ: %v, want %v; warnings:\n%s", differ, want, strings.Join(p.Warnings, "\n"))
+			}
+			l.apply(cf15MTU, opts)
+			if got := l.pskIn("nas", "pve1"); got != had {
+				t.Errorf("nas's config doesn't keep the preshared key it shares with pve1 (has it: %v)", got != "")
+			}
+			l.paired("nas", "pve1")
+
+			// An apply of both gives them one key, and the plan is clean.
+			os.Remove(filepath.Join(l.fakes["pve1"].Stub, "unreachable"))
+			l.apply(cf15MTU, Options{})
+			l.paired("nas", "pve1")
+			if l.pskIn("nas", "pve1") == "" {
+				t.Error("nas and pve1 have no preshared key")
+			}
+			if _, p := l.plan(cf15MTU, Options{}); !p.Empty() {
+				t.Errorf("plan after apply:\n%s", render(p))
+			}
+		})
 	}
 }

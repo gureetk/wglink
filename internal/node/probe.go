@@ -100,6 +100,10 @@ type Iface struct {
 	Conf   ConfState
 	Config []byte // public form: no private key, preshared keys masked
 	PubKey string // from the key file
+	// KeyFileBad: the key file is there, but wg reads no key from it, as
+	// after a hand edit. The probe sends "@pub" with nothing after it
+	// then, and no "@pub" line for a key file that is gone or empty.
+	KeyFileBad bool
 	// Up: a link with the interface's name exists, of whatever kind; Link
 	// says which. Only a WireGuard link can be wglink's.
 	Up   bool
@@ -215,6 +219,7 @@ func parseProbe(out []byte) (*Facts, error) {
 			}
 		case "pub":
 			if cur != nil {
+				cur.KeyFileBad = d.arg == ""
 				cur.setKey(&cur.PubKey, "key file", d.arg)
 			}
 		case "up":

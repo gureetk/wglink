@@ -177,9 +177,22 @@ Notable changes to wglink. The format follows
   `IFACE.conf.new` and the copies above) are made anew each time. They
   were written through whatever had the name already, which kept that
   file's mode and followed a symbolic link.
+- `wglink export -o PATH` refuses a path that exists and isn't a regular
+  file: a symlink (whatever it points to), a FIFO, a device, a socket or a
+  directory, before it makes a key pair. The config goes to a new 0600 file
+  that is moved into place, and the move replaced such a path with a file
+  holding the device's private key; run as root, `-o /dev/stdout` replaced
+  `/dev/stdout` itself, and `-o /dev/null` replaced `/dev/null`. Leave `-o`
+  out, or give `-o -`, to write the config to stdout. Before, `-o -` wrote a
+  file named `-`.
 
 ### Changed
 
+- `plan` with only exports left (a `!` line for a manual device, and
+  nothing for `apply` to change) ends "Nothing for apply to change; 1
+  manual config to export." instead of "Everything is up to date.", and
+  `plan --exit-code` exits 2 for it, as for a change; it exited 0. `apply`
+  still has nothing to do then.
 - A second wglink command on an inventory that another one is changing now
   stops at once ("another wglink is changing ..."), also the commands that
   edit `wglink.yaml`. `apply`, `export` and `state rebuild` stop with
@@ -667,7 +680,11 @@ Notable changes to wglink. The format follows
   An `apply` of both loads or replaces it. Before, such a member that had
   no key file for the other also lost the key from its config. A key file
   damaged by hand is left alone the same way: `apply --node` used to stop
-  at it with an error, and now goes on with the key the config has.
+  at it with an error, and now goes on with the key the config has. A
+  preshared key line edited by hand is read as `wg` reads it, both where
+  the plan compares keys and where a member keeps its config's key: of two
+  lines for one peer the last, and a comment after the key, or spaces
+  around it, are not part of it.
 - `export` delivers the config before it changes anything else. It used to
   store the new preshared keys on the peers, record the export in the state
   file and save a new public key in `wglink.yaml` first, and write the
@@ -705,7 +722,11 @@ Notable changes to wglink. The format follows
   as after `/etc/wireguard` was cleaned out by hand, got a new key with the
   same plan line as a member that never had one. The plan now says "new
   key, as its key file is gone" and warns that the state file's key is
-  being replaced and its peers need an `apply` too.
+  being replaced and its peers need an `apply` too. A key file that is
+  there but that `wg` can't read, say after a hand edit, is a plan problem
+  that names `wglink rotate NETWORK NODE`, which replaces it: `apply` never
+  replaces a key file that isn't empty, and used to plan "new key" and then
+  stop at that node with "got no valid public key".
 - A line added by hand to a config's `[Interface]`, such as a `PostUp`,
   `PreUp`, `DNS` or `Table` line, compared as "same settings": wglink
   knew only its own lines and the IPv4 forwarding hook. `plan` wrote the
