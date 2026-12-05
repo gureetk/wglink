@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -32,7 +33,9 @@ type cut struct {
 func (c cut) String() string { return "fake" }
 
 func (c cut) Run(_ context.Context, _ []string, stdin []byte) ([]byte, error) {
+	started := takesHUP()
 	run := c.f.Start(stdin)
+	started()
 	c.hold.Reached()
 	if c.sig != 0 {
 		run.Signal(c.sig)
@@ -45,6 +48,22 @@ func (c cut) Run(_ context.Context, _ []string, stdin []byte) ([]byte, error) {
 		return []byte(stdout), &runner.ExitError{Target: "fake", Code: status, Stderr: stderr}
 	}
 	return []byte(stdout), nil
+}
+
+// takesHUP makes a program that is started before the returned function is
+// called take SIGHUP, also when the tests themselves run with it ignored,
+// as under nohup or from a shell that started them in the background. An
+// ignored signal stays ignored in every program started from there, and a
+// shell can't trap a signal that was ignored when it started, so a script
+// would sit through the HUP that is to cut it off, and the HUP cases would
+// fail by themselves. A signal that Go has a handler for is back at its
+// default in a program Go starts; afterwards the tests treat it as before.
+// Each time, whether or not it was ignored: signal.Ignored says no from
+// the first Notify on, though Stop puts the ignoring back.
+func takesHUP() (started func()) {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGHUP)
+	return func() { signal.Stop(c) }
 }
 
 // cuts are the ways a script on a node ends early: the signals a shell
