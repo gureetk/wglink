@@ -73,7 +73,11 @@ Notable changes to wglink. The format follows
   call fails with an error that says so; in `plan` it's a problem, as an
   unreachable node is. Before, wglink kept everything, so a compromised node could
   stream output for the whole two-minute timeout on every connection and
-  run the controller out of memory.
+  run the controller out of memory. The probe prints the node's whole
+  routing table, so it reaches the limit at roughly 500,000 routes: a node
+  holding a full Internet routing table now fails every command that probes
+  it, such as `plan` and `apply`, which worked before. There is no setting
+  for the limit yet.
 - After a command exits or times out, wglink waits at most 5 seconds for
   its output to close. Before, something the command left running with
   the output open, such as an SSH `ProxyCommand` that outlived a killed
