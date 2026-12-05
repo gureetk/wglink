@@ -262,6 +262,46 @@ func TestAdoptKeepsTheKeyOfWhatItDoesntAdopt(t *testing.T) {
 	}
 }
 
+// --adopt with --node: a member outside --node isn't applied, so it isn't
+// taken over and keeps its key, though its config is one --adopt would
+// take over. Were it given a new key, the member applied would plan
+// "remove peer nas" and cut the tunnel to it (the Stage 4 sign-off's S09).
+func TestAdoptOutsideNodeLeavesAMemberItsKey(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	l.apply(labNet, Options{})
+	nasPub := l.recordedKey("nas")
+	l.fakes["nas"].WriteFile("wg-lab.conf", "[Interface]\nPrivateKey = "+l.keyFile("nas")+"\nListenPort = 51820\n")
+	mtu := base + "  lab: {mtu: 1380, members: [pve1, nas]}\n"
+	opts := Options{Adopt: true, Nodes: []string{"pve1"}}
+	_, p := l.plan(mtu, opts)
+	if m := members(p, "lab"); m["nas"].NewKey || m["nas"].Rotate || strings.Contains(reasons(m["pve1"]), "remove peer nas") {
+		t.Errorf("plan --adopt --node pve1:\n%s", render(p))
+	}
+	l.apply(mtu, opts)
+	if !strings.Contains(l.conf("pve1", "wg-lab"), "PublicKey = "+nasPub+"\n") {
+		t.Errorf("pve1's config lost nas:\n%s", l.conf("pve1", "wg-lab"))
+	}
+}
+
+// --adopt on a plain create: a member whose config was deleted and whose
+// interface is down has nothing to take over, so it keeps the key file
+// that is there (the Stage 4 sign-off's S10).
+func TestAdoptLeavesAPlainCreateItsKey(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	l.apply(labNet, Options{})
+	before := l.keyFile("nas")
+	os.Remove(filepath.Join(l.fakes["nas"].Dir, "wg-lab.conf"))
+	l.fakes["nas"].SetDown("wg-lab")
+	_, p := l.plan(labNet, Options{Adopt: true})
+	if m := members(p, "lab")["nas"]; m.NewKey || m.Rotate || strings.Contains(reasons(m), "--adopt") {
+		t.Errorf("plan --adopt:\n%s", render(p))
+	}
+	l.apply(labNet, Options{Adopt: true})
+	if l.keyFile("nas") != before {
+		t.Errorf("nas's key file changed")
+	}
+}
+
 // A key file that is there but that wg can't read, as after a hand edit,
 // isn't "gone": the probe sends "@pub" with nothing after it, where for a
 // file that is gone it sends no "@pub" line, so nothing new leaves the
