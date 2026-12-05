@@ -55,12 +55,13 @@ main() {
 	# Every file wglink makes for the interface, also the ones a script
 	# that was cut off can leave on its way. The config goes last: it is
 	# what says the rest is wglink's, so a removal that is cut off can be
-	# run again and finishes.
+	# run again and finishes. (What wg or wg-quick printed, ".IFACE.err",
+	# goes in cleanup, however this ends.)
 	psk_peers "$WG_IFACE" | while read -r peer; do rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"; done
 	drop_new_psks "$WG_IFACE"
 	rm -f -- "$WG_DIR/$WG_IFACE.key" "$WG_DIR/$WG_IFACE.key.new" \
 		"$conf.prev" "$conf.new" "$conf.revert" \
-		"$WG_DIR/.$WG_IFACE.strip" "$WG_DIR/.$WG_IFACE.strip.raw" "$WG_DIR/.$WG_IFACE.err" \
+		"$WG_DIR/.$WG_IFACE.strip" "$WG_DIR/.$WG_IFACE.strip.raw" \
 		"$WG_DIR/.$WG_IFACE.pending" "$WG_DIR/.$WG_IFACE.rearming" "$WG_DIR/.$WG_IFACE.revert" \
 		"$WG_DIR/.$WG_IFACE.confirming" "$WG_DIR/.$WG_IFACE.reverting"
 	set_dropin ''
@@ -69,5 +70,6 @@ main() {
 	out "@removed"
 }
 
-# cleanup: what wg-quick printed, if this is cut off while it runs.
+# cleanup: what wg-quick printed, if this is cut off while it runs, or what
+# a write that was killed outright left of it.
 cleanup() { rm -f -- "$WG_DIR/.$WG_IFACE.err"; }

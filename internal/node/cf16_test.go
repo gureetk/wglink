@@ -162,6 +162,26 @@ func TestCutOffScriptsLeaveNoKeys(t *testing.T) {
 				}
 				only(t, e)
 			})
+			// A removal holds what wg-quick prints in a file while that runs.
+			t.Run(name+"/remove, what wg-quick printed/"+c.name, func(t *testing.T) {
+				nodetest.NeedStubs(t, shell)
+				e := setup(t, shell, "none")
+				e.n.EnsureKey(ctx, "wg-lab")
+				if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51820")}); err != nil {
+					t.Fatal(err)
+				}
+				e.WriteStub("hook-says", "a hook's text\n")
+				n := Node{Runner: cut{e.Fake, e.Hold("wg-quick-down"), c.sig}, Dir: e.Dir, Service: "none"}
+				if _, err := n.Remove(ctx, "wg-lab"); err == nil {
+					t.Error("a removal that was cut off reported success")
+				}
+				// Cut off before it deleted anything, so the rest is there.
+				only(t, e, "wg-lab.conf", "wg-lab.key")
+				if _, err := e.n.Remove(ctx, "wg-lab"); err != nil {
+					t.Fatalf("removing again: %v", err)
+				}
+				only(t, e)
+			})
 			// No key here, but a file all the same: where pvesh's errors go.
 			t.Run(name+"/discover/"+c.name, func(t *testing.T) {
 				nodetest.NeedStubs(t, shell)
@@ -425,10 +445,22 @@ func TestNewFilesAreNew(t *testing.T) {
 			if err := e.n.SetPSKs(ctx, "wg-lab", map[string]string{"nas": psk}); err != nil {
 				t.Fatal(err)
 			}
-			for i := 0; i < 2; i++ { // the second write makes a .prev
-				if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(true)}); err != nil {
+			// The second write makes a .prev; the third loads live, which
+			// makes the stripped copies and reads what wg prints. Every
+			// write deletes those three as it ends, so the links for them
+			// are put there just before.
+			for _, mode := range []wgconf.Change{wgconf.Restart, wgconf.Restart, wgconf.Live} {
+				if mode == wgconf.Live {
+					link(".wg-lab.strip")
+					link(".wg-lab.strip.raw")
+					link(".wg-lab.err")
+				}
+				if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(true), Mode: mode}); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if !strings.Contains(e.Log(), "wg syncconf wg-lab") {
+				t.Fatalf("the third write didn't load live:\n%s", e.Log())
 			}
 			if b, _ := os.ReadFile(elsewhere); string(b) != "as it was\n" {
 				t.Errorf("a file outside the directory was written through a link: it holds %s", kinds(string(b)))
@@ -516,6 +548,35 @@ func TestNoCopyOfAReplacedKey(t *testing.T) {
 				only(t, e, "wg-lab.conf", "wg-lab.key")
 			})
 		}
+		// A change with the new key waits, and a write without a timer
+		// settles it: the timer's backup, with the old key, must not
+		// become the .prev.
+		t.Run(name+"/settled by a write without a timer", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51819")
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51820")}); err != nil {
+				t.Fatal(err)
+			}
+			old := privateKey(e)
+			if _, err := e.n.RotateKey(ctx, "wg-lab"); err != nil {
+				t.Fatal(err)
+			}
+			change(t, e, "51820")
+			// The timer would go back to the old key, so until the change
+			// is settled the backup holds it, and the .prev from before.
+			if got := strings.Join(holders(t, e, old), " "); got != "wg-lab.conf.prev wg-lab.conf.revert" {
+				t.Fatalf("while the change waits, the old key is in %q", got)
+			}
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51820")}); err != nil {
+				t.Fatal(err)
+			}
+			if got := holders(t, e, old); len(got) > 0 {
+				t.Errorf("files that still hold the replaced private key: %v", got)
+			}
+			only(t, e, "wg-lab.conf", "wg-lab.key")
+			if e.Timer("wg-lab") || pendingOf(t, e) != NotPending {
+				t.Error("the change still waits")
+			}
+		})
 	}
 }
 

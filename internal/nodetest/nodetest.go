@@ -63,8 +63,9 @@ func Userlands() []string {
 //
 // A test can make a script wait inside a stub (Fake.Hold): "wg genkey"
 // waits once it has printed the key ("wg-genkey"), "wg syncconf" before it
-// reads the config ("wg-syncconf"), and "pvesh get" before it answers
-// ("pvesh").
+// reads the config ("wg-syncconf"), "wg-quick down" once the hooks have
+// printed and before the link goes ("wg-quick-down"), and "pvesh get"
+// before it answers ("pvesh").
 //
 // Like the real tools, wg pubkey refuses a damaged key without quoting it,
 // while wg syncconf and wg-quick up quote the value they can't read (Stage
@@ -173,6 +174,7 @@ down)
 		exit 1
 	fi
 	if [ -z "$STUB_QUIET" ] && [ -e "$STUB/hook-says" ]; then cat "$STUB/hook-says"; fi
+	` + holdLine("wg-quick-down") + `
 	rm -rf "$STUB/up/$2" "$STUB_SYSCTL/net/ipv4/conf/$2" "$STUB_SYSCTL/net/ipv6/conf/$2" ;;
 strip) grep -v '^Address' "$STUB_WGDIR/$2.conf" ;;
 esac
@@ -868,8 +870,8 @@ type Hold struct {
 
 // Hold places a hold on the fake's systemctl: the next call with the given
 // verb, such as "restart", waits there, after it is logged and before it
-// does anything. The names "wg-genkey", "wg-syncconf" and "pvesh" place it
-// in those stubs instead.
+// does anything. The names "wg-genkey", "wg-syncconf", "wg-quick-down" and
+// "pvesh" place it in those stubs instead.
 func (f *Fake) Hold(verb string) *Hold {
 	f.t.Helper()
 	h := &Hold{f: f, name: verb}
