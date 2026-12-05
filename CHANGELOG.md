@@ -177,6 +177,14 @@ Notable changes to wglink. The format follows
   `IFACE.conf.new` and the copies above) are made anew each time. They
   were written through whatever had the name already, which kept that
   file's mode and followed a symbolic link.
+- `wglink export -o PATH` refuses a path that exists and isn't a regular
+  file: a symlink (whatever it points to), a FIFO, a device, a socket or a
+  directory, before it makes a key pair. The config goes to a new 0600 file
+  that is moved into place, and the move replaced such a path with a file
+  holding the device's private key; run as root, `-o /dev/stdout` replaced
+  `/dev/stdout` itself, and `-o /dev/null` replaced `/dev/null`. Leave `-o`
+  out, or give `-o -`, to write the config to stdout. Before, `-o -` wrote a
+  file named `-`.
 
 ### Changed
 

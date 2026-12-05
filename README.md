@@ -244,6 +244,12 @@ only once it is written. A config that can't be written, say because `-o`
 names a directory or the program reading the output isn't there, leaves
 everything as it was, so the export can just be run again.
 
+`-o` writes a new file that only you can read and moves it into place. A
+path that is already there must be a regular file: `export` refuses a
+symlink, a FIFO or a device (`-o /dev/stdout` included), which the move
+would replace with a file holding the private key. Leave `-o` out, or give
+`-o -`, to print the config.
+
 A device has one key pair for all its networks. When an export makes it a
 new one, its configs for its other networks need the new private key too:
 `export` names them, and `plan` lists each as needing an export until it is
