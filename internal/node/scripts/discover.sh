@@ -13,7 +13,6 @@ main() {
 		return
 	fi
 	errf=$(mktemp)
-	trap 'rm -f "$errf"' EXIT
 	# shellcheck disable=SC2086 # validated "type/id" words, split on purpose
 	for g in $WG_GUESTS; do
 		case ${g%/*} in
@@ -28,6 +27,11 @@ main() {
 		fi
 	done
 	out "@end"
+}
+
+# cleanup: the file pvesh's errors go to, once there is one.
+cleanup() {
+	if [ -n "${errf-}" ]; then rm -f -- "$errf"; fi
 }
 
 # section NAME PATH [ARG...] prints one pvesh answer as a raw section. The

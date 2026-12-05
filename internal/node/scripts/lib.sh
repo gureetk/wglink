@@ -11,6 +11,56 @@ die() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# cleanup deletes what a script must not leave behind, such as a file with
+# a key in it that was on its way to its place. A script that makes such
+# files has its own cleanup; this one is for the others. It runs when the
+# script ends, however it ends: at its last line, when a command fails, or
+# on a signal. dash and busybox sh run an EXIT trap only when the shell
+# exits by itself, not when a signal ends it, so the signals that end a
+# script are trapped and turned into an exit. PIPE is the one a script gets
+# when it prints after wglink's connection is gone.
+cleanup() { :; }
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 141' PIPE
+trap 'exit 143' TERM
+
+# backup SRC DST copies a config to a new file that only root can read,
+# whatever SRC's mode is: a config wglink takes over can be readable by
+# everyone, and a copy made with cp -p would be too. DST is deleted first,
+# so the copy never goes through a file or link that is already there.
+backup() {
+	rm -f -- "$2"
+	cat -- "$1" >"$2"
+}
+
+# retired OLD NEW: the config OLD holds a private or preshared key that
+# the config NEW doesn't, so a copy of OLD would keep a key that is no
+# longer in use.
+retired() {
+	grep -E '^(PrivateKey|PresharedKey) = ' -- "$1" | grep -qvxF -f "$2"
+}
+
+# keep_copy OLD NEW: a copy of the config OLD may stay on this node once
+# NEW has replaced it. Not if wglink wrote OLD and a key in it was replaced
+# since, as by "wglink rotate": wglink keeps no copy of a key it retired. A
+# config wglink took over is kept as it was, keys and all: it is the only
+# copy of what was there.
+keep_copy() { ! is_managed "$1" || ! retired "$1" "$2"; }
+
+# settle_backup OLD NEW PREV: OLD, the backup of the config that NEW
+# replaced, becomes PREV, the copy wglink keeps of the config before the
+# last change. If no copy of OLD may stay, the PREV there was goes too: it
+# holds the same key.
+settle_backup() {
+	if keep_copy "$1" "$2"; then
+		mv -f -- "$1" "$3"
+	else
+		rm -f -- "$1" "$3"
+	fi
+}
+
 # raw marks lines of command output so they can't pass for directives. awk
 # also ends a last line that has no newline, which would swallow the next
 # directive.
@@ -158,12 +208,39 @@ hide_keys() {
 		-e 's/\(Line unrecognized\): `.*$/\1 (wglink hid the line)/'
 }
 
-# keyless CMD... runs CMD, which reads a config with keys in it, with what
-# it prints on stderr passed through hide_keys, and returns its status.
+# keyless CMD... runs CMD, which reads a config with keys in it, and
+# returns its status. What CMD prints, on either stream, goes to a file
+# first and from there to this script's stderr through hide_keys.
+#
+# So nothing CMD prints passes for a line of the script's own: wg-quick
+# runs the config's hooks, and what those print is the node's text, not
+# wglink's. And the script doesn't wait for a program CMD leaves running.
+# Read through a pipe, CMD's output ends only when every program that holds
+# the pipe has closed it, and wireguard-go, which wg-quick starts on a node
+# without the kernel module, keeps both streams when LOG_LEVEL is set.
+#
+# The file is in WG_DIR, where AppArmor's profiles for wg and wg-quick let
+# them write. It can hold a key that wg quoted, so cleanup deletes it too.
 keyless() {
-	{ if msg=$("$@" 2>&1 >&3 3>&-); then rc=0; else rc=$?; fi; } 3>&1
-	if [ -n "$msg" ]; then printf '%s\n' "$msg" | hide_keys >&2; fi
+	errf="$WG_DIR/.$WG_IFACE.err"
+	rm -f -- "$errf"
+	if "$@" >"$errf" 2>&1; then rc=0; else rc=$?; fi
+	hide_keys <"$errf" >&2 || true
+	rm -f -- "$errf"
 	return "$rc"
+}
+
+# drop_new_psks IFACE deletes the preshared keys of IFACE that psk.sh had
+# on their way: "IFACE.psk.PEER.new". PEER must be a peer's name, as in
+# psk_peers, so that no file of an interface named "IFACE.psk.…" is taken
+# for one.
+drop_new_psks() {
+	for f in "$WG_DIR/$1".psk.*.new; do
+		peer=${f#"$WG_DIR/$1.psk."}
+		peer=${peer%.new}
+		case $peer in '' | *[!a-z0-9-]*) continue ;; esac
+		rm -f -- "$f"
+	done
 }
 
 # psk_peers IFACE prints the peers that have a preshared key file for IFACE.

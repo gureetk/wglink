@@ -44,17 +44,30 @@ main() {
 		fi
 	fi
 	if [ -z "$kept" ]; then
-		if is_up "$WG_IFACE"; then wg-quick down "$WG_IFACE" 2>/dev/null || true; fi
+		# Through keyless: what the config's hooks print is not this
+		# script's to pass on.
+		if is_up "$WG_IFACE"; then keyless wg-quick down "$WG_IFACE" 2>/dev/null || true; fi
 		# Still there, as without wg-quick: delete it, if it is still WireGuard's.
 		if is_up "$WG_IFACE"; then
 			if is_wg "$WG_IFACE"; then ip link del dev "$WG_IFACE"; else kept=1; fi
 		fi
 	fi
+	# Every file wglink makes for the interface, also the ones a script
+	# that was cut off can leave on its way. The config goes last: it is
+	# what says the rest is wglink's, so a removal that is cut off can be
+	# run again and finishes.
 	psk_peers "$WG_IFACE" | while read -r peer; do rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"; done
-	rm -f -- "$conf" "$conf.prev" "$conf.new" "$conf.revert" "$WG_DIR/$WG_IFACE.key" \
+	drop_new_psks "$WG_IFACE"
+	rm -f -- "$WG_DIR/$WG_IFACE.key" "$WG_DIR/$WG_IFACE.key.new" \
+		"$conf.prev" "$conf.new" "$conf.revert" \
+		"$WG_DIR/.$WG_IFACE.strip" "$WG_DIR/.$WG_IFACE.strip.raw" "$WG_DIR/.$WG_IFACE.err" \
 		"$WG_DIR/.$WG_IFACE.pending" "$WG_DIR/.$WG_IFACE.rearming" "$WG_DIR/.$WG_IFACE.revert" \
 		"$WG_DIR/.$WG_IFACE.confirming" "$WG_DIR/.$WG_IFACE.reverting"
 	set_dropin ''
+	rm -f -- "$conf"
 	if [ -n "$kept" ]; then out "@kept"; fi
 	out "@removed"
 }
+
+# cleanup: what wg-quick printed, if this is cut off while it runs.
+cleanup() { rm -f -- "$WG_DIR/.$WG_IFACE.err"; }

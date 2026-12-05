@@ -61,6 +61,11 @@ func Userlands() []string {
 // keys like "pub0000…1A=": canonical base64 of 32 bytes, as wg prints keys,
 // so that wglink's key validator takes them.
 //
+// A test can make a script wait inside a stub (Fake.Hold): "wg genkey"
+// waits once it has printed the key ("wg-genkey"), "wg syncconf" before it
+// reads the config ("wg-syncconf"), and "pvesh get" before it answers
+// ("pvesh").
+//
 // Like the real tools, wg pubkey refuses a damaged key without quoting it,
 // while wg syncconf and wg-quick up quote the value they can't read (Stage
 // 0.2 item 4), and wg-quick up echoes each PreUp and PostUp hook it runs
@@ -72,7 +77,8 @@ var stubs = map[string]string{
 	"wg": `#!/bin/sh
 echo "wg $*" >> "$STUB/log"
 case $1 in
-genkey) n=$(cat "$STUB/keyseq" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB/keyseq"; printf 'priv%038dA=\n' "$((n + ${STUB_KEYBASE:-0}))" ;;
+genkey) n=$(cat "$STUB/keyseq" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB/keyseq"; printf 'priv%038dA=\n' "$((n + ${STUB_KEYBASE:-0}))"
+	` + holdLine("wg-genkey") + ` ;;
 pubkey)
 	# A key, then nothing but whitespace, or a message without the key.
 	in=$(cat)
@@ -81,7 +87,8 @@ pubkey)
 		exit 1
 	fi
 	printf '%s\n' "$in" | head -n 1 | tr -d ' \t\r' | sed 's/^priv/pub0/' ;;
-syncconf) stub-wg-read "$3" >&2 || exit 1; cp "$3" "$STUB/synced.$2" ;;
+syncconf) ` + holdLine("wg-syncconf") + `
+	stub-wg-read "$3" >&2 || exit 1; cp "$3" "$STUB/synced.$2" ;;
 show)
 	# With $STUB/cant-list, wg can't list interfaces, as where AppArmor
 	# denies it its userspace socket directory (Ubuntu 26.04 with a
@@ -129,7 +136,12 @@ show)
 esac
 `,
 	// A link wg-quick makes has its own sysctls under $STUB_SYSCTL, with
-	// forwarding off. With $STUB/confined, wg-quick is confined as by
+	// forwarding off. With $STUB/hook-says, "wg-quick up" and "wg-quick
+	// down" print that file, as the hooks of the config they run would;
+	// a unit's output goes to the journal instead. With $STUB/daemon,
+	// "wg-quick up" leaves a program running for that many seconds that
+	// keeps its output, as wireguard-go does when LOG_LEVEL is set. With
+	// $STUB/confined, wg-quick is confined as by
 	// Ubuntu 26.04's AppArmor profile: a PostUp hook can't write to
 	// /proc/sys, and wg-quick deletes the link again.
 	"wg-quick": `#!/bin/sh
@@ -152,12 +164,15 @@ up)
 	touch "$STUB/up/$2"
 	echo 0 > "$STUB_SYSCTL/net/ipv4/conf/$2/forwarding"
 	echo 0 > "$STUB_SYSCTL/net/ipv6/conf/$2/force_forwarding"
+	if [ -z "$STUB_QUIET" ] && [ -e "$STUB/hook-says" ]; then cat "$STUB/hook-says"; fi
+	if [ -z "$STUB_QUIET" ] && [ -e "$STUB/daemon" ]; then sleep "$(cat "$STUB/daemon")" & fi
 	;;
 down)
 	if [ "$(cat "$STUB/kind/$2" 2>/dev/null || echo wireguard)" != wireguard ]; then
 		echo "wg-quick: ` + "\\`" + `$2' is not a WireGuard interface" >&2
 		exit 1
 	fi
+	if [ -z "$STUB_QUIET" ] && [ -e "$STUB/hook-says" ]; then cat "$STUB/hook-says"; fi
 	rm -rf "$STUB/up/$2" "$STUB_SYSCTL/net/ipv4/conf/$2" "$STUB_SYSCTL/net/ipv6/conf/$2" ;;
 strip) grep -v '^Address' "$STUB_WGDIR/$2.conf" ;;
 esac
@@ -266,6 +281,7 @@ esac
 	"pvesh": `#!/bin/sh
 echo "pvesh $*" >> "$STUB/log"
 [ "$1" = get ] || exit 2
+` + holdLine("pvesh") + `
 f="$STUB/pvesh$(printf '%s' "$2" | tr / _)"
 if [ -e "$f.err" ]; then cat "$f.err" >&2; exit 1; fi
 if [ -e "$f" ]; then cat "$f"; exit 0; fi
@@ -852,7 +868,8 @@ type Hold struct {
 
 // Hold places a hold on the fake's systemctl: the next call with the given
 // verb, such as "restart", waits there, after it is logged and before it
-// does anything.
+// does anything. The names "wg-genkey", "wg-syncconf" and "pvesh" place it
+// in those stubs instead.
 func (f *Fake) Hold(verb string) *Hold {
 	f.t.Helper()
 	h := &Hold{f: f, name: verb}
@@ -880,6 +897,17 @@ func (f *Fake) HoldRevertScript(iface string) *Hold {
 		f.t.Fatal(err)
 	}
 	return f.Hold("script")
+}
+
+// HoldTool places a hold in front of one of the userland's own tools, such
+// as "chmod": the next call of it waits before the tool runs.
+func (f *Fake) HoldTool(tool string) *Hold {
+	f.t.Helper()
+	wrapper := "#!/bin/sh\n" + holdLine(tool) + "\nPATH=$STUB_SYSPATH exec " + tool + ` "$@"` + "\n"
+	if err := os.WriteFile(filepath.Join(f.bin, tool), []byte(wrapper), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	return f.Hold(tool)
 }
 
 func (h *Hold) pipe() string { return filepath.Join(h.f.Stub, "hold."+h.name) }
@@ -966,6 +994,68 @@ func (f *Fake) LoseTimer(iface string) {
 func (f *Fake) SetDown(iface string) {
 	os.Remove(filepath.Join(f.Stub, "up", iface))
 	os.Remove(filepath.Join(f.Stub, "active", "wg-quick@"+iface+".service"))
+}
+
+// A Run is a script started on the fake that a test can cut off.
+type Run struct {
+	f      *Fake
+	cmd    *exec.Cmd
+	stdout *os.File // the test's end of the script's stdout
+	out    bytes.Buffer
+	stderr bytes.Buffer
+	read   chan struct{}
+}
+
+// Start starts a script on the fake as Runner does, without waiting for
+// it, so that a test can signal it or drop its connection while it runs.
+func (f *Fake) Start(script []byte) *Run {
+	f.t.Helper()
+	script = setVar(script, "WG_SYSCTL", f.Sysctl)
+	script = setVar(script, "WG_UNITS", f.Units)
+	r, w, err := os.Pipe()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	run := &Run{f: f, stdout: r, read: make(chan struct{})}
+	run.cmd = exec.Command(f.shell[0], append(f.shell[1:], "-s")...)
+	run.cmd.Stdin = bytes.NewReader(script)
+	run.cmd.Env = f.env
+	run.cmd.Stdout, run.cmd.Stderr = w, &run.stderr
+	if err := run.cmd.Start(); err != nil {
+		f.t.Fatal(err)
+	}
+	w.Close()
+	go func() {
+		run.out.ReadFrom(r)
+		close(run.read)
+	}()
+	return run
+}
+
+// Signal sends the script's shell a signal, as "kill" would; the commands
+// the shell has started don't get it.
+func (r *Run) Signal(sig syscall.Signal) {
+	r.f.t.Helper()
+	if err := r.cmd.Process.Signal(sig); err != nil {
+		r.f.t.Fatal(err)
+	}
+}
+
+// Disconnect closes the reading end of the script's stdout, as when the
+// connection wglink ran it over is gone: the next thing the script prints
+// gets it a SIGPIPE.
+func (r *Run) Disconnect() { r.stdout.Close() }
+
+// Wait waits for the script's shell to end and returns what it printed
+// and its exit status, or -1 if a signal ended it.
+func (r *Run) Wait() (stdout, stderr string, status int) {
+	r.cmd.Wait()
+	r.stdout.Close()
+	<-r.read
+	if what := leaked(r.out.Bytes(), r.stderr.Bytes(), r.f.psks(nil)); what != "" {
+		r.f.t.Errorf("%s leaked into script output:\n%s\n%s", what, r.out.String(), r.stderr.String())
+	}
+	return r.out.String(), r.stderr.String(), r.cmd.ProcessState.ExitCode()
 }
 
 type fakeRunner struct{ f *Fake }

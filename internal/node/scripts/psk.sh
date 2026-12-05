@@ -9,9 +9,14 @@ main() {
 	# shellcheck disable=SC2086 # validated "peer=key" words, split on purpose
 	for pk in $WG_PSKS; do
 		f="$WG_DIR/$WG_IFACE.psk.${pk%%=*}"
+		# A new file, never one that is there already.
+		rm -f -- "$f.new"
 		printf '%s\n' "${pk#*=}" >"$f.new"
 		chmod 600 -- "$f.new"
 		mv -f -- "$f.new" "$f"
 	done
 	out "@stored"
 }
+
+# cleanup: a key that didn't get to its place.
+cleanup() { drop_new_psks "$WG_IFACE"; }

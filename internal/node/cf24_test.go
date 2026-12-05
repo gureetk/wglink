@@ -201,20 +201,21 @@ func TestHideKeys(t *testing.T) {
 					}
 				}
 				f := nodetest.NewIn(t, shell, 0, userland)
-				// keyless: the command's stdout as it is, its stderr through
-				// hide_keys, its exit status; under set -e, as scripts run.
-				script := "set -eu\n" + string(lib) + `
+				// keyless: what the command prints, on either stream, goes to
+				// stderr through hide_keys; its exit status; under set -e, as
+				// scripts run.
+				script := "set -eu\numask 077\nWG_DIR=" + runner.Quote([]string{f.Dir}) + "\nWG_IFACE=wg-lab\n" + string(lib) + `
 keyless sh -c 'echo out; printf "%s\n" "$1" >&2; exit 3' sh "Line unrecognized: ` + "\\`" + `secret'" || echo "status $?"
 keyless sh -c 'echo quiet'
 keyless sh -c 'exit 4'
 echo "not reached"
 `
 				out, err := f.Runner().Run(ctx, []string{"sh", "-c", script}, nil)
-				if want := "out\nstatus 3\nquiet\n"; string(out) != want {
+				if want := "status 3\n"; string(out) != want {
 					t.Errorf("keyless printed %q, want %q", out, want)
 				}
 				var ee *runner.ExitError
-				if !errors.As(err, &ee) || ee.Code != 4 || ee.Stderr != "Line unrecognized (wglink hid the line)\n" {
+				if !errors.As(err, &ee) || ee.Code != 4 || ee.Stderr != "out\nLine unrecognized (wglink hid the line)\nquiet\n" {
 					t.Errorf("keyless: %#v", err)
 				}
 			})

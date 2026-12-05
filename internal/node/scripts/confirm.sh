@@ -15,7 +15,6 @@
 main() {
 	exec </dev/null
 	timer=$WG_REVERT_UNIT
-	conf="$WG_DIR/$WG_IFACE.conf"
 	pending="$WG_DIR/.$WG_IFACE.pending"
 	mine="$WG_DIR/.$WG_IFACE.confirming"
 	# Once the timer is stopped it can't run out; then see whether it has.
@@ -25,8 +24,19 @@ main() {
 	fi
 	mv -f -- "$pending" "$mine" 2>/dev/null ||
 		die "its timer already undid the change to $WG_IFACE"
+	claimed=1
 	systemctl reset-failed "$timer.timer" "$timer.service" 2>/dev/null || true
-	if [ -f "$conf.revert" ]; then mv -f -- "$conf.revert" "$conf.prev"; fi
+	settle
+	out "@confirmed"
+}
+
+# settle finishes a confirmation that has renamed the pending file. From
+# the rename on nothing undoes the change, so each step here can run again
+# after one that was cut off.
+settle() {
+	conf="$WG_DIR/$WG_IFACE.conf"
+	mine="$WG_DIR/.$WG_IFACE.confirming"
+	if [ -f "$conf.revert" ]; then settle_backup "$conf.revert" "$conf" "$conf.prev"; fi
 	# The pending file lists the peers whose key files the change stopped
 	# using, one name a line, as write.sh found them.
 	while read -r peer; do
@@ -34,5 +44,12 @@ main() {
 		rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"
 	done <"$mine"
 	rm -f -- "$WG_DIR/.$WG_IFACE.revert" "$mine"
-	out "@confirmed"
+}
+
+# cleanup: a confirmation that a signal cut off after its rename is
+# finished here. The change stays in any case, and without this the backup
+# and the timer's script would stay too. Only after this run's own rename:
+# before it, the change may be the timer's to undo.
+cleanup() {
+	if [ -n "${claimed-}" ] && [ -f "$WG_DIR/.$WG_IFACE.confirming" ]; then settle; fi
 }
