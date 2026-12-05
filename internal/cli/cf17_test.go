@@ -70,11 +70,13 @@ func filesOf(t *testing.T, dir string, fakes map[string]*nodetest.Fake) map[stri
 	return out
 }
 
+// sameFiles names the files that changed, without their contents: the
+// preshared key files hold keys.
 func sameFiles(t *testing.T, before, after map[string]string) {
 	t.Helper()
 	for k, v := range before {
 		if after[k] != v {
-			t.Errorf("%s changed:\n%s\n->\n%s", k, v, after[k])
+			t.Errorf("%s changed", k)
 		}
 	}
 }

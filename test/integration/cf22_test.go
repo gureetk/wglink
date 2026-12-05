@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // TestConfigKeyGone (CF-22) runs with the real wg and wg-quick. alpha's
@@ -38,7 +40,9 @@ func TestConfigKeyGone(t *testing.T) {
 			}
 			l.wglink("apply", "--yes")
 			if got := l.nodeFile("alpha", "wg-lab.conf"); got != conf {
-				t.Errorf("alpha's config:\n%s\nwant:\n%s", got, conf)
+				// Public forms only: the config holds alpha's private key.
+				t.Errorf("alpha's config isn't the one wglink wrote (private key line the same: %v); public form:\n%s\nwant:\n%s",
+					privateKeyLine(got) == privateKeyLine(conf), wgconf.Public([]byte(got)), wgconf.Public([]byte(conf)))
 			}
 			l.mustOn("alpha", "wg-quick", "down", "wg-lab")
 			l.mustOn("alpha", "wg-quick", "up", "wg-lab")
@@ -63,4 +67,15 @@ func TestConfigKeyGone(t *testing.T) {
 		}
 		l.pingAll([]string{"alpha", "bravo"}, addrs)
 	})
+}
+
+// privateKeyLine is conf's first PrivateKey line, for comparing without
+// printing it.
+func privateKeyLine(conf string) string {
+	for _, line := range strings.Split(conf, "\n") {
+		if strings.HasPrefix(line, "PrivateKey") {
+			return line
+		}
+	}
+	return ""
 }
