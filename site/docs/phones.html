@@ -96,6 +96,10 @@ would replace with a file holding the private key. Leave <code>-o</code> out, or
 new one, its configs for its other networks need the new private key too:
 <code>export</code> names them, and <code>plan</code> lists each as needing an export until it is
 exported again.</p>
+<p><code>plan</code> marks a device whose config needs an export with <code>!</code>. When that is
+all that is left, <code>apply</code> has nothing to do, and <code>plan</code> ends &quot;Nothing for
+apply to change; 1 manual config to export.&quot; instead of &quot;Everything is up
+to date.&quot;; <code>plan --exit-code</code> exits 2 for it, as for a change.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="reaching-machines.html"><span>Previous</span>Reaching machines</a>

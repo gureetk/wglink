@@ -188,6 +188,11 @@ Notable changes to wglink. The format follows
 
 ### Changed
 
+- `plan` with only exports left (a `!` line for a manual device, and
+  nothing for `apply` to change) ends "Nothing for apply to change; 1
+  manual config to export." instead of "Everything is up to date.", and
+  `plan --exit-code` exits 2 for it, as for a change; it exited 0. `apply`
+  still has nothing to do then.
 - A second wglink command on an inventory that another one is changing now
   stops at once ("another wglink is changing ..."), also the commands that
   edit `wglink.yaml`. `apply`, `export` and `state rebuild` stop with

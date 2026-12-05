@@ -161,7 +161,8 @@ func (p *Plan) Forgets() int {
 	return n
 }
 
-// Exports counts manual nodes whose config needs exporting.
+// Exports counts manual nodes whose config needs exporting. Empty doesn't
+// count them, as apply doesn't export; plan's summary and --exit-code do.
 func (p *Plan) Exports() int {
 	n := 0
 	for _, np := range p.Networks {

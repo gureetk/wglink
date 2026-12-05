@@ -255,6 +255,11 @@ new one, its configs for its other networks need the new private key too:
 `export` names them, and `plan` lists each as needing an export until it is
 exported again.
 
+`plan` marks a device whose config needs an export with `!`. When that is
+all that is left, `apply` has nothing to do, and `plan` ends "Nothing for
+apply to change; 1 manual config to export." instead of "Everything is up
+to date."; `plan --exit-code` exits 2 for it, as for a change.
+
 ## Hub and spoke
 
 By default every member of a network connects to every other. With a hub,
