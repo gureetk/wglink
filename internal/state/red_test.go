@@ -81,6 +81,10 @@ func TestLoadRejectsBadKeys(t *testing.T) {
 // makes the allocator panic later. Load must refuse each value wglink
 // never records, naming the network (and member) and how to recover.
 //
+// A member address the subnet can't hold (outside it, or its network or
+// broadcast address) was refused here too until the Stage 1 sign-off; such
+// an address is now dropped with a warning, see TestLoadDropsStrayAddrs.
+//
 // The zone cases can't be isolated from "not IPv4": state has only an IPv4
 // "ip" field, and only IPv6 addresses take a zone. They are told apart by
 // the message, which must not quote the zone, as it can be any text.
@@ -100,9 +104,6 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"0-bit subnet", `"lab": {"subnet": "0.0.0.0/0", "members": {}}`, "network lab:"},
 		{"124-bit IPv6 subnet", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "fd00:1:2::/124", "members": {}}`, "network lab:"},
 		{"16-bit IPv6 subnet", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "fd00::/16", "members": {}}`, "network lab:"},
-		{"member outside the subnet", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "10.98.0.1"}}}`, "network lab, member pve1:"},
-		{"member at the network address", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "10.99.0.0"}}}`, "network lab, member pve1:"},
-		{"member at the broadcast address", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "10.99.0.255"}}}`, "network lab, member pve1:"},
 		{"member address without a subnet", `"lab": {"members": {"pve1": {"ip": "10.99.0.1"}}}`, "network lab, member pve1:"},
 		{"IPv4-mapped member address", `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "::ffff:10.99.0.1"}}}`, "network lab, member pve1: ip ::ffff:10.99.0.1 isn't IPv4"},
 		{"member address with a zone", `"lab": {"subnet": "10.99.0.0/24", "subnet6": "fd00:1:2::/64", "members": {"pve1": {"ip": "fe80::1%eth0"}}}`, "network lab, member pve1: ip has a zone"},
@@ -142,5 +143,42 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		if _, err := loadJSON(t, networks); err != nil {
 			t.Errorf("a sane network: %v\n%s", err, networks)
 		}
+	}
+}
+
+// TestLoadDropsStrayAddrs: these three rows were in TestLoadRejectsBadValues
+// in Stage 0, which required Load to refuse them. wglink writes such an
+// address itself: a subnet or prefix change applied with --node, or by an
+// apply that stopped partway, recorded the new subnet while members it
+// didn't reach kept their old addresses, and the allocator ignored those
+// addresses. Refusing them locked the user out of every command. Since the
+// Stage 1 sign-off (required change 1, the owner's decision B), Load drops
+// such an address, says so naming the network, the member and the address,
+// and the next plan gives the member a new one. Save drops them too, so
+// wglink no longer writes them. Anything else wrong with an address, or with
+// the subnet, still fails Load (TestLoadRejectsBadValues).
+func TestLoadDropsStrayAddrs(t *testing.T) {
+	for _, c := range []struct{ name, ip, why string }{
+		{"member outside the subnet", "10.98.0.1", "10.98.0.1 is outside subnet 10.99.0.0/24"},
+		{"member at the network address", "10.99.0.0", "10.99.0.0 is the network or broadcast address of 10.99.0.0/24"},
+		{"member at the broadcast address", "10.99.0.255", "10.99.0.255 is the network or broadcast address of 10.99.0.0/24"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			networks := `"lab": {"subnet": "10.99.0.0/24", "members": {"pve1": {"ip": "` + c.ip + `", "pubkey": "` + goodKey + `"}, "nas": {"ip": "10.99.0.2"}}}`
+			st, err := loadJSON(t, networks)
+			if err != nil {
+				t.Fatalf("Load refused: %v", err)
+			}
+			lab := st.Networks["lab"]
+			if pve1 := lab.Members["pve1"]; pve1 == nil || pve1.IP.IsValid() || pve1.PubKey != goodKey {
+				t.Errorf("pve1 should keep its key and lose its address: %+v", pve1)
+			}
+			if nas := lab.Members["nas"]; nas == nil || nas.IP.String() != "10.99.0.2" {
+				t.Errorf("nas should keep its address: %+v", nas)
+			}
+			if len(st.Dropped) != 1 || !strings.Contains(st.Dropped[0], "network lab, member pve1: its recorded address "+c.why) {
+				t.Errorf("Dropped should name the network, the member and the address: %q", st.Dropped)
+			}
+		})
 	}
 }
