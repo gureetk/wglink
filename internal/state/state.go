@@ -77,15 +77,15 @@ func Read(dir string) (*State, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := parse(path, data)
+	st, err := Parse(path, data)
 	if err != nil {
 		return nil, nil, err
 	}
 	return st, data, nil
 }
 
-// parse reads a state file's content; path is for error messages.
-func parse(path string, data []byte) (*State, error) {
+// Parse reads a state file's content; path is for error messages.
+func Parse(path string, data []byte) (*State, error) {
 	st := New()
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -271,6 +271,20 @@ func (st *State) Save(dir string) error {
 
 // Write is Save, and also returns the content it wrote.
 func (st *State) Write(dir string) ([]byte, error) {
+	data, err := st.Encode()
+	if err != nil {
+		return nil, err
+	}
+	if err := atomicfile.Write(filepath.Join(dir, FileName), data, 0o644); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// Encode returns the state as Write would write it, after dropping the
+// member addresses DropStrayAddrs drops. It fails for a state Load would
+// refuse.
+func (st *State) Encode() ([]byte, error) {
 	st.DropStrayAddrs()
 	if err := st.Check(); err != nil {
 		return nil, fmt.Errorf("not saving %s: %w", FileName, err)
@@ -279,11 +293,7 @@ func (st *State) Write(dir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data = append(data, '\n')
-	if err := atomicfile.Write(filepath.Join(dir, FileName), data, 0o644); err != nil {
-		return nil, err
-	}
-	return data, nil
+	return append(data, '\n'), nil
 }
 
 // Net returns the named network, creating it if needed.
