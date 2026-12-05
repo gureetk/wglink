@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -250,6 +251,12 @@ type Write struct {
 	// seen, and whether wglink may replace it (Adopt, and what the state
 	// file records) was never asked about it.
 	New bool
+	// KeepPSKs names peers whose preshared key the config keeps as the
+	// node's current config has it, instead of the key the node has stored
+	// for the peer: the peer, whose own config isn't written this time,
+	// may not have the stored one (see the write script's fill). Each must
+	// be a peer that Config gives a preshared key.
+	KeepPSKs []string
 }
 
 // StaleError is why a Write with Have or New failed: the node no longer has
@@ -302,6 +309,11 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 	if !bytes.Equal(wgconf.Public(w.Have), w.Have) {
 		return nil, fmt.Errorf("config for %s: the config the node reported isn't in the form wglink's scripts send one in, so wglink can't tell the node to check for it", w.Iface)
 	}
+	for _, peer := range w.KeepPSKs {
+		if !slices.ContainsFunc(i.Peers, func(p wgconf.Peer) bool { return p.Name == peer && p.PresharedKey }) {
+			return nil, fmt.Errorf("config for %s: no preshared key for a peer named %q to keep", w.Iface, peer)
+		}
+	}
 	isNew := "0"
 	if w.New {
 		if len(w.Have) > 0 || w.Mode == wgconf.Live {
@@ -312,6 +324,7 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 	out, err := n.run(ctx, "write", map[string]string{
 		"WG_IFACE": w.Iface, "WG_CONFIG": string(w.Config), "WG_MODE": mode, "WG_ADOPT": adopt,
 		"WG_REVERT": strconv.Itoa(int(w.Revert.Seconds())), "WG_FORWARD": forward, "WG_HAVE": string(w.Have), "WG_NEW": isNew,
+		"WG_PSK_KEEP": strings.Join(w.KeepPSKs, " "),
 	})
 	if err != nil {
 		// The script says so as soon as its timer is set, and when it

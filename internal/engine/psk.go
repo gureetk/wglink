@@ -30,6 +30,10 @@ const (
 	pskNone pskState = iota
 	pskKeep          // they keep the one they have
 	pskNew           // apply makes one and gives it to both
+	// pskAsIs: apply writes one member of the pair and not the other, and
+	// the one it writes keeps the key its config has, not the one it has
+	// stored for the other, which the other doesn't run (see oneSided).
+	pskAsIs
 )
 
 // planPSKs works out, in a network with preshared keys, which linked pairs
@@ -86,17 +90,79 @@ func (s *Session) planPSKs(p *Plan, n *config.Network, sn *state.Network) {
 					st = pskKeep
 				}
 			default:
-				// Only one side changes, so it keeps the key it has.
-				if p.applies(a) && fa != "" || p.applies(b) && fb != "" {
-					st = pskKeep
-				}
-				if p.facts[a] != nil && p.facts[b] != nil && fa != fb {
-					p.warn("network %s: %s and %s have different preshared keys; apply both to replace them", n.Name, a, b)
-				}
+				st = p.oneSided(n, a, b)
 			}
 			psks[pairOf(a, b)] = st
 		}
 	}
+}
+
+// oneSided works out the preshared key of a linked pair of nodes of which
+// apply writes one member's config, or neither. The other goes on running
+// the key its config has, so the one written must keep sharing that key
+// (CF-15). It loads the key it has stored for the other only if that is
+// the key its config has already, or the one the other's config has. apply
+// stores a new key on one member of a pair, then on the other, then writes
+// their configs, so one that stopped in between leaves a key stored on one
+// side, or on both and loaded on neither; loading it on one side alone
+// would part the two. Otherwise the one written keeps the key its config
+// has (pskAsIs), or none if its config has none.
+//
+// The other's config can be checked only if the plan reached its node; one
+// that wasn't reached is taken to run the key it ran before.
+func (p *Plan) oneSided(n *config.Network, a, b string) pskState {
+	w, o := a, b
+	if !p.applies(w) {
+		w, o = b, a
+	}
+	stored, other := p.pskFile(n, w, o), p.pskFile(n, o, w)
+	reached := p.facts[o] != nil
+	if !p.applies(w) {
+		// Neither is written.
+		if p.facts[w] != nil && reached && stored != other {
+			p.warn("network %s: %s and %s have different preshared keys; apply both to replace them", n.Name, a, b)
+		}
+		return pskNone
+	}
+	has, runs := p.pskConf(n, w, o), p.pskConf(n, o, w)
+	load := stored != "" && (stored == has || reached && stored == runs)
+	switch {
+	case stored != "" && !load:
+		why := fmt.Sprintf("%s's config doesn't have it", o)
+		if !reached {
+			why = fmt.Sprintf("%s wasn't reached to tell whether its config has it", o)
+		}
+		keeps := "the one its config has"
+		if has == "" {
+			keeps = "none, as its config has none"
+		}
+		p.warn("network %s: %s doesn't load the preshared key it has stored for %s, since %s, as when an apply stopped between storing a new key and loading it on both, or the key file was changed by hand; %s keeps %s until both are applied",
+			n.Name, w, o, why, w, keeps)
+	case reached && stored != other:
+		p.warn("network %s: %s and %s have different preshared keys; apply both to replace them", n.Name, a, b)
+	}
+	switch {
+	case load:
+		return pskKeep
+	case has != "":
+		return pskAsIs
+	}
+	return pskNone
+}
+
+// keptPSKs lists, in name order, the peers whose preshared key member's
+// config keeps as it is (pskAsIs) in network.
+func (p *Plan) keptPSKs(network, member string) []string {
+	var out []string
+	for pr, st := range p.psks[network] {
+		for i, name := range pr {
+			if st == pskAsIs && name == member {
+				out = append(out, pr[1-i])
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // given is the hash of the preshared key a manual node's last export gave
@@ -113,6 +179,16 @@ func (p *Plan) pskFile(n *config.Network, member, peer string) string {
 	if f := p.facts[member]; f != nil {
 		if i := f.Ifaces[n.IfaceName()]; i != nil {
 			return i.PSKFile[peer]
+		}
+	}
+	return ""
+}
+
+// pskConf is the hash of the preshared key member's config has for peer.
+func (p *Plan) pskConf(n *config.Network, member, peer string) string {
+	if f := p.facts[member]; f != nil {
+		if i := f.Ifaces[n.IfaceName()]; i != nil {
+			return i.PSKConf[peer]
 		}
 	}
 	return ""
