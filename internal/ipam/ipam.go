@@ -199,8 +199,8 @@ func (r *resolver) claimSubnet(n Net, p netip.Prefix, hint string) {
 			}
 		}
 	}
-	for name, a := range r.out {
-		if a.Subnet.IsValid() && a.Subnet.Overlaps(p) && r.shareNode(name, n.Name) {
+	for _, name := range slices.Sorted(maps.Keys(r.out)) {
+		if a := r.out[name]; a.Subnet.IsValid() && a.Subnet.Overlaps(p) && r.shareNode(name, n.Name) {
 			r.fail(n, "subnet %s overlaps network %s (%s), which shares a node with it", p, name, a.Subnet)
 			ok = false
 		}
@@ -264,8 +264,8 @@ func (r *resolver) claimPort(n Net, port uint16, hint string) {
 		r.held[n.Name].Port = port
 		return
 	}
-	for name, a := range r.out {
-		if name != n.Name && a.Port == port && r.shareNode(name, n.Name) {
+	for _, name := range slices.Sorted(maps.Keys(r.out)) {
+		if a := r.out[name]; name != n.Name && a.Port == port && r.shareNode(name, n.Name) {
 			r.fail(n, "port %d is also used by network %s, which shares a node with it", port, name)
 			r.held[n.Name].Port = port
 			return

@@ -593,6 +593,10 @@ Notable changes to wglink. The format follows
   node where `ip -4 route` failed, `plan` saw no IPv6 route either, and
   couldn't tell an IPv6 subnet that overlapped one. Each family is read on
   its own now.
+- Three lists in a plan came in the order of a map, so the same plan read
+  differently from one run to the next: the endpoint problems of several
+  nodes, the networks a pinned or recorded subnet overlaps, and the network
+  named when a port is taken by more than one. They are in name order now.
 - An `apply` that was cut off can be run again to the end state it would
   have reached:
   - A removal whose answer was lost, with the interface already gone from

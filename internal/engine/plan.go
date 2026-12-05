@@ -298,11 +298,12 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 			}
 		}
 	}
-	for name, err := range s.each(ctx, keys(members), func(ctx context.Context, name string) error {
+	endpointErrs := s.each(ctx, keys(members), func(ctx context.Context, name string) error {
 		_, err := s.Endpoint(ctx, name)
 		return err
-	}) {
-		p.problem("%s: endpoint: %v", name, err)
+	})
+	for _, name := range keys(endpointErrs) {
+		p.problem("%s: endpoint: %v", name, endpointErrs[name])
 	}
 
 	// Each network is resolved on its own: one that can't be, as when its
