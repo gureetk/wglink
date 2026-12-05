@@ -589,6 +589,10 @@ Notable changes to wglink. The format follows
   `10.99.0.74` and `.10` is outside the subnet. README now says so, and the
   error for a pin outside its subnet, or on its network or broadcast
   address, names the subnet's usable addresses.
+- A node's IPv6 routes were read only after its IPv4 routes were, so on a
+  node where `ip -4 route` failed, `plan` saw no IPv6 route either, and
+  couldn't tell an IPv6 subnet that overlapped one. Each family is read on
+  its own now.
 - An `apply` that was cut off can be run again to the end state it would
   have reached:
   - A removal whose answer was lost, with the interface already gone from
