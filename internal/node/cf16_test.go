@@ -3,7 +3,9 @@ package node
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -31,7 +33,9 @@ type cut struct {
 func (c cut) String() string { return "fake" }
 
 func (c cut) Run(_ context.Context, _ []string, stdin []byte) ([]byte, error) {
+	started := takesHUP()
 	run := c.f.Start(stdin)
+	started()
 	c.hold.Reached()
 	if c.sig != 0 {
 		run.Signal(c.sig)
@@ -44,6 +48,22 @@ func (c cut) Run(_ context.Context, _ []string, stdin []byte) ([]byte, error) {
 		return []byte(stdout), &runner.ExitError{Target: "fake", Code: status, Stderr: stderr}
 	}
 	return []byte(stdout), nil
+}
+
+// takesHUP makes a program that is started before the returned function is
+// called take SIGHUP, also when the tests themselves run with it ignored,
+// as under nohup or from a shell that started them in the background. An
+// ignored signal stays ignored in every program started from there, and a
+// shell can't trap a signal that was ignored when it started, so a script
+// would sit through the HUP that is to cut it off, and the HUP cases would
+// fail by themselves. A signal that Go has a handler for is back at its
+// default in a program Go starts; afterwards the tests treat it as before.
+// Each time, whether or not it was ignored: signal.Ignored says no from
+// the first Notify on, though Stop puts the ignoring back.
+func takesHUP() (started func()) {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGHUP)
+	return func() { signal.Stop(c) }
 }
 
 // cuts are the ways a script on a node ends early: the signals a shell
@@ -580,6 +600,86 @@ func TestNoCopyOfAReplacedKey(t *testing.T) {
 	}
 }
 
+// TestNoCopyOfAKeySpacedByHand: a config wglink wrote can have been edited
+// on the node since, and wg reads a key line whatever its spacing, with a
+// comment after it and with its name in any case. The check for a replaced
+// key saw only lines in the form wglink writes them, so after such an edit
+// a rotation kept the old config as IFACE.conf.prev, old key included
+// (Stage 2 sign-off, RA-4).
+func TestNoCopyOfAKeySpacedByHand(t *testing.T) {
+	const psk = "pskpskpskpskpskpskpskpskpskpskpskpskpskpsk0="
+	forms := map[string]string{
+		"no spaces":       "PrivateKey=%s",
+		"lower case":      "privatekey = %s",
+		"tabs":            "PrivateKey\t=\t%s",
+		"spaces around":   "  PrivateKey = %s  ",
+		"a comment after": "PrivateKey = %s # from the old machine",
+		"a CR at the end": "PrivateKey =%s\r",
+	}
+	for name, shell := range nodetest.Shells(t) {
+		for how, form := range forms {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				e := confirmedAt(t, shell, "51819")
+				old := privateKey(e)
+				// edit writes the key line of the config another way.
+				edit := func() {
+					t.Helper()
+					conf := readFile(e.Dir, "wg-lab.conf")
+					edited := strings.Replace(conf, "PrivateKey = "+old, fmt.Sprintf(form, old), 1)
+					if edited == conf {
+						t.Fatalf("the config has no line for the key:\n%s", wgconf.Public([]byte(conf)))
+					}
+					e.WriteFile("wg-lab.conf", edited)
+				}
+				write := func(port string) {
+					t.Helper()
+					if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort(port)}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// While the key is the same, the copy is kept as before.
+				edit()
+				write("51820")
+				if got := strings.Join(holders(t, e, old), " "); got != "wg-lab.conf wg-lab.conf.prev wg-lab.key" {
+					t.Fatalf("with the key still in use, it is in %q", got)
+				}
+
+				edit()
+				if _, err := e.n.RotateKey(ctx, "wg-lab"); err != nil {
+					t.Fatal(err)
+				}
+				write("51821")
+				if got := holders(t, e, old); len(got) > 0 {
+					t.Errorf("files that still hold the replaced private key: %v", got)
+				}
+				only(t, e, "wg-lab.conf", "wg-lab.key")
+			})
+		}
+		t.Run(name+"/a preshared key", func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			if err := e.n.SetPSKs(ctx, "wg-lab", map[string]string{"nas": psk}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(true)}); err != nil {
+				t.Fatal(err)
+			}
+			conf := readFile(e.Dir, "wg-lab.conf")
+			edited := strings.Replace(conf, "PresharedKey = "+psk, "PresharedKey="+psk, 1)
+			if edited == conf {
+				t.Fatalf("the config has no line for the preshared key:\n%s", wgconf.Public([]byte(conf)))
+			}
+			e.WriteFile("wg-lab.conf", edited)
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false)}); err != nil {
+				t.Fatal(err)
+			}
+			if got := holders(t, e, psk); len(got) > 0 {
+				t.Errorf("files that still hold the dropped preshared key: %v", got)
+			}
+			only(t, e, "wg-lab.conf", "wg-lab.key")
+		})
+	}
+}
+
 // TestKeylessDoesntWait: keyless used to read the command's stderr through
 // a pipe, and so waited until every program that held the pipe had closed
 // it. wg-quick leaves wireguard-go running on a node without the kernel
@@ -623,6 +723,44 @@ echo done
 			}
 			only(t, e, "wg-lab.conf", "wg-lab.key")
 		})
+	}
+}
+
+// TestNothingKeepsTheErrFile: keyless collects its command's output in
+// /etc/wireguard/.IFACE.err and deletes the file afterwards. wireguard-go,
+// which wg-quick starts on a node without the kernel module, keeps the
+// output it was started with for its log when LOG_LEVEL is set to anything
+// but "silent". Before, that was the deleted file: nothing on the node
+// listed it, and wireguard-go went on writing to it for as long as the
+// interface was up (measured with real wireguard-go, one peer and a
+// keepalive of one second: about 20 MiB a day). keyless now runs its
+// command without LOG_LEVEL.
+func TestNothingKeepsTheErrFile(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		for _, level := range []string{"verbose", "debug", "error", "silent", ""} {
+			t.Run(name+"/LOG_LEVEL="+level, func(t *testing.T) {
+				nodetest.NeedStubs(t, shell)
+				e := setup(t, shell, "none")
+				if level != "" {
+					e.SetEnv("LOG_LEVEL", level)
+				}
+				e.n.EnsureKey(ctx, "wg-lab")
+				e.WriteStub("wireguard-go", "1\n")
+				if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false)}); err != nil {
+					t.Fatalf("write: %v", err)
+				}
+				// The program wg-quick left running says where its
+				// output goes.
+				var fds string
+				for start := time.Now(); fds == "" && time.Since(start) < 10*time.Second; time.Sleep(10 * time.Millisecond) {
+					fds = readFile(e.Stub, "wireguard-go.fds")
+				}
+				if fds != "/dev/null\n/dev/null\n" {
+					t.Errorf("the program wg-quick left running has these as its output, want /dev/null twice:\n%s", fds)
+				}
+				only(t, e, "wg-lab.conf", "wg-lab.key")
+			})
+		}
 	}
 }
 

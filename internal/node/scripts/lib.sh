@@ -91,9 +91,25 @@ backup() {
 
 # retired OLD NEW: the config OLD holds a private or preshared key that
 # the config NEW doesn't, so a copy of OLD would keep a key that is no
-# longer in use.
+# longer in use. OLD can have been edited by hand since wglink wrote it, so
+# its key lines are read the way wg reads them: without spaces and tabs,
+# without a comment, and with the name in any case. Both names are files
+# in WG_DIR, so neither can pass for one of awk's assignments.
 retired() {
-	grep -E '^(PrivateKey|PresharedKey) = ' -- "$1" | grep -qvxF -f "$2"
+	LC_ALL=C awk '
+		{
+			line = $0
+			sub(/#.*/, "", line)
+			gsub(/[ \t\r]/, "", line)
+			eq = index(line, "=")
+			name = tolower(substr(line, 1, eq - 1))
+			if (eq == 0 || (name != "privatekey" && name != "presharedkey")) next
+			key = substr(line, eq + 1)
+			if (new) inuse[key] = 1
+			else if (!(key in inuse)) gone = 1
+		}
+		END { exit !gone }
+	' new=1 "$2" new=0 "$1"
 }
 
 # keep_copy OLD NEW: a copy of the config OLD may stay on this node once
@@ -270,8 +286,17 @@ hide_keys() {
 # runs the config's hooks, and what those print is the node's text, not
 # wglink's. And the script doesn't wait for a program CMD leaves running.
 # Read through a pipe, CMD's output ends only when every program that holds
-# the pipe has closed it, and wireguard-go, which wg-quick starts on a node
-# without the kernel module, keeps both streams when LOG_LEVEL is set.
+# the pipe has closed it, and wg-quick leaves wireguard-go running on a
+# node without the kernel module.
+#
+# CMD runs without LOG_LEVEL. With it set, to anything but "silent",
+# wireguard-go keeps the output it was started with and writes its log
+# there for as long as the interface is up. Here that is the file, which
+# is deleted by then: nothing on the node would list it, and it would grow
+# until the interface goes down. Without LOG_LEVEL wireguard-go takes
+# /dev/null, as it does by default. This script's own environment has the
+# variable when the controller's has, on a node wglink reaches as "local"
+# or through "exec".
 #
 # The file is in WG_DIR, where AppArmor's profiles for wg and wg-quick let
 # them write. The programs wg-quick starts under profiles of their own (ip,
@@ -287,7 +312,10 @@ hide_keys() {
 keyless() {
 	errf="$WG_DIR/.$WG_IFACE.err"
 	rm -f -- "$errf"
-	if "$@" >"$errf" 2>&1 9>&-; then rc=0; else rc=$?; fi
+	if (
+		unset LOG_LEVEL
+		exec "$@"
+	) >"$errf" 2>&1 9>&-; then rc=0; else rc=$?; fi
 	hide_keys <"$errf" >&2 || true
 	rm -f -- "$errf"
 	return "$rc"

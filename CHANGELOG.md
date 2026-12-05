@@ -159,6 +159,13 @@ Notable changes to wglink. The format follows
   wrote in which a key was replaced or dropped, and deletes the copy it had
   when the change is confirmed. A config wglink took over is still kept
   whole, as the only copy of what was there.
+  - wglink finds the keys of the config it replaces the way `wg` reads
+    them, so this also holds for a config whose key line someone wrote
+    another way on the node, such as `PrivateKey=...`.
+  - An `IFACE.conf.prev` that an earlier version left after a rotation
+    still holds the old key until wglink next changes that interface.
+    Delete the file by hand if that matters before then; wglink doesn't
+    need it.
 - Files that get a key (`IFACE.key.new`, `IFACE.psk.PEER.new`,
   `IFACE.conf.new` and the copies above) are made anew each time. They
   were written through whatever had the name already, which kept that
@@ -411,6 +418,16 @@ Notable changes to wglink. The format follows
     didn't load, or the node reported another config than it was sent, the
     error said nothing of the timer. It now says that the node undoes the
     change, and within what time.
+  - When a change couldn't be confirmed, `apply` said that the node "puts
+    the previous config back", whatever the change was. For an interface
+    the change set up there is none: the timer takes the interface down
+    and deletes its config, and `apply` now says so. That is also all the
+    timer can do after `--adopt` replaced a WireGuard interface that ran
+    without a config in `/etc/wireguard`: the earlier interface doesn't
+    come back, since wglink has no config to start it from. What the timer
+    does there hasn't changed; `apply`'s error now says it, `plan` warns
+    before such a change on a node that sets a timer, and the README no
+    longer says that the timer puts back whatever was there.
   - systemd starts a unit at most 5 times in 10 seconds by default, and a
     restart past that stops the unit and leaves it stopped. Changes that
     each restart an interface, and the timer's restart on top of them,
@@ -427,7 +444,10 @@ Notable changes to wglink. The format follows
   leaves wireguard-go running, and with `LOG_LEVEL` set that one kept the
   pipe wglink read `wg-quick`'s errors from, so the write didn't return.
   The errors now go to a file in `/etc/wireguard` first, which wglink reads
-  and deletes.
+  and deletes. wglink runs `wg-quick` without `LOG_LEVEL` there, so that
+  wireguard-go doesn't take that file for its log: it would keep the
+  deleted file open and write to it for as long as the interface is up,
+  where nothing on the node lists it.
 - What a config's hooks print no longer passes for wglink's own output.
   Where wglink runs `wg-quick` itself (a node without systemd, and a
   removal that finds the interface still up), the output of `PostUp`,

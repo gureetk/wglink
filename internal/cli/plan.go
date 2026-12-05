@@ -105,8 +105,9 @@ warnings and left alone; --prune IFACE removes the one of that name.
 
 Each change to an SSH node is confirmed over a new SSH connection. If that
 fails, for example because the change cut off the route wglink uses, the
-node puts its previous config back after a minute. This needs systemd on the
-node; --no-revert turns it off.`,
+node puts its previous config back after a minute, or takes down an
+interface the change set up. It can't bring back a running interface that
+--adopt replaced. This needs systemd on the node; --no-revert turns it off.`,
 		GroupID: "run",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

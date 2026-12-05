@@ -317,6 +317,33 @@ func TestRevertPutsTheUnitBack(t *testing.T) {
 	}
 }
 
+// TestRevertWithoutItsBackup: a timer's script that finds its backup gone
+// has nothing to put back, and changes nothing. That matters for an
+// interface that was down before the change, which the change started: the
+// script stops it first, and without a backup would then leave the new
+// config in place with the interface down.
+func TestRevertWithoutItsBackup(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			e.Systemctl("stop", "wg-quick@wg-lab.service")
+			change(t, e, "51821")
+			if !e.Up("wg-lab") {
+				t.Fatal("the change didn't start wg-lab")
+			}
+			os.Remove(filepath.Join(e.Dir, "wg-lab.conf.revert"))
+			logged := len(e.Log())
+			if out, err := e.StartRevert("wg-lab").Wait(); err == nil {
+				t.Errorf("the timer's script ended well without its backup:\n%s", out)
+			}
+			if did := e.Log()[logged:]; !e.Up("wg-lab") || !e.Active("wg-lab") || portOf(e, "wg-lab.conf") != "51821" || did != "" {
+				t.Errorf("without its backup the timer's script changed the node: up %v, active %v, port %s; it ran:\n%s",
+					e.Up("wg-lab"), e.Active("wg-lab"), portOf(e, "wg-lab.conf"), did)
+			}
+		})
+	}
+}
+
 // TestRevertPutsTheDropInBack: a hub's drop-in goes back to what it was
 // before the first unconfirmed change, whichever of the changes touched it.
 func TestRevertPutsTheDropInBack(t *testing.T) {

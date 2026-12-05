@@ -242,6 +242,83 @@ func TestConfigEditedBetweenPlanAndApply(t *testing.T) {
 	}
 }
 
+// TestWhatTheTimerCantPutBack: "apply --adopt" replaces a WireGuard
+// interface that runs without a config in the node's directory. The
+// node's timer for that change can only take wglink's interface down
+// again: there is no config to start the earlier one from. The plan says
+// so where --adopt is decided on, and apply's error says what the timer
+// does. Before, the error for every change that couldn't be confirmed was
+// "puts the previous config back", also for an interface the change had
+// set up, and nothing warned of the one change the timer can't undo.
+func TestWhatTheTimerCantPutBack(t *testing.T) {
+	l := newLab(t, "nas", "pve1")
+	l.apply(nasFirst, Options{})
+	f := l.fakes["pve1"]
+	// pve1's interface becomes one that runs without a config there.
+	for _, name := range []string{"wg-lab.conf", "wg-lab.conf.prev"} {
+		os.Remove(filepath.Join(f.Dir, name))
+	}
+	if !f.Up("wg-lab") {
+		t.Fatal("setup: wg-lab is not up")
+	}
+	const warning = "pve1: --adopt replaces the wg-lab that is running there, and that can't be undone: if the change cuts wglink off from pve1, its timer takes wglink's wg-lab down again, and the one that ran before doesn't come back, since wglink has no config to start it from"
+
+	// Where the timer is set: pve1 reached over SSH. With the problem
+	// that names --adopt, and with --adopt given.
+	l.reach("pve1")
+	if _, p := l.plan(nasFirst, Options{}); len(p.Problems) != 1 || !strings.Contains(p.Problems[0], "rerun with --adopt to replace it") || !said(p.Warnings, warning) {
+		t.Errorf("plan without --adopt: problems %q, warnings %q", p.Problems, p.Warnings)
+	}
+	if _, p := l.plan(nasFirst, Options{Adopt: true}); len(p.Problems) > 0 || !said(p.Warnings, warning) {
+		t.Errorf("plan with --adopt: problems %q, warnings %q", p.Problems, p.Warnings)
+	}
+	// Not where no timer is set.
+	if _, p := l.plan(nasFirst, Options{Adopt: true, NoRevert: true}); said(p.Warnings, "can't be undone") {
+		t.Errorf("plan with --no-revert: warnings %q", p.Warnings)
+	}
+	l.fresh = nil
+	if _, p := l.plan(nasFirst, Options{Adopt: true}); said(p.Warnings, "can't be undone") {
+		t.Errorf("plan for a node that isn't reached over SSH: warnings %q", p.Warnings)
+	}
+
+	l.lose("pve1")
+	err := l.applyErr(nasFirst, Options{Adopt: true})
+	const undo = "couldn't confirm the change to wg-lab on pve1, so pve1 takes wglink's wg-lab down within 1m0s and deletes its config; the wg-lab that ran there before, which --adopt replaced, doesn't come back, since wglink has no config to start it from: "
+	if err == nil || !strings.Contains(err.Error(), undo) {
+		t.Errorf("apply --adopt = %v", err)
+	}
+	// A second try inside the minute: the node still goes by the first.
+	err = l.applyErr(nasFirst, Options{Adopt: true})
+	const first = "couldn't confirm the change to wg-lab on pve1, so pve1 goes back within 1m0s to what it had before the first change that wasn't confirmed: the config from then, or no wg-lab if that change set it up: "
+	if err == nil || !strings.Contains(err.Error(), first) {
+		t.Errorf("the second apply --adopt = %v", err)
+	}
+	// What the timer then does is what the errors said. That the earlier
+	// interface stays down is as it was before; it is said now.
+	f.FireRevert("wg-lab")
+	if f.Up("wg-lab") || exists(filepath.Join(f.Dir, "wg-lab.conf")) {
+		t.Errorf("after the timer: wg-lab up %v, config there %v; the texts under test say neither is left", f.Up("wg-lab"), exists(filepath.Join(f.Dir, "wg-lab.conf")))
+	}
+
+	// An interface the change set up, with nothing there before.
+	const withPi = base + "  lab: {members: [nas, pve1]}\n  two: {members: [nas, pve1]}\n"
+	l.reach("pve1")
+	l.apply(nasFirst, Options{})
+	_, p := l.plan(withPi, Options{})
+	if said(p.Warnings, "can't be undone") || len(p.Problems) > 0 {
+		t.Errorf("plan for a new interface: problems %q, warnings %q", p.Problems, p.Warnings)
+	}
+	l.lose("pve1")
+	err = l.applyErr(withPi, Options{})
+	if err == nil || !strings.Contains(err.Error(), "couldn't confirm the change to wg-two on pve1, so pve1 takes wg-two down again within 1m0s and deletes its config: ") {
+		t.Errorf("apply of a new interface = %v", err)
+	}
+	f.FireRevert("wg-two")
+	if f.Up("wg-two") || exists(filepath.Join(f.Dir, "wg-two.conf")) || !f.Up("wg-lab") {
+		t.Errorf("after the timer: wg-two up %v, config there %v, wg-lab up %v", f.Up("wg-two"), exists(filepath.Join(f.Dir, "wg-two.conf")), f.Up("wg-lab"))
+	}
+}
+
 // TestRearmKeepsConfirmed: (b) two changes in a row that couldn't be
 // confirmed. Before, the second took the first, unconfirmed one as its
 // backup and as .prev, and the timer put that one back.

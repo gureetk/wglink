@@ -81,7 +81,8 @@ If a rotation is interrupted, the next <code>plan</code> notices a config or
 interface still using the old key and loads the new one. Once the new
 key is loaded and confirmed, no file on the node holds the old one:
 wglink keeps no <code>IFACE.conf.prev</code> of a config whose private or preshared
-key was replaced or dropped.</li>
+key was replaced or dropped, however the key's line was written, if
+someone edited the config on the node.</li>
 <li><strong>No keys left on the way.</strong> While a script works, a new key or a config
 with keys in it is in a file beside its place in <code>/etc/wireguard</code> for a
 moment. Each script deletes those files however it ends: at its last
