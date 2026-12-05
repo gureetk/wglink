@@ -144,6 +144,10 @@ Notable changes to wglink. The format follows
   and removing the interface didn't delete them. Every script now deletes
   what it has on the way when it ends on HUP, INT, TERM or PIPE as well,
   and removing an interface deletes every file name wglink uses for it.
+  When wglink itself gets SIGINT or SIGTERM, a script it runs on a local or
+  `exec` node now gets SIGTERM, so that it cleans up, and is killed only if
+  it still runs five seconds later. Before, it was killed at once. (Over
+  SSH the remote shell gets a hang-up, as before.)
 - Removing an interface deletes its config last. Since wglink removes only
   what a config it wrote marks as its own, a removal that was cut off after
   the config had gone left the key, the preshared keys and a hub's drop-in
