@@ -609,7 +609,9 @@ Global Flags:
 <h3 id="wglink-status"><code>wglink status</code></h3>
 <pre>Ask every member for its live WireGuard state and show each pair&#39;s link.
 A link is ok after a handshake in the last 3 minutes or a ping reply through
-the tunnel. wglink pings each peer&#39;s tunnel address unless --no-ping is set.
+the tunnel. wglink pings each peer&#39;s tunnel address unless --no-ping is set;
+a node without ping tests nothing, and status says so. Each member&#39;s line
+also says when a change an apply made there waits for its confirmation.
 
 With --local, or when no wglink.yaml is found, status shows this machine&#39;s
 WireGuard interfaces instead, naming peers from the configs wglink wrote.
@@ -620,11 +622,11 @@ Usage:
 Examples:
   wglink status
   wglink status --net lab --json
-  wglink status --exit-code     # for scripts: 2 unless every link is ok
+  wglink status --exit-code     # for scripts: 2 unless all is ok
   sudo wglink status --local    # on a node, without wglink.yaml
 
 Flags:
-      --exit-code     exit with status 2 unless every link is ok
+      --exit-code     exit with status 2 unless every link is ok, every node was reached and every member is up
   -h, --help          help for status
       --json          print JSON
       --local         show this machine&#39;s interfaces instead of wglink.yaml&#39;s networks

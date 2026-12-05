@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/gureetk/wglink/internal/node"
 	"github.com/gureetk/wglink/internal/sanitize"
 )
 
@@ -221,12 +222,40 @@ func StatusSummary(r *Report) string {
 	if len(r.Errors) > 0 {
 		s += sanitize.Line(fmt.Sprintf(" Couldn't reach %s.", strings.Join(keys(r.Errors), ", ")))
 	}
+	var armed, stale []string
+	for _, n := range r.Networks {
+		for _, m := range n.Members {
+			name := m.Node + "'s " + n.Iface
+			switch m.Pending {
+			case node.PendingArmed:
+				armed = append(armed, name)
+			case node.PendingStale:
+				stale = append(stale, name)
+			}
+		}
+	}
+	if len(armed) > 0 {
+		s += sanitize.Line(fmt.Sprintf(" A change to %s waits for its confirmation: wglink apply settles it, or the node's timer undoes it.", strings.Join(armed, ", ")))
+	}
+	if len(stale) > 0 {
+		s += sanitize.Line(fmt.Sprintf(" A change to %s wasn't confirmed, and no timer will undo it: wglink apply settles it.", strings.Join(stale, ", ")))
+	}
 	return s
 }
 
-// AllOK reports whether every link is ok.
+// AllOK reports whether every link is ok, every node could be reached, and
+// every member wglink asks about is up: a network of one member has no
+// link to judge, but its node can be unreachable or its interface down.
 func (r *Report) AllOK() bool {
+	if len(r.Errors) > 0 {
+		return false
+	}
 	for _, n := range r.Networks {
+		for _, m := range n.Members {
+			if m.State != MemberUp && m.State != MemberManual {
+				return false
+			}
+		}
 		for _, l := range n.Links {
 			if l.State != LinkOK {
 				return false
@@ -237,8 +266,8 @@ func (r *Report) AllOK() bool {
 }
 
 // WriteLocalStatus prints one machine's interfaces for people.
-func WriteLocalStatus(w io.Writer, ifaces []*IfaceReport, st Style) {
-	for i, r := range ifaces {
+func WriteLocalStatus(w io.Writer, lr *LocalReport, st Style) {
+	for i, r := range lr.Ifaces {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
@@ -252,11 +281,17 @@ func WriteLocalStatus(w io.Writer, ifaces []*IfaceReport, st Style) {
 		if r.Port != 0 {
 			head = append(head, fmt.Sprintf("udp/%d", r.Port))
 		}
-		if !r.Up {
+		switch {
+		case r.Note != "":
+			head = append(head, st.Yellow(r.Note))
+		case !r.Up:
 			head = append(head, st.Red("down"))
 		}
+		if p := pendingText(r.Pending); p != "" {
+			head = append(head, st.Yellow(p))
+		}
 		fmt.Fprintln(w, strings.Join(head, "   "))
-		if r.Up && len(r.Peers) == 0 {
+		if r.Up && r.Note == "" && len(r.Peers) == 0 {
 			fmt.Fprintln(w, "  no peers")
 		}
 		var rows [][3]string
@@ -271,41 +306,54 @@ func WriteLocalStatus(w io.Writer, ifaces []*IfaceReport, st Style) {
 		}
 		writeHealth(w, rows, states, st)
 	}
-	if len(ifaces) > 0 {
+	if len(lr.Ifaces) > 0 {
 		fmt.Fprintln(w)
 	}
-	fmt.Fprintln(w, LocalSummary(ifaces))
+	fmt.Fprintln(w, LocalSummary(lr))
 }
 
 // LocalSummary is the one-line verdict under a machine's interfaces.
-func LocalSummary(ifaces []*IfaceReport) string {
-	if len(ifaces) == 0 {
-		return "No WireGuard interfaces here."
-	}
-	var states []LinkState
-	down := 0
-	for _, r := range ifaces {
-		if !r.Up {
-			down++
+func LocalSummary(lr *LocalReport) string {
+	s := "No WireGuard interfaces here."
+	if len(lr.Ifaces) > 0 {
+		var states []LinkState
+		down, unread := 0, 0
+		for _, r := range lr.Ifaces {
+			switch {
+			case r.Skipped || r.Up && r.Note != "":
+				unread++
+			case !r.Up:
+				down++
+			}
+			for _, p := range r.Peers {
+				states = append(states, p.State)
+			}
 		}
-		for _, p := range r.Peers {
-			states = append(states, p.State)
+		s = "No peers yet."
+		if len(states) > 0 {
+			s = summarize(states, "peer", "peers")
+		}
+		if unread > 0 {
+			s = fmt.Sprintf("%d %s not read. %s", unread, plural(unread, "interface", "interfaces"), s)
+		}
+		if down > 0 {
+			s = fmt.Sprintf("%d %s down. %s", down, plural(down, "interface is", "interfaces are"), s)
 		}
 	}
-	s := "No peers yet."
-	if len(states) > 0 {
-		s = summarize(states, "peer", "peers")
-	}
-	if down > 0 {
-		s = fmt.Sprintf("%d %s down. %s", down, plural(down, "interface is", "interfaces are"), s)
+	if lr.ListFailed {
+		s += " wg couldn't list this machine's WireGuard interfaces, so only those wglink wrote configs for are shown."
 	}
 	return s
 }
 
-// LocalOK reports whether every interface is up and every peer ok.
-func LocalOK(ifaces []*IfaceReport) bool {
-	for _, r := range ifaces {
-		if !r.Up {
+// LocalOK reports whether every interface was read and is up, and every
+// peer is ok.
+func LocalOK(lr *LocalReport) bool {
+	if lr.ListFailed {
+		return false
+	}
+	for _, r := range lr.Ifaces {
+		if !r.Up || r.Note != "" {
 			return false
 		}
 		for _, p := range r.Peers {
@@ -315,6 +363,17 @@ func LocalOK(ifaces []*IfaceReport) bool {
 		}
 	}
 	return true
+}
+
+// pendingText says how a change that waits for its confirmation stands.
+func pendingText(p node.Pending) string {
+	switch p {
+	case node.PendingArmed:
+		return "a change waits for its confirmation"
+	case node.PendingStale:
+		return "a change wasn't confirmed, and no timer will undo it"
+	}
+	return ""
 }
 
 // writeHealth prints rows of name, state, note and traffic in columns.
@@ -350,6 +409,12 @@ func memberStatus(st Style, m *MemberReport) string {
 		s = st.Dim("manual")
 	case MemberUnreachable:
 		s = st.Red("unreachable")
+	}
+	if m.Note != "" {
+		s += ", " + st.Yellow(sanitize.Line(m.Note))
+	}
+	if p := pendingText(m.Pending); p != "" {
+		s += ", " + st.Yellow(p)
 	}
 	if m.Drift {
 		s += ", " + st.Yellow("edited on the node since the last apply")

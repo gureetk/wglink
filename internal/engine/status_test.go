@@ -242,10 +242,11 @@ func TestLocalStatus(t *testing.T) {
 		"peerkeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\t(none)\t203.0.113.5:51820\t10.8.0.0/24,10.8.0.1/32\t1700000090\t10\t20\t25\n")
 
 	nd, _ := l.session(labNet).Node("pve1")
-	ifaces, err := LocalStatus(ctx, nd, true)
+	lr, err := LocalStatus(ctx, nd, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ifaces := lr.Ifaces
 	if len(ifaces) != 2 || ifaces[0].Name != "wg-lab" || ifaces[1].Name != "wg0" {
 		t.Fatalf("interfaces = %+v", ifaces)
 	}
@@ -261,7 +262,7 @@ func TestLocalStatus(t *testing.T) {
 	}
 
 	var b bytes.Buffer
-	WriteLocalStatus(&b, ifaces, Style{})
+	WriteLocalStatus(&b, lr, Style{})
 	for _, want := range []string{
 		"interface wg-lab   network lab   10.99.0.1/24   udp/51820\n  nas  ok  idle, ping 0.4 ms",
 		"interface wg0   udp/51000\n  peerkeyAAA...  ok  handshake 10s ago, no ping reply  rx 10 B  tx 20 B",
@@ -273,9 +274,9 @@ func TestLocalStatus(t *testing.T) {
 	}
 
 	f.SetDown("wg-lab")
-	ifaces, _ = LocalStatus(ctx, nd, false)
-	if ifaces[0].Up || LocalOK(ifaces) || !strings.HasPrefix(LocalSummary(ifaces), "1 interface is down.") {
-		t.Errorf("after wg-lab went down: %+v, %q", ifaces[0], LocalSummary(ifaces))
+	lr, _ = LocalStatus(ctx, nd, false)
+	if lr.Ifaces[0].Up || LocalOK(lr) || !strings.HasPrefix(LocalSummary(lr), "1 interface is down.") {
+		t.Errorf("after wg-lab went down: %+v, %q", lr.Ifaces[0], LocalSummary(lr))
 	}
 }
 

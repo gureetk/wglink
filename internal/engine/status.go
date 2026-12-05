@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -79,6 +80,11 @@ type MemberReport struct {
 	Addr6 netip.Addr // zero without IPv6
 	State MemberState
 	Drift bool // its config changed since the last apply
+	// Pending: a change an apply made there and couldn't confirm, which
+	// the node's timer undoes unless an apply settles it first (armed),
+	// or which nothing will undo (stale).
+	Pending node.Pending
+	Note    string // what else is known, such as a link that isn't WireGuard
 }
 
 // Link is the tunnel between members A and B, with traffic as A counts it.
@@ -101,10 +107,13 @@ func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, erro
 		names = s.Inv.NetworkNames()
 	}
 	var nets []*config.Network
-	for _, name := range names {
+	for i, name := range names {
 		n, ok := s.Inv.Networks[name]
 		if !ok {
 			return nil, fmt.Errorf("no network named %s", name)
+		}
+		if slices.Contains(names[:i], name) {
+			continue // "--net lab --net lab" shows lab once
 		}
 		nets = append(nets, n)
 	}
@@ -177,10 +186,10 @@ func (s *Session) netReport(n *config.Network, got map[string]*node.Status, errs
 	for _, m := range n.Members {
 		v := &view{name: m.Name, rec: s.recorded(n.Name, m.Name), err: errs[m.Name], manual: s.manual(m.Name)}
 		if st := got[m.Name]; st != nil {
-			v.now, v.iface, v.pings = st.Now, st.Ifaces[nr.Iface], st.Pings
+			v.now, v.iface, v.pings, v.noPing = st.Now, st.Ifaces[nr.Iface], st.Pings, st.NoPing
 		}
 		views[m.Name] = v
-		mr := v.member()
+		mr := v.member(nr.Iface)
 		if nr.Subnet6.IsValid() && mr.Addr.IsValid() {
 			mr.Addr6, _ = ipam.Addr6(nr.Subnet, nr.Subnet6, mr.Addr)
 		}
@@ -206,6 +215,7 @@ type view struct {
 	now    time.Time     // its clock
 	iface  *node.IfaceStatus
 	pings  map[node.PingTarget]node.Ping
+	noPing bool // it has no ping, so it tested nothing
 }
 
 func (v *view) applied() bool { return v.rec != nil && v.rec.PubKey != "" }
@@ -214,7 +224,11 @@ func (v *view) up() bool      { return v.err == nil && v.iface != nil && v.iface
 // asked reports whether the node itself reported its state.
 func (v *view) asked() bool { return v.err == nil && !v.manual }
 
-func (v *view) member() *MemberReport {
+// read reports whether the node reported its interface's peers: it was
+// asked, and wg could show the interface.
+func (v *view) read() bool { return v.asked() && (v.iface == nil || !v.iface.Unread) }
+
+func (v *view) member(iface string) *MemberReport {
 	m := &MemberReport{Node: v.name}
 	if v.rec != nil {
 		m.Addr = v.rec.IP
@@ -232,7 +246,19 @@ func (v *view) member() *MemberReport {
 	default:
 		m.State = MemberDown
 	}
-	if v.err == nil && v.iface != nil && v.rec != nil && v.rec.Applied != "" {
+	if v.err != nil || v.iface == nil {
+		return m
+	}
+	switch {
+	case v.iface.Other:
+		m.Note = iface + " there is a link that isn't WireGuard"
+	case v.iface.Unread:
+		m.Note = "wg can't show " + iface + " there"
+	}
+	m.Pending = v.iface.Pending
+	// A change that waits for its confirmation is an apply's, not an
+	// edit on the node, as plan has it too.
+	if v.rec != nil && v.rec.Applied != "" && m.Pending == node.NotPending {
 		m.Drift = wgconf.Hash(v.iface.Config) != v.rec.Applied
 	}
 	return m
@@ -274,11 +300,27 @@ func link(iface string, a, b *view) *Link {
 	case !a.asked() && !b.asked():
 		l.State, l.Note = LinkUnknown, "can't reach either end"
 		return l
+	case !a.read() && !b.read():
+		var why []string
+		for _, e := range ends {
+			switch {
+			case e.v.err != nil:
+				why = append(why, "can't reach "+e.v.name)
+			case e.v.asked():
+				why = append(why, "wg can't show "+iface+" on "+e.v.name)
+			}
+		}
+		l.State, l.Note = LinkUnknown, strings.Join(why, ", and ")
+		return l
 	}
 	seen := map[*view]*node.PeerStatus{}
 	for _, e := range ends {
-		if !e.v.asked() {
+		if !e.v.read() {
 			continue
+		}
+		if e.v.iface != nil && e.v.iface.Other {
+			l.State, l.Note = LinkMissing, iface+" on "+e.v.name+" is a link that isn't WireGuard"
+			return l
 		}
 		if !e.v.up() {
 			l.State, l.Note = LinkMissing, iface+" is down on "+e.v.name
@@ -300,7 +342,11 @@ func link(iface string, a, b *view) *Link {
 		l.RX, l.TX = p.TX, p.RX
 	}
 	pinged, replied := false, false
+	var noPing []string
 	for _, e := range ends {
+		if e.v.asked() && e.v.noPing {
+			noPing = append(noPing, e.v.name)
+		}
 		if p, ok := e.v.pings[node.PingTarget{Iface: iface, Addr: e.other.rec.IP}]; ok {
 			pinged = true
 			if p.OK && (!replied || p.RTT < l.RTT) {
@@ -308,7 +354,11 @@ func link(iface string, a, b *view) *Link {
 			}
 		}
 	}
-	l.State, l.Note = judge(l.Handshake, pinged, replied, l.RTT)
+	untested := ""
+	if len(noPing) > 0 {
+		untested = "no ping on " + strings.Join(noPing, " or ")
+	}
+	l.State, l.Note = judge(l.Handshake, pinged, replied, l.RTT, untested)
 	return l
 }
 
@@ -324,7 +374,9 @@ func handshakeAge(now, hs time.Time) time.Duration {
 }
 
 // judge rates a link from its latest handshake and any ping through it.
-func judge(age time.Duration, pinged, replied bool, rtt time.Duration) (LinkState, string) {
+// untested says why a link that wasn't pinged couldn't be, such as "no
+// ping on pve1"; "" if pings weren't asked for.
+func judge(age time.Duration, pinged, replied bool, rtt time.Duration, untested string) (LinkState, string) {
 	fresh := age != Never && age < freshHandshake
 	hs := "no handshake yet"
 	switch {
@@ -344,6 +396,9 @@ func judge(age time.Duration, pinged, replied bool, rtt time.Duration) (LinkStat
 		return LinkOK, "idle, ping " + roundRTT(rtt)
 	case pinged:
 		return LinkDown, hs + ", no ping reply"
+	case untested != "":
+		// Not a ping without a reply: nothing was tested.
+		return LinkIdle, hs + ", not tested: " + untested
 	}
 	return LinkIdle, hs
 }
@@ -367,6 +422,15 @@ func roundRTT(d time.Duration) string {
 	return fmt.Sprintf("%d ms", d.Milliseconds())
 }
 
+// LocalReport is one machine's WireGuard interfaces, for status without
+// an inventory.
+type LocalReport struct {
+	Ifaces []*IfaceReport
+	// ListFailed: wg couldn't list the machine's WireGuard interfaces, so
+	// only those with a config wglink wrote are in Ifaces.
+	ListFailed bool
+}
+
 // IfaceReport is one WireGuard interface on a machine, for status without
 // an inventory.
 type IfaceReport struct {
@@ -376,6 +440,12 @@ type IfaceReport struct {
 	Addresses []netip.Prefix
 	Port      uint16
 	Peers     []*PeerReport
+	Pending   node.Pending // a change an apply made and couldn't confirm
+	// Note says why the interface wasn't read, as for a name wglink
+	// doesn't read or a link that isn't WireGuard.
+	Note string
+	// Skipped: a name wglink doesn't read; nothing about it is known.
+	Skipped bool
 }
 
 // PeerReport is one peer of an interface.
@@ -389,16 +459,29 @@ type PeerReport struct {
 
 // LocalStatus reports every WireGuard interface on nd's machine, and the
 // configs wglink wrote there, without needing an inventory.
-func LocalStatus(ctx context.Context, nd node.Node, ping bool) ([]*IfaceReport, error) {
+func LocalStatus(ctx context.Context, nd node.Node, ping bool) (*LocalReport, error) {
 	st, err := nd.Status(ctx, node.AllInterfaces, nil)
 	if err != nil {
 		return nil, err
 	}
-	var out []*IfaceReport
+	lr := &LocalReport{ListFailed: st.ListFailed}
 	var targets []node.PingTarget
+	var through []string // the interfaces pinged through, which are read again after the pings
 	for _, name := range keys(st.Ifaces) {
 		is := st.Ifaces[name]
-		r := &IfaceReport{Name: name, Up: is.Up, Port: is.ListenPort}
+		r := &IfaceReport{Name: name, Up: is.Up, Port: is.ListenPort, Pending: is.Pending}
+		switch {
+		case is.Skipped:
+			r.Skipped, r.Note = true, "not read: wglink reads only names of letters, digits and _=+.-, not starting with -"
+		case is.Other:
+			r.Note = "a link that isn't WireGuard"
+		case is.Unread:
+			r.Note = "wg can't show it"
+		}
+		lr.Ifaces = append(lr.Ifaces, r)
+		if is.Skipped {
+			continue
+		}
 		named := map[string]string{}
 		if c, err := wgconf.Parse(is.Config); err == nil {
 			r.Network, r.Addresses = c.Network, c.Addresses
@@ -414,8 +497,13 @@ func LocalStatus(ctx context.Context, nd node.Node, ping bool) ([]*IfaceReport, 
 			pr := &PeerReport{Name: named[p.PublicKey], PublicKey: p.PublicKey, Endpoint: p.Endpoint, Addr: hostAddr(p.AllowedIPs)}
 			pr.Handshake = handshakeAge(st.Now, p.Handshake)
 			pr.RX, pr.TX = p.RX, p.TX
-			if ping && pr.Addr.IsValid() {
+			// A name wglink wouldn't ask about by name isn't pinged
+			// through either.
+			if ping && pr.Addr.IsValid() && node.Removable(name) {
 				targets = append(targets, node.PingTarget{Iface: name, Addr: pr.Addr})
+				if !slices.Contains(through, name) {
+					through = append(through, name)
+				}
 			}
 			r.Peers = append(r.Peers, pr)
 		}
@@ -426,26 +514,49 @@ func LocalStatus(ctx context.Context, nd node.Node, ping bool) ([]*IfaceReport, 
 			}
 			return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.PublicKey, b.PublicKey))
 		})
-		out = append(out, r)
 	}
 	pings := map[node.PingTarget]node.Ping{}
+	untested := ""
 	if len(targets) > 0 {
-		ps, err := nd.Status(ctx, nil, targets)
+		// The interfaces pinged through are read again after the pings,
+		// so that a handshake a ping made counts.
+		ps, err := nd.Status(ctx, through, targets)
 		if err != nil {
 			return nil, err
 		}
 		pings = ps.Pings
+		if ps.NoPing {
+			untested = "no ping here"
+		}
+		for _, r := range lr.Ifaces {
+			after := ps.Ifaces[r.Name]
+			if after == nil || !slices.Contains(through, r.Name) {
+				continue
+			}
+			for _, p := range r.Peers {
+				for _, q := range after.Peers {
+					if q.PublicKey == p.PublicKey {
+						p.Handshake = handshakeAge(ps.Now, q.Handshake)
+						p.RX, p.TX = q.RX, q.TX
+					}
+				}
+			}
+		}
 	}
-	for _, r := range out {
+	for _, r := range lr.Ifaces {
 		for _, p := range r.Peers {
 			res, pinged := pings[node.PingTarget{Iface: r.Name, Addr: p.Addr}]
 			if res.OK {
 				p.RTT = res.RTT
 			}
-			p.State, p.Note = judge(p.Handshake, pinged, res.OK, res.RTT)
+			why := ""
+			if p.Addr.IsValid() && slices.Contains(through, r.Name) {
+				why = untested
+			}
+			p.State, p.Note = judge(p.Handshake, pinged, res.OK, res.RTT, why)
 		}
 	}
-	return out, nil
+	return lr, nil
 }
 
 // hostAddr picks the address to ping a peer at: its first single-address

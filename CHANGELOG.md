@@ -188,6 +188,19 @@ Notable changes to wglink. The format follows
 
 ### Changed
 
+- `status --exit-code` also exits 2 when a node can't be reached or a
+  member's interface isn't up, not only when a link isn't ok. A network of
+  one member has no link, so before, its node could be unreachable or its
+  interface down and `--exit-code` exited 0; and a node that couldn't be
+  reached didn't count where its peer vouched for the link.
+- `status` says when a change an apply made on a member waits for its
+  confirmation, as `plan` does: "a change waits for its confirmation" while
+  the node's timer runs, "a change wasn't confirmed, and no timer will undo
+  it" once the timer is gone, on the member's line and in the summary. Such
+  a member's config no longer shows as "edited on the node since the last
+  apply". `status --json` gives each member `pending` (`armed` or `stale`)
+  and a `note`; `status --local --json` gives each interface the same, and
+  `list_failed` when `wg` couldn't list the interfaces.
 - `plan` with only exports left (a `!` line for a manual device, and
   nothing for `apply` to change) ends "Nothing for apply to change; 1
   manual config to export." instead of "Everything is up to date.", and
@@ -281,6 +294,29 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- `status` on a node without `ping` counted every ping as one without a
+  reply, so an idle link between two such nodes was `down`, `--exit-code`
+  exited 2 and the dashboard showed a cross, while `ping` is optional. Such
+  a node now tests nothing: the link is `idle` (or `ok` after a recent
+  handshake), with "not tested: no ping on NODE" in its note.
+- `status` read each node's handshakes before its pings, so a handshake a
+  ping brought about didn't count: a link to a peer that drops ICMP showed
+  `down` though the ping had just woken it. Nodes now ping first.
+- `status` reported a link under the network's interface name that isn't
+  WireGuard as an interface that is up without peers ("nas doesn't list
+  pve1 as a peer; run wglink apply", which `apply` refuses). It now says
+  the link isn't WireGuard, and the member is `down`. An interface `wg`
+  can't show, as where Ubuntu 26.04's AppArmor profile keeps it from
+  `/run/wireguard`, is no longer read as one without peers either: the
+  other end judges the link, or it is `unknown`.
+- `status --local` dropped `wg show interfaces`'s error and showed the
+  configs wglink wrote as if they were all; it now says that `wg` couldn't
+  list the interfaces. It stopped with "invalid ping target" when a
+  WireGuard interface had a name wglink doesn't read, such as `wg@x`, and
+  took a name such as `*` as a pattern on the node, listing that
+  directory's files as interfaces. Such names are now listed as not read,
+  and the others are shown.
+- `status --net lab --net lab` showed `lab` twice.
 - Standard input from `/dev/null`, as in a cron job or a CI step, passed
   for a terminal, being a character device: `apply`, `rotate` and
   `state rebuild` asked, read the end of the file as "no", said
