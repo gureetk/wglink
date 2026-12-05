@@ -281,3 +281,25 @@ func TestADeletedNetworkGoesWithItsLastMember(t *testing.T) {
 		t.Errorf("the state file still records old: %+v", sn)
 	}
 }
+
+// TestForgetOnlyWhatWasAsked: a member keeps its record when its node
+// can't be reached, since what is left on it is unknown, and when --node
+// leaves the node out.
+func TestForgetOnlyWhatWasAsked(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	l.apply(base+"  lab: {members: [pve1, nas]}\n  old: {members: [pve1, nas]}\n", Options{})
+	if err := os.Remove(filepath.Join(l.fakes["nas"].Dir, "wg-old.conf")); err != nil {
+		t.Fatal(err)
+	}
+	then := base + "  lab: {members: [pve1, nas]}\n"
+	forgets := func(p *Plan) bool {
+		return slices.ContainsFunc(p.Removals, func(r *Removal) bool { return r.Node == "nas" })
+	}
+	if _, p := l.plan(then, Options{Nodes: []string{"pve1"}}); forgets(p) {
+		t.Errorf("--node pve1 forgets nas:\n%s", render(p))
+	}
+	l.fakes["nas"].Fail("ssh: connect to host nas port 22: No route to host")
+	if _, p := l.plan(then, Options{}); forgets(p) || len(p.Problems) == 0 {
+		t.Errorf("plan with nas unreachable:\n%s", render(p))
+	}
+}
