@@ -516,6 +516,12 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 		switch {
 		case own[m.Name] != nil:
 			rm.Addr, rm.From = sn.Members[m.Name].IP, "its config"
+			// The state file records the network and not this member: say
+			// so, for the config can be another inventory's (the marker
+			// names a network, not an inventory).
+			if s.State.Networks[n.Name] != nil && old.Members[m.Name] == nil {
+				rm.From += ", new to the state file"
+			}
 		case kept[m.Name]:
 			rm.Addr, rm.From = sn.Members[m.Name].IP, "the state file ("+why(m.Name)+")"
 		case pv == nil:

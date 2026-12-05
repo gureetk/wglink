@@ -550,3 +550,36 @@ func TestRebuildOneConfigAloneKeepsTheSubnet(t *testing.T) {
 		t.Errorf("rebuild of a one-member network recorded %+v %+v, and says:\n%s", after, after.Members["pve1"], saysAll(got[0]))
 	}
 }
+
+// TestRebuildSaysWhatIsNewToTheStateFile (Stage 2 sign-off, owner note C):
+// rebuild can't tell this inventory's config from another inventory's for
+// a network of the same name. Where the state file records the network
+// but not a member that rebuild records from its own config, the member's
+// line says so. Without a state file there is nothing to compare with.
+func TestRebuildSaysWhatIsNewToTheStateFile(t *testing.T) {
+	l := newLab(t, "pve1", "nas", "pi")
+	l.apply(lab3, Options{})
+	st := l.loadState()
+	delete(st.Networks["lab"].Members, "nas")
+	if err := st.Save(l.dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := l.session(lab3).Rebuild(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"pve1": "its config", "nas": "its config, new to the state file", "pi": "its config"} {
+		if m := rebuilt(t, got[0], name); m.From != want {
+			t.Errorf("%s = %+v, want From %q", name, m, want)
+		}
+	}
+	os.Remove(filepath.Join(l.dir, state.FileName))
+	if got, err = l.session(lab3).Rebuild(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range got[0].Members {
+		if m.From != "its config" {
+			t.Errorf("without a state file: %+v", m)
+		}
+	}
+}

@@ -277,10 +277,11 @@ No rebuild writes over an earlier copy; delete the ones you no longer need.</p>
 a network of the same name: both configs carry the same marker (see &quot;More
 than one inventory on a node&quot;). On a machine that is a node in both, it
 records whichever config has this network's interface name as this
-inventory's own. Before you rebuild a state file that no longer records
-such a member, look at that member's line in what rebuild shows, and give
-one of the two networks another interface name
-(<code>wglink net set NETWORK --iface NAME</code>) if the config there isn't yours.</p>
+inventory's own. Where the state file records the network but not that
+member, rebuild's line for the member says <code>its config, new to the state file</code>. If that config isn't this inventory's, put back the copy rebuild
+kept and give one of the two networks another interface name
+(<code>wglink net set NETWORK --iface NAME</code>) before you apply. Without a state
+file rebuild has nothing to compare with, so check such members yourself.</p>
 <p>wglink checks the state file each time it reads it. A file that is cut off
 or isn't JSON, one of another version, or a value wglink never records,
 such as a <code>null</code> entry, a subnet of the wrong family or size, an interface
@@ -354,6 +355,10 @@ machine still has none when <code>apply</code> gets there. A config that appeare
 in between, as when the other inventory set up a network of the same
 name meanwhile, is left as it is; <code>apply</code> stops, and the next <code>plan</code>
 shows it as a config this inventory has no record of.</li>
+<li><code>wglink state rebuild</code> can't tell this inventory's config from the
+other's for a network of the same name and interface name, since it is
+the command that makes the state file: see &quot;The inventory&quot; for what it
+shows and what to do.</li>
 </ul>
 <h3 id="renaming-an-interface">Renaming an interface</h3>
 <p>Run <code>wglink net set NETWORK --iface NEWNAME</code>, or change the network's

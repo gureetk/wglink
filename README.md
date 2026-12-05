@@ -549,10 +549,12 @@ Rebuild can't tell this inventory's interface from another inventory's for
 a network of the same name: both configs carry the same marker (see "More
 than one inventory on a node"). On a machine that is a node in both, it
 records whichever config has this network's interface name as this
-inventory's own. Before you rebuild a state file that no longer records
-such a member, look at that member's line in what rebuild shows, and give
-one of the two networks another interface name
-(`wglink net set NETWORK --iface NAME`) if the config there isn't yours.
+inventory's own. Where the state file records the network but not that
+member, rebuild's line for the member says `its config, new to the state
+file`. If that config isn't this inventory's, put back the copy rebuild
+kept and give one of the two networks another interface name
+(`wglink net set NETWORK --iface NAME`) before you apply. Without a state
+file rebuild has nothing to compare with, so check such members yourself.
 
 wglink checks the state file each time it reads it. A file that is cut off
 or isn't JSON, one of another version, or a value wglink never records,
@@ -634,6 +636,10 @@ that machine:
   in between, as when the other inventory set up a network of the same
   name meanwhile, is left as it is; `apply` stops, and the next `plan`
   shows it as a config this inventory has no record of.
+- `wglink state rebuild` can't tell this inventory's config from the
+  other's for a network of the same name and interface name, since it is
+  the command that makes the state file: see "The inventory" for what it
+  shows and what to do.
 
 ### Renaming an interface
 

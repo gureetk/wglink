@@ -186,8 +186,11 @@ Notable changes to wglink. The format follows
 - `state rebuild` shows what it found before it saves, and asks first if it
   couldn't reach a node or couldn't read the state file; `--yes` saves
   without asking, and without a terminal the command stops unless `--yes`
-  is given. Its output lists each unreachable node with the reason, and
-  says "the state file" for a member that kept its record.
+  is given. Its output lists each unreachable node with the reason, says
+  "the state file" for a member that kept its record, and "new to the
+  state file" for a member it recorded from its config while the state
+  file records the network without it: on a node two inventories share,
+  that config can be the other's.
 - `state rebuild` keeps the file it replaces as
   `wglink.state.json.TIME.bak`, with the time in UTC, such as
   `wglink.state.json.20261205T143012Z.bak`, with the file's permissions,
