@@ -654,7 +654,11 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    its private key, and the node inserts the key as it writes the file. The
    change is loaded with `wg syncconf` or by restarting `wg-quick`, through
    systemd's `wg-quick@IFACE` where it's available, so tunnels come back
-   after a reboot.
+   after a reboot. `wg syncconf` loads peers and keys only, so a node takes
+   a live change only over the config the plan compared it with. If the
+   node holds another one by then, because someone edited it or the node
+   undid an earlier change in the meantime (step 5), the node changes
+   nothing, `apply` stops, and the next `plan` starts from what is there.
 5. **Confirm.** Before changing an SSH node, wglink arms a systemd timer
    there that puts the previous config back. After the change, it opens a
    new SSH connection and cancels the timer. If the change cut off the route
@@ -673,7 +677,9 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    the preshared key files the new config stopped using. While a change
    waits, `plan` says so, and plans to write that member again even if its
    config already matches: an `apply` inside the minute sets the timer
-   anew and confirms, which settles the change. If that one can't be
+   anew and confirms, which settles the change. If the timer runs out
+   before that `apply` gets to write, the node is back on the old config
+   and refuses the write; plan again. If that one can't be
    confirmed either, the timer still goes back to the last config that was
    confirmed, however many tries lie in between. The timer doesn't outlive
    a restart of the node: a change that waited then stays, and `plan` says

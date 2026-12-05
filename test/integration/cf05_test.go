@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -270,4 +271,134 @@ func TestRevertGaps(t *testing.T) {
 			t.Errorf("after the write: running on %q, .prev %q", livePort(), filePort(iface+".conf.prev"))
 		}
 	})
+}
+
+// slowWrites makes the exec node name slow to take the next config wglink
+// writes there: the node's command holds the script back until release is
+// called, and waiting returns once it does. Between the two a test has the
+// time that passes between a plan and its writes when an apply's prompt is
+// left open: wglink writes one node after another.
+func (l *lab) slowWrites(name string) (waiting, release func()) {
+	l.t.Helper()
+	wrapper := l.nodes[name].run[0]
+	plain, err := os.ReadFile(wrapper)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if err := os.WriteFile(wrapper+".real", plain, 0o755); err != nil {
+		l.t.Fatal(err)
+	}
+	l.writeFile(wrapper+".hold", "")
+	// A new file renamed into place: a shell may be reading the old one.
+	const slow = `#!/bin/sh
+# Stands in for node.sh in a test: while node.sh.hold is there, it holds
+# back a script that writes a config.
+script=$(mktemp) || exit 1
+cat >"$script"
+if [ -e "$0.hold" ] && grep -q '^WG_CONFIG=' "$script"; then
+	: >"$0.held"
+	while [ -e "$0.hold" ]; do sleep 0.1; done
+fi
+"$0.real" "$@" <"$script"
+status=$?
+rm -f "$script"
+exit "$status"
+`
+	if err := os.WriteFile(wrapper+".slow", []byte(slow), 0o755); err != nil {
+		l.t.Fatal(err)
+	}
+	if err := os.Rename(wrapper+".slow", wrapper); err != nil {
+		l.t.Fatal(err)
+	}
+	release = func() { os.Remove(wrapper + ".hold") }
+	l.t.Cleanup(release)
+	waiting = func() {
+		l.t.Helper()
+		for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+			if _, err := os.Stat(wrapper + ".held"); err == nil {
+				return
+			}
+			if time.Since(start) > time.Minute {
+				l.t.Fatalf("wglink wrote no config to %s", name)
+			}
+		}
+	}
+	return waiting, release
+}
+
+// startWglink starts wglink on the lab's inventory without waiting for it.
+// The function it returns waits, and returns what wglink printed.
+func (l *lab) startWglink(args ...string) (wait func() (string, error)) {
+	l.t.Helper()
+	l.collectKeys()
+	cmd := exec.Command(bin, append([]string{"--dir", l.dir}, args...)...)
+	cmd.Env = append(os.Environ(), *l.env...)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		l.t.Fatal(err)
+	}
+	return func() (string, error) {
+		err := cmd.Wait()
+		l.seen.Write(out.Bytes())
+		l.collectKeys()
+		return out.String(), err
+	}
+}
+
+// TestConfigChangedAfterPlan: with the real tools, wglink doesn't load a
+// config live over one that changed on the node after the plan was made
+// (CF-05). A live load sets peers and keys, not the MTU or the addresses.
+// Here bravo's admin gives its interface another MTU while an apply is on
+// its way: before, that apply put wglink's file, without the MTU, over the
+// admin's, the link kept the MTU, and the next plan found nothing to do.
+// The node's own timer makes the same case when it undoes a change between
+// a plan and its apply; TestSSHSystemd has that one, where systemd runs.
+func TestConfigChangedAfterPlan(t *testing.T) {
+	l := newLab(t)
+	l.addExecNode("alpha", 1)
+	l.addExecNode("bravo", 2)
+	l.wglink("connect", "alpha", "bravo", "--name", "lab")
+	l.wglink("apply", "--yes")
+	addrs := l.addrs("lab")
+	l.pingAll([]string{"alpha", "bravo"}, addrs)
+	mtu := func() string { return strings.TrimSpace(l.mustOn("bravo", "cat", "/sys/class/net/wg-lab/mtu")) }
+	auto := mtu()
+
+	// A live change for both. alpha is written first and is slow, so
+	// bravo's write comes a while after the plan.
+	l.wglink("net", "set", "lab", "--keepalive", "25")
+	waiting, release := l.slowWrites("alpha")
+	wait := l.startWglink("apply", "--yes")
+	waiting()
+	l.mustOn("bravo", "sh", "-c", `sed -i 's/^ListenPort = /MTU = 1300\nListenPort = /' /etc/wireguard/wg-lab.conf && wg-quick down wg-lab && wg-quick up wg-lab`)
+	if mtu() != "1300" {
+		t.Fatalf("the edit by hand didn't take: MTU %s", mtu())
+	}
+	release()
+	out, err := wait()
+	if err == nil || !strings.Contains(out, "alpha: updated live wg-lab") || !strings.Contains(out, "writing wg-lab on bravo") ||
+		!strings.Contains(out, "wg-lab.conf changed on this node after wglink planned this change") {
+		t.Errorf("apply with bravo edited after the plan: %v\n%s", err, out)
+	}
+	// bravo is as its admin left it, in the file and on the link.
+	if conf := l.nodeFile("bravo", "wg-lab.conf"); !strings.Contains(conf, "MTU = 1300") || strings.Contains(conf, "PersistentKeepalive") || mtu() != "1300" {
+		t.Errorf("bravo after the refused write: link MTU %s, config:\n%s", mtu(), keyLine.ReplaceAllString(conf, "(a key)"))
+	}
+
+	// The next plan starts from what is there, and its apply makes the
+	// file and the link agree again.
+	if plan := l.wglink("plan"); !strings.Contains(plan, "edited on the node since the last apply") || !strings.Contains(plan, "(restart)") {
+		t.Errorf("plan after the refused write:\n%s", plan)
+	}
+	if out := l.wglink("apply", "--yes"); !strings.Contains(out, "bravo: restarted wg-lab") {
+		t.Errorf("the next apply:\n%s", out)
+	}
+	if conf := l.nodeFile("bravo", "wg-lab.conf"); strings.Contains(conf, "MTU") || !strings.Contains(conf, "PersistentKeepalive = 25") || mtu() != auto {
+		t.Errorf("bravo after the next apply: link MTU %s, want %s; config:\n%s", mtu(), auto, keyLine.ReplaceAllString(conf, "(a key)"))
+	}
+	if plan := l.wglink("plan"); !strings.Contains(plan, "Everything is up to date.") {
+		t.Errorf("plan at the end:\n%s", plan)
+	}
+	l.pingAll([]string{"alpha", "bravo"}, addrs)
 }

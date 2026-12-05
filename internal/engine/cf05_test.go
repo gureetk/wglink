@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,6 +130,115 @@ func TestPendingChangeShowsInPlan(t *testing.T) {
 	prev, _ := os.ReadFile(filepath.Join(f.Dir, "wg-lab.conf.prev"))
 	if string(prev) != before {
 		t.Errorf(".prev is not the config before the change:\n%s", l.shown("pve1", "wg-lab.conf.prev"))
+	}
+}
+
+// TestTimerRunsOutBetweenPlanAndApply: a change that needs a restart (an
+// MTU; an address does the same) couldn't be confirmed. A plan inside the
+// minute finds the new config on the node and plans to settle it with a
+// live write. Then the node's timer runs out before that plan is applied,
+// as when its prompt is left waiting, and the node is back on the old
+// config and the old MTU. Before, the apply wrote the new config over the
+// restored one and loaded it with "wg syncconf", which sets no MTU: the
+// file said 1380, the interface kept what it had, the state file recorded
+// the new config, and the next plan said everything was up to date. Now
+// the node refuses the write, and the next plan is a restart.
+func TestTimerRunsOutBetweenPlanAndApply(t *testing.T) {
+	const withMTU = base + "  lab: {members: [nas, pve1], mtu: 1380}\n"
+	l := newLab(t, "pve1", "nas", "pi")
+	l.apply(nasFirst, Options{})
+	confirmed := l.conf("pve1", "wg-lab")
+	f := l.fakes["pve1"]
+	st, _ := state.Load(l.dir)
+	applied := st.Networks["lab"].Members["pve1"].Applied
+
+	l.lose("pve1")
+	if err := l.applyErr(withMTU, Options{}); err == nil || !strings.Contains(err.Error(), "couldn't confirm the change to wg-lab on pve1") {
+		t.Fatalf("apply = %v", err)
+	}
+	if !strings.Contains(l.conf("pve1", "wg-lab"), "MTU = 1380") {
+		t.Fatal("the unconfirmed change is not in place")
+	}
+	l.reach("pve1")
+	s, p := l.plan(withMTU, Options{})
+	if m := members(p, "lab")["pve1"]; m.Action != Live || reasons(m) != "settle a change that wasn't confirmed" || len(p.Problems) > 0 {
+		t.Fatalf("plan inside the minute: action %v, reasons %q, problems %q", m.Action, reasons(m), p.Problems)
+	}
+
+	// The plan waits to be applied; the minute passes.
+	f.FireRevert("wg-lab")
+	if l.conf("pve1", "wg-lab") != confirmed {
+		t.Fatal("the timer didn't put the confirmed config back")
+	}
+	logged := len(f.Log())
+	err := s.Apply(ctx, p, func(string, ...any) {})
+	did := f.Log()[logged:]
+	if err == nil || !strings.Contains(err.Error(), "writing wg-lab on pve1: ") ||
+		!strings.Contains(err.Error(), "wg-lab.conf changed on this node after wglink planned this change, as when the node undoes a change that wasn't confirmed, so wglink changed nothing; plan again") {
+		t.Errorf("apply after the timer ran out = %v", err)
+	}
+	if l.conf("pve1", "wg-lab") != confirmed {
+		t.Errorf("the apply wrote over the config the timer had put back:\n%s", l.shown("pve1", "wg-lab.conf"))
+	}
+	for _, cmd := range []string{"syncconf", "restart", "systemd-run"} {
+		if strings.Contains(did, cmd) {
+			t.Errorf("the apply ran %q on pve1:\n%s", cmd, did)
+		}
+	}
+	if st, _ = state.Load(l.dir); st.Networks["lab"].Members["pve1"].Applied != applied {
+		t.Error("the state file records the config with the new MTU as applied")
+	}
+
+	// Planned again, from the config that is there now: a restart.
+	_, p = l.plan(withMTU, Options{})
+	if m := members(p, "lab")["pve1"]; m.Action != Restart || reasons(m) != "mtu auto -> 1380" || len(p.Warnings) > 0 {
+		t.Errorf("the next plan: action %v, reasons %q, warnings %q\n%s", m.Action, reasons(m), p.Warnings, render(p))
+	}
+	logged = len(f.Log())
+	l.apply(withMTU, Options{})
+	if did := f.Log()[logged:]; !strings.Contains(l.conf("pve1", "wg-lab"), "MTU = 1380") || !strings.Contains(did, "systemctl restart wg-quick@wg-lab.service") || strings.Contains(did, "syncconf") {
+		t.Errorf("the next apply should restart wg-lab with the new MTU:\n%s\n%s", l.shown("pve1", "wg-lab.conf"), did)
+	}
+	if _, p := l.plan(withMTU, Options{}); !p.Empty() || len(p.Warnings) > 0 {
+		t.Errorf("plan at the end:\n%s\nwarnings %q", render(p), p.Warnings)
+	}
+}
+
+// TestConfigEditedBetweenPlanAndApply: the same refusal covers a config
+// that someone changes on the node after the plan was made: a live write
+// would put wglink's file over the edit and load only peers and keys, so
+// an MTU or address the edit set would stay on the interface unseen.
+func TestConfigEditedBetweenPlanAndApply(t *testing.T) {
+	l := newLab(t, "pve1", "nas", "pi")
+	l.apply(nasFirst, Options{})
+	f := l.fakes["pve1"]
+	s, p := l.plan(nasFirst25, Options{})
+	if m := members(p, "lab")["pve1"]; m.Action != Live {
+		t.Fatalf("plan: action %v, reasons %q", m.Action, reasons(m))
+	}
+	edited := strings.Replace(l.conf("pve1", "wg-lab"), "ListenPort = ", "MTU = 1300\nListenPort = ", 1)
+	f.WriteFile("wg-lab.conf", edited)
+	logged := len(f.Log())
+	var log []string
+	err := s.Apply(ctx, p, func(format string, a ...any) { log = append(log, fmt.Sprintf(format, a...)) })
+	if err == nil || !strings.Contains(err.Error(), "wg-lab.conf changed on this node after wglink planned this change") {
+		t.Errorf("apply = %v", err)
+	}
+	if did := f.Log()[logged:]; l.conf("pve1", "wg-lab") != edited || strings.Contains(did, "syncconf") {
+		t.Errorf("the apply changed pve1:\n%s\n%s", l.shown("pve1", "wg-lab.conf"), did)
+	}
+	// nas came first and was not edited.
+	if len(log) != 1 || log[0] != "nas: updated live wg-lab" {
+		t.Errorf("apply's log: %q", log)
+	}
+	// The next plan sees the edit and plans from it.
+	_, p = l.plan(nasFirst25, Options{})
+	if m := members(p, "lab")["pve1"]; m.Action != Restart || !m.Drift {
+		t.Errorf("the next plan: action %v, drift %v, reasons %q", m.Action, m.Drift, reasons(m))
+	}
+	l.apply(nasFirst25, Options{})
+	if conf := l.conf("pve1", "wg-lab"); strings.Contains(conf, "MTU") || !strings.Contains(conf, "PersistentKeepalive = 25") {
+		t.Errorf("after the next apply:\n%s", l.shown("pve1", "wg-lab.conf"))
 	}
 }
 
