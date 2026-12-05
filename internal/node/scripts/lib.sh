@@ -334,6 +334,25 @@ drop_new_psks() {
 	done
 }
 
+# conf_psks FILE prints "peer key" for each preshared key in a config,
+# naming peers by the comment wglink writes right after [Peer], and only one
+# of the form public passes on, so no other comment leaves this node. The
+# keys stay on this node: the probe sends their hashes, and write.sh can
+# keep one in a config it writes (WG_PSK_KEEP).
+conf_psks() {
+	LC_ALL=C awk '
+		{ after = prev; prev = $0 }
+		/^\[/ { name = ""; next }
+		after == "[Peer]" && length($0) <= 34 && $0 ~ /^# [a-z][a-z0-9-]*$/ { name = substr($0, 3); next }
+		tolower($0) ~ /^[ \t]*presharedkey[ \t]*=/ {
+			v = $0
+			sub(/^[^=]*=[ \t]*/, "", v)
+			sub(/[ \t\r]+$/, "", v)
+			if (name != "") print name, v
+		}
+	' "$1"
+}
+
 # psk_peers IFACE prints the peers that have a preshared key file for IFACE.
 psk_peers() {
 	for f in "$WG_DIR/$1".psk.*; do

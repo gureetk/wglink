@@ -127,24 +127,6 @@ probe_iface() {
 # key_hash prints a key's SHA-256, which reveals nothing about the key.
 key_hash() { printf '%s\n' "$1" | sha256sum | cut -d ' ' -f 1; }
 
-# conf_psks prints "peer key" for each preshared key in a config, naming
-# peers by the comment wglink writes right after [Peer], and only one of
-# the form public passes on, so no other comment leaves this node. The keys
-# stay on this node.
-conf_psks() {
-	LC_ALL=C awk '
-		{ after = prev; prev = $0 }
-		/^\[/ { name = ""; next }
-		after == "[Peer]" && length($0) <= 34 && $0 ~ /^# [a-z][a-z0-9-]*$/ { name = substr($0, 3); next }
-		tolower($0) ~ /^[ \t]*presharedkey[ \t]*=/ {
-			v = $0
-			sub(/^[^=]*=[ \t]*/, "", v)
-			sub(/[ \t\r]+$/, "", v)
-			if (name != "") print name, v
-		}
-	' "$1"
-}
-
 # conf_port prints the listen port a config gives its interface, as wg
 # reads it: in [Interface], the last ListenPort line, with spaces, tabs and
 # anything from "#" on taken out and the key in any case. Only a number
