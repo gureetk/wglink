@@ -168,17 +168,22 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 		return err
 	}
 	mode := wgconf.Restart
+	var have []byte
 	if mp.Action == Live {
 		// The plan used placeholders for new keys; check again with the real ones.
 		if iface := p.facts[mp.Node].Ifaces[np.Iface]; iface != nil {
-			if have, err := wgconf.Parse(iface.Config); err == nil {
-				if change, _ := wgconf.Compare(have, want); change != wgconf.Restart {
-					mode = wgconf.Live
+			if had, err := wgconf.Parse(iface.Config); err == nil {
+				if change, _ := wgconf.Compare(had, want); change != wgconf.Restart {
+					// Live is right only over the config the plan saw.
+					// The node may hold another by now, as when its timer
+					// undid a change in the meantime, so it gets the one
+					// the plan saw and refuses the write over any other.
+					mode, have = wgconf.Live, iface.Config
 				}
 			}
 		}
 	}
-	w := node.Write{Iface: np.Iface, Config: text, Mode: mode, Adopt: p.opts.Adopt}
+	w := node.Write{Iface: np.Iface, Config: text, Mode: mode, Have: have, Adopt: p.opts.Adopt}
 	fresh, confirm := s.confirmer(mp.Node)
 	confirm = confirm && !p.opts.NoRevert && s.canRevert(p, mp.Node)
 	if confirm {

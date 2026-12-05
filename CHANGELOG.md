@@ -386,6 +386,17 @@ Notable changes to wglink. The format follows
   - A write or a removal that reached a node while its timer was undoing a
     change ran across it. Both now stop first and say that the node is
     undoing a change.
+  - A change is loaded live (`wg syncconf`) only over the config the plan
+    compared it with. A live load sets peers and keys, not an address or
+    the MTU, so over any other config it leaves the interface and its file
+    apart, and the next `plan`, which compares files, finds nothing to do.
+    A node can hold another config by the time `apply` writes: its timer
+    may have undone an unconfirmed change since the plan was made, as when
+    `apply`'s prompt is left open past the minute, or someone edited the
+    file. The node now compares its config with the one the plan saw,
+    changes nothing if they differ, and `apply` stops and says to plan
+    again. Before, a config edited between `plan` and `apply` was
+    overwritten and loaded live, whatever the edit had changed.
   - When a write failed after the timer was set, as when the new config
     didn't load, or the node reported another config than it was sent, the
     error said nothing of the timer. It now says that the node undoes the
