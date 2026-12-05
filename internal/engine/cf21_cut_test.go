@@ -203,3 +203,21 @@ func TestAWriteThatStopsBeforeTheLoad(t *testing.T) {
 		})
 	}
 }
+
+// TestTakingOverIsNotAReload: a config the state file doesn't record for
+// the member at all says nothing about what runs, and --adopt takes it
+// over with a live write, as before. Only a recorded member whose config
+// isn't the recorded one is restarted.
+func TestTakingOverIsNotAReload(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	l.apply(labNet, Options{})
+	st := l.loadState()
+	delete(st.Networks["lab"].Members, "nas")
+	if err := st.Save(l.dir); err != nil {
+		t.Fatal(err)
+	}
+	_, p := l.plan(labNet, Options{Adopt: true})
+	if m := members(p, "lab")["nas"]; m.Action != Live || !strings.HasPrefix(reasons(m), "take over a config this inventory has no record of") {
+		t.Errorf("plan:\n%s", render(p))
+	}
+}
