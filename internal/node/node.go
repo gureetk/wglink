@@ -146,6 +146,10 @@ func existingIface(s string) bool {
 	return oldIfaceRE.MatchString(s) && s[0] != '-' && s != "." && s != ".."
 }
 
+// Removable reports whether Probe and Remove take an interface named s: a
+// name wglink creates, or one from before it narrowed those (existingIface).
+func Removable(s string) bool { return existingIface(s) }
+
 // checkIfaces checks names to probe, read or remove.
 func checkIfaces(ifaces []string) error {
 	for _, i := range ifaces {

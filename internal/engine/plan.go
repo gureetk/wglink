@@ -38,6 +38,10 @@ type Options struct {
 	Adopt    bool     // replace configs wglink didn't write, and running interfaces it didn't set up
 	NoRevert bool     // don't arm the timer that undoes a change cutting off an SSH node
 	Rotate   []string // replace these nodes' keys
+	// Prune names interfaces to remove as well, on the nodes where a
+	// config of that name has wglink's marker but this inventory's state
+	// file doesn't record it. Such an interface can be another inventory's.
+	Prune []string
 }
 
 // Plan is the difference between wglink.yaml and the nodes.
@@ -47,8 +51,19 @@ type Plan struct {
 	Problems []string // apply refuses while any exist
 	Warnings []string
 
-	opts     Options
-	facts    map[string]*node.Facts
+	opts  Options
+	facts map[string]*node.Facts
+	// recorded holds, for each probed node, the configs with wglink's
+	// marker there that this inventory's state file records, by interface
+	// name, with the network each is recorded for. See Session.recordedOn.
+	recorded map[string]map[string]string
+	// own holds, for each probed node, the interface names that are this
+	// inventory's there, or that this plan removes or replaces, so that
+	// their addresses, routes and ports don't count as someone else's.
+	own map[string]map[string]bool
+	// others holds, for each probed node, the configs with wglink's marker
+	// that are neither recorded nor under a name wglink.yaml gives the node.
+	others   map[string][]string
 	assigned map[string]*ipam.Assigned
 	keys     map[string]map[string]string // network -> node -> public key
 	// keyProblems are the Problems about members' public keys, which
@@ -91,6 +106,10 @@ type Removal struct {
 	// KeepsLink: the link of that name on the node isn't a WireGuard
 	// interface, so only wglink's files for it are removed.
 	KeepsLink bool
+	// Unrecorded: this inventory's state file doesn't record the interface,
+	// and Options.Prune names it. Network is the one its marker names, which
+	// can be another inventory's, so removing it changes nothing in state.
+	Unrecorded bool
 }
 
 // Changes counts planned actions.
@@ -176,6 +195,12 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 		}
 	}
 
+	for _, name := range opts.Prune {
+		if !node.Removable(name) {
+			return nil, fmt.Errorf("--prune: %q can't be the name of an interface wglink set up", name)
+		}
+	}
+
 	// Addresses Load dropped from the state file: the allocator gives
 	// those members new ones below.
 	for _, msg := range s.State.Dropped {
@@ -234,6 +259,9 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 		}
 	}
 
+	s.askOldNames(ctx, p)
+	s.sortConfigs(p)
+
 	// Endpoints for members of networks being planned.
 	members := map[string]bool{}
 	for _, name := range scoped {
@@ -250,7 +278,7 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 		p.problem("%s: endpoint: %v", name, err)
 	}
 
-	assigned, err := ipam.Resolve(s.ipamRequest(p.facts))
+	assigned, err := ipam.Resolve(s.ipamRequest(p))
 	if err != nil {
 		for _, line := range strings.Split(err.Error(), "\n") {
 			p.problem("%s", line)
@@ -264,7 +292,7 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 			p.Networks = append(p.Networks, s.planNetwork(ctx, p, n))
 		}
 	}
-	s.planRemovals(p, scoped)
+	s.planRemovals(p)
 	s.checkNodes(p, members)
 	s.checkRevert(p)
 	return p, nil
@@ -350,8 +378,158 @@ func stateIface(network, iface string) string {
 	return "wg-" + network
 }
 
+// recordedOn sorts out which of the configs with wglink's marker on a node
+// this inventory's state file records. It returns them by interface name,
+// with the network each is recorded for.
+//
+// The marker names a network, not an inventory, and another inventory (a
+// wglink.yaml in another directory) can have set up interfaces on the same
+// node, also for a network of the same name. So the marker alone makes
+// nothing this inventory's. A config counts as recorded only if the state
+// file has the node as a member of a network, and either
+//
+//   - its marker names that network, and the key file beside it holds the
+//     public key the state file records for the member; or
+//   - the config has the interface name the state file records for that
+//     network, its marker names that network or none that can be read, and
+//     the member's recorded key wasn't found under another name.
+//
+// The first is how the interface of a member that a rename hasn't reached
+// yet is found. The state file records one interface name per network, and
+// has the new one from the first new interface on (see Apply), while a
+// member that apply left out with --node, as it must while the member is
+// unreachable, still has the old one. Its key was made on that node for
+// that interface, and the state file has the public key from there, so
+// nothing another inventory made has it. Plan asks the node about such
+// names in a second probe (askOldNames), since the first asks only about
+// names it knows. A member has one interface per network, so while its old
+// one is there, a config under the new name is someone else's.
+//
+// The second takes no key, so that an interface stays this inventory's
+// when its key file was replaced or lost, or the state file has no key
+// for the member.
+func (s *Session) recordedOn(nodeName string, f *node.Facts) map[string]string {
+	out := map[string]string{}
+	keyed := map[string]bool{} // networks whose member's recorded key was found
+	for _, iface := range keys(f.Managed) {
+		network := f.Managed[iface]
+		sn := s.State.Networks[network]
+		if sn == nil {
+			continue
+		}
+		sm, i := sn.Members[nodeName], f.Ifaces[iface]
+		if sm != nil && sm.PubKey != "" && i != nil && i.PubKey == sm.PubKey {
+			out[iface], keyed[network] = network, true
+		}
+	}
+	for _, network := range keys(s.State.Networks) {
+		sn := s.State.Networks[network]
+		iface := stateIface(network, sn.Iface)
+		marker, managed := f.Managed[iface]
+		if !managed || sn.Members[nodeName] == nil || out[iface] != "" || keyed[network] {
+			continue
+		}
+		if marker == network || marker == "" {
+			out[iface] = network
+		}
+	}
+	return out
+}
+
+// askOldNames probes nodes again about configs that may be this inventory's
+// under a name the state file no longer has for their network: see
+// recordedOn. That takes the public key of the config's key file, which a
+// probe reports only for the interfaces it is asked about. Most plans find
+// no such config and probe once.
+func (s *Session) askOldNames(ctx context.Context, p *Plan) {
+	ask := map[string][]string{}
+	for nodeName, f := range p.facts {
+		for _, iface := range keys(f.Managed) {
+			network := f.Managed[iface]
+			sn := s.State.Networks[network]
+			if sn == nil || f.Ifaces[iface] != nil || !node.Removable(iface) {
+				continue
+			}
+			if sm := sn.Members[nodeName]; sm != nil && sm.PubKey != "" && stateIface(network, sn.Iface) != iface {
+				ask[nodeName] = append(ask[nodeName], iface)
+			}
+		}
+	}
+	var mu sync.Mutex
+	errs := s.each(ctx, keys(ask), func(ctx context.Context, name string) error {
+		nd, err := s.Node(name)
+		if err != nil {
+			return err
+		}
+		f, err := nd.Probe(ctx, ask[name])
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, iface := range ask[name] {
+			if i := f.Ifaces[iface]; i != nil {
+				p.facts[name].Ifaces[iface] = i
+			}
+		}
+		return nil
+	})
+	// The node answered the first probe a moment ago. Without the second,
+	// its old interface isn't found, and is listed as one this inventory
+	// doesn't record.
+	for _, name := range keys(errs) {
+		if p.inNodeScope(name) {
+			p.problem("%v", errs[name])
+		} else {
+			p.warn("%v", errs[name])
+		}
+	}
+}
+
+// sortConfigs sorts each probed node's configs with wglink's marker into the
+// ones this inventory's state file records (p.recorded) and the rest, and
+// works out which interface names are this inventory's on the node (p.own).
+// Of the rest, a config under a name wglink.yaml gives the node is planNetwork's
+// to deal with; any other is left alone and listed in a warning, unless
+// Options.Prune names it (p.others, for planRemovals).
+func (s *Session) sortConfigs(p *Plan) {
+	p.recorded, p.own, p.others = map[string]map[string]string{}, map[string]map[string]bool{}, map[string][]string{}
+	wanted := s.ownIfaces()
+	for _, nodeName := range keys(p.facts) {
+		f := p.facts[nodeName]
+		p.recorded[nodeName] = s.recordedOn(nodeName, f)
+		own := map[string]bool{}
+		for iface := range wanted[nodeName] {
+			own[iface] = true
+		}
+		for iface := range p.recorded[nodeName] {
+			own[iface] = true
+		}
+		p.own[nodeName] = own
+		for _, iface := range keys(f.Managed) {
+			if p.recorded[nodeName][iface] != "" || wanted[nodeName][iface] {
+				continue
+			}
+			p.others[nodeName] = append(p.others[nodeName], iface)
+			if p.inNodeScope(nodeName) && slices.Contains(p.opts.Prune, iface) {
+				// planRemovals removes it first, so what it holds is free.
+				own[iface] = true
+				continue
+			}
+			// The name is the node's text. Only one that Remove takes goes
+			// into a command to copy: such a name has nothing a shell reads.
+			way := fmt.Sprintf("\"wglink apply --node %s --prune %s\" removes it", nodeName, iface)
+			if !node.Removable(iface) {
+				way = "delete it there by hand: wglink removes no interface of that name"
+			}
+			p.warn("%s: %s there has wglink's marker, %s, but this inventory's state file doesn't record it, so wglink leaves it alone; it may be another inventory's. If it is a leftover of this one, %s",
+				nodeName, iface, markerOf(f.Managed[iface]), way)
+		}
+	}
+}
+
 // ipamRequest gathers every network, what was recorded and what each probed node already uses.
-func (s *Session) ipamRequest(facts map[string]*node.Facts) ipam.Request {
+func (s *Session) ipamRequest(p *Plan) ipam.Request {
 	req := ipam.Request{
 		Pool:     s.Inv.Defaults.Pool,
 		Prefix:   s.Inv.Defaults.Prefix,
@@ -364,7 +542,6 @@ func (s *Session) ipamRequest(facts map[string]*node.Facts) ipam.Request {
 	host, _ := os.Hostname()
 	dir, _ := filepath.Abs(s.Dir)
 	req.Seed = host + "\x00" + dir
-	ours := s.ownIfaces()
 	for _, name := range s.Inv.NetworkNames() {
 		n := s.Inv.Networks[name]
 		net := ipam.Net{Name: name, Subnet: n.Subnet.Prefix, IPv6: n.IPv6.On, Subnet6: n.IPv6.Subnet, Port: uint16(n.Port)}
@@ -382,8 +559,8 @@ func (s *Session) ipamRequest(facts map[string]*node.Facts) ipam.Request {
 		}
 		req.Networks = append(req.Networks, net)
 	}
-	for name, f := range facts {
-		uses, ports := used(f, ours[name])
+	for name, f := range p.facts {
+		uses, ports := used(f, p.own[name])
 		req.Used[name], req.Ports[name] = append(req.Used[name], uses...), ports
 	}
 	return req
@@ -407,11 +584,12 @@ func (s *Session) ownIfaces() map[string]map[string]bool {
 	return ours
 }
 
-// used lists a node's addresses, routes and UDP ports, leaving out
-// wglink's own interfaces there: the ones named in ours, and the ones whose
-// config wglink wrote.
-func used(f *node.Facts, ours map[string]bool) ([]ipam.Use, []uint16) {
-	skip := func(iface string) bool { return ours[iface] || f.Managed[iface] != "" }
+// used lists a node's addresses, routes and UDP ports, leaving out the
+// interfaces named in own (see Plan.own). A config with wglink's marker
+// doesn't make an interface this inventory's: what another inventory set up
+// on the node is in use like anything else there.
+func used(f *node.Facts, own map[string]bool) ([]ipam.Use, []uint16) {
+	skip := func(iface string) bool { return own[iface] }
 	var out []ipam.Use
 	for _, a := range f.Addrs {
 		if !skip(a.Iface) && !ignorable(a.Prefix) {
@@ -562,6 +740,25 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 			mp.Action, mp.Reasons = Restart, []string{"replace a config wglink didn't write"}
 		case node.ConfManaged:
 			s.compare(mp, iface, want, sn)
+			if p.recorded[m.Name][np.Iface] == "" {
+				// wglink wrote it, but not from this inventory as far as its
+				// state file knows: another inventory's network on the same
+				// node, also if it has this network's name, or this one's
+				// after its state file was lost.
+				if !p.opts.Adopt {
+					hint := ""
+					if f.Managed[np.Iface] == n.Name {
+						hint = "if it is this one's and the state file was lost, \"wglink state rebuild\" records it again; "
+					}
+					p.problem("%s: %s.conf there has wglink's marker, %s, but this inventory's state file doesn't record it, so it may be another inventory's and wglink won't change it; %srerun with --adopt to take it over, or %s",
+						m.Name, np.Iface, markerOf(f.Managed[np.Iface]), hint, rename)
+				}
+				// Taking it over writes it, so that the state file records it.
+				if mp.Action == Keep {
+					mp.Action = Live
+				}
+				mp.Reasons = append([]string{"take over a config this inventory has no record of"}, mp.Reasons...)
+			}
 		}
 		var why []string
 		switch {
@@ -744,7 +941,6 @@ func (s *Session) desired(ctx context.Context, p *Plan, n *config.Network, membe
 // routes, where wg-quick couldn't add the route, and routing members that
 // won't forward.
 func (s *Session) checkRoutes(p *Plan, n *config.Network) {
-	ours := s.ownIfaces()
 	for _, m := range n.Members {
 		if len(m.Routes) == 0 {
 			continue
@@ -769,7 +965,7 @@ func (s *Session) checkRoutes(p *Plan, n *config.Network) {
 			if other.Name == m.Name || f == nil {
 				continue
 			}
-			uses, _ := used(f, ours[other.Name])
+			uses, _ := used(f, p.own[other.Name])
 			for _, r := range m.Routes {
 				for _, u := range uses {
 					if u.Prefix.Overlaps(r) {
@@ -804,15 +1000,25 @@ func (s *Session) warnUnreachablePairs(ctx context.Context, p *Plan, n *config.N
 	}
 }
 
-// planRemovals finds interfaces wglink wrote that are no longer wanted.
-func (s *Session) planRemovals(p *Plan, scoped []string) {
+// planRemovals finds the interfaces this inventory's state file records
+// that are no longer wanted, and the ones Options.Prune names among those it
+// doesn't record. A config with wglink's marker is not enough: the marker
+// names a network, not an inventory, and another inventory can have set up
+// interfaces on the same node.
+func (s *Session) planRemovals(p *Plan) {
 	for _, nodeName := range keys(p.facts) {
 		if !p.inNodeScope(nodeName) {
 			continue
 		}
 		f := p.facts[nodeName]
-		for _, iface := range keys(f.Managed) {
-			network := f.Managed[iface]
+		kept := func(r *Removal) {
+			if r.KeepsLink = f.OtherLinks[r.Iface]; r.KeepsLink {
+				r.Reason += fmt.Sprintf("; only wglink's files go: the link %s there isn't a WireGuard interface and stays", r.Iface)
+			}
+			p.Removals = append(p.Removals, r)
+		}
+		for _, iface := range keys(p.recorded[nodeName]) {
+			network := p.recorded[nodeName][iface]
 			if !p.inNetScope(network) {
 				continue
 			}
@@ -827,17 +1033,32 @@ func (s *Session) planRemovals(p *Plan, scoped []string) {
 					reason, renamed = "interface renamed to "+n.IfaceName(), true
 				}
 			}
-			keeps := f.OtherLinks[iface]
-			if keeps {
-				reason += fmt.Sprintf("; only wglink's files go: the link %s there isn't a WireGuard interface and stays", iface)
+			kept(&Removal{Node: nodeName, Network: network, Iface: iface, Reason: reason, Renamed: renamed})
+		}
+		for _, iface := range p.others[nodeName] {
+			if slices.Contains(p.opts.Prune, iface) {
+				kept(&Removal{Node: nodeName, Network: f.Managed[iface], Iface: iface, Unrecorded: true,
+					Reason: fmt.Sprintf("has wglink's marker, %s, but isn't in this inventory's state file; removed because of --prune", markerOf(f.Managed[iface]))})
 			}
-			p.Removals = append(p.Removals, &Removal{Node: nodeName, Network: network, Iface: iface, Reason: reason, Renamed: renamed, KeepsLink: keeps})
 		}
 	}
 	sort.SliceStable(p.Removals, func(i, j int) bool {
 		a, b := p.Removals[i], p.Removals[j]
 		return a.Node+a.Iface < b.Node+b.Iface
 	})
+	for _, name := range p.opts.Prune {
+		if !slices.ContainsFunc(p.Removals, func(r *Removal) bool { return r.Unrecorded && r.Iface == name }) {
+			p.warn("--prune %s: on the nodes this plan changes, there is no %s that wglink set up and this inventory's state file doesn't record, so nothing is pruned", name, name)
+		}
+	}
+}
+
+// markerOf says which network a config's marker names, for messages.
+func markerOf(network string) string {
+	if network == "" {
+		return "for a network it doesn't name"
+	}
+	return "for a network named " + network
 }
 
 // checkNodes reports missing tools, missing privileges and other trouble.

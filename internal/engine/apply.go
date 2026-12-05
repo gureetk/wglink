@@ -47,9 +47,14 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 				logf("%s: removed %s", r.Node, r.Iface)
 			}
 		}
-		if r.Renamed {
+		switch {
+		case r.Unrecorded:
+			// Not in the state file, whatever network its marker names:
+			// this inventory's network of that name keeps its record.
+			continue
+		case r.Renamed:
 			s.forgetIface(r.Network, r.Node)
-		} else {
+		default:
 			s.forget(r.Network, r.Node)
 		}
 		if err := s.SaveState(); err != nil {
@@ -126,6 +131,13 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 				sm.Applied = wgconf.Hash(text)
 				continue
 			}
+			// The state file records the member, and the network's
+			// interface name, before the config is written: a write that
+			// fails with the file already in place then leaves a config
+			// the next plan knows as this inventory's (recordedOn).
+			if err := s.SaveState(); err != nil {
+				return err
+			}
 			if err := s.write(ctx, p, np, mp, want, text, logf); err != nil {
 				return err
 			}
@@ -135,7 +147,7 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 			}
 		}
 		for _, name := range sn.MemberNames() {
-			if _, ok := n.Member(name); !ok && !s.stillPresent(p, name, np.Iface) {
+			if _, ok := n.Member(name); !ok && !s.stillPresent(p, name, np.Name) {
 				delete(sn.Members, name)
 			}
 		}
@@ -193,14 +205,20 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 	return nil
 }
 
-// stillPresent reports whether a former member still has the interface,
-// in which case its state stays until a removal runs.
-func (s *Session) stillPresent(p *Plan, nodeName, iface string) bool {
+// stillPresent reports whether a former member of a network still has its
+// interface for it, under whatever name, in which case its state stays
+// until a removal runs: only what the state file records is removed.
+func (s *Session) stillPresent(p *Plan, nodeName, network string) bool {
 	if s.manual(nodeName) {
 		return false
 	}
-	if f := p.facts[nodeName]; f != nil {
-		return f.Managed[iface] != ""
+	if p.facts[nodeName] != nil {
+		for _, recorded := range p.recorded[nodeName] {
+			if recorded == network {
+				return true
+			}
+		}
+		return false
 	}
 	_, inInv := s.Inv.Nodes[nodeName]
 	return inInv

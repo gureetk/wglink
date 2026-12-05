@@ -10,6 +10,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/node"
 	"github.com/gureetk/wglink/internal/nodetest"
+	"github.com/gureetk/wglink/internal/state"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
@@ -161,14 +162,23 @@ func TestOtherLinkUnderIfaceName(t *testing.T) {
 // "iface: tun0" failed at load and left wglink's tun0.conf behind, and once
 // the name was corrected, the "interface renamed" removal deleted the tun0
 // link. write.sh no longer leaves that config, but a node can still have
-// one from an older wglink. The removal now deletes wglink's files and
-// leaves the link, and the plan and apply's log say so.
+// one from an older wglink, with the state file that wglink left: it
+// records the network as tun0 and nas as a member, which is what makes the
+// config this inventory's to remove (CF-07). The removal now deletes
+// wglink's files and leaves the link, and the plan and apply's log say so.
 func TestRenameAwayFromOtherLink(t *testing.T) {
 	l := newLab(t, "pve1", "nas")
 	nas := l.fakes["nas"]
 	nas.SetLink("tun0", "tun")
 	nas.WriteFile("tun0.conf", string(wgconf.Render(wgconf.Interface{Network: "lab", Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.2/24")}, ListenPort: 51820})))
 	nas.WriteFile("tun0.key", "priv00000000000000000000000000000000000009A=\n")
+	st := state.New()
+	sn := st.Net("lab")
+	sn.Iface, sn.Subnet, sn.Port = "tun0", netip.MustParsePrefix("10.99.0.0/24"), 51820
+	sn.Member("nas").IP = netip.MustParseAddr("10.99.0.2")
+	if err := st.Save(l.dir); err != nil {
+		t.Fatal(err)
+	}
 
 	_, p := l.plan(labNet, Options{})
 	if len(p.Problems) > 0 || len(p.Removals) != 1 {
@@ -261,12 +271,16 @@ func TestUsedCountsLinksOutsideTheNetwork(t *testing.T) {
 	if !ours["nas"]["wg-lab"] || !ours["nas"]["wg-home"] || !ours["pve1"]["wg-lab"] || ours["pve1"]["wg-home"] || ours["pi"]["wg-lab"] || !ours["pi"]["wg-home"] {
 		t.Errorf("ownIfaces = %v", ours)
 	}
-	// A config of wglink's still makes an interface wglink's anywhere.
+	// A config with wglink's marker doesn't make an interface this
+	// inventory's (CF-07): wg-old counts too, unless it is named as own.
 	f := &node.Facts{
 		Addrs:   []node.Addr{{Iface: "wg-lab", Prefix: netip.MustParsePrefix("10.99.1.7/24")}, {Iface: "wg-old", Prefix: netip.MustParsePrefix("10.99.9.1/24")}},
 		Managed: map[string]string{"wg-old": "old"},
 	}
-	if uses, _ := used(f, ours["pi"]); len(uses) != 1 || uses[0].What != "address on wg-lab" {
+	if uses, _ := used(f, ours["pi"]); len(uses) != 2 || uses[0].What != "address on wg-lab" || uses[1].What != "address on wg-old" {
 		t.Errorf("used on pi = %v", uses)
+	}
+	if uses, _ := used(f, map[string]bool{"wg-old": true}); len(uses) != 1 || uses[0].What != "address on wg-lab" {
+		t.Errorf("used on pi with wg-old its own = %v", uses)
 	}
 }

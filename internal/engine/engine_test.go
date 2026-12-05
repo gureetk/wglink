@@ -426,7 +426,8 @@ func TestUsedSkipsOwnInterfaces(t *testing.T) {
 		WGPorts:  map[string]uint16{"wg-lab": 51820, "wg0": 51830},
 		Managed:  map[string]string{"wg-old": "old"},
 	}
-	uses, ports := used(f, map[string]bool{"wg-lab": true})
+	own := map[string]bool{"wg-lab": true, "wg-old": true}
+	uses, ports := used(f, own)
 	var got []string
 	for _, u := range uses {
 		got = append(got, u.Prefix.String()+" "+u.What)
@@ -441,7 +442,7 @@ func TestUsedSkipsOwnInterfaces(t *testing.T) {
 	// An interface reporting port 0 holds the port in its config.
 	f.WGPorts["wg-lab"] = 0
 	f.Ifaces = map[string]*node.Iface{"wg-lab": {Up: true, Config: wgconf.Render(wgconf.Interface{Network: "lab", ListenPort: 51820})}}
-	if _, ports := used(f, map[string]bool{"wg-lab": true}); fmt.Sprint(ports) != "[53 51830]" {
+	if _, ports := used(f, own); fmt.Sprint(ports) != "[53 51830]" {
 		t.Errorf("ports with wg reporting 0 = %v", ports)
 	}
 }

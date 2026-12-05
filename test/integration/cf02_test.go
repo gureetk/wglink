@@ -166,22 +166,37 @@ func TestOtherLinkName(t *testing.T) {
 	}
 
 	// What a wglink from before this check left on alpha after such an
-	// apply failed: its config and key for the name. The name is then
-	// corrected.
+	// apply failed: its config and key for the name, and a state file with
+	// the public key of the key it made last, here for eth0. The name is
+	// then corrected.
+	//
+	// Only what the state file records is removed (CF-07). eth0.conf is
+	// found by that key, since the state file has no interface name yet;
+	// tun0.conf, from the attempt before, is listed, and --prune removes
+	// it. Either way the link stays.
 	t.Run("name corrected", func(t *testing.T) {
 		for _, link := range []string{"tun0", "eth0"} {
 			l.writeFile(filepath.Join(alpha.wgDir, link+".conf"), wgconf.Marker("lab")+"\n[Interface]\nPrivateKey = "+strings.TrimSpace(l.run("wg", "genkey"))+"\nAddress = 10.99.0.1/24\nListenPort = 51820\n")
 			l.writeFile(filepath.Join(alpha.wgDir, link+".key"), l.run("wg", "genkey"))
 		}
+		pub := strings.TrimSpace(l.run("sh", "-c", `wg pubkey < "$1"`, "sh", filepath.Join(alpha.wgDir, "eth0.key")))
+		l.writeFile(filepath.Join(l.dir, "wglink.state.json"), `{"version": 1, "networks": {"lab": {"members": {"alpha": {"pubkey": "`+pub+`"}}}}}`+"\n")
 		l.wglink("net", "set", "lab", "--iface", "auto")
 		out := l.wglink("plan")
-		for _, link := range []string{"tun0", "eth0"} {
-			want := "alpha " + link + "   interface renamed to wg-lab; only wglink's files go: the link " + link + " there isn't a WireGuard interface and stays"
-			if !strings.Contains(out, want) {
-				t.Errorf("plan doesn't say %q:\n%s", want, out)
-			}
+		kept := func(link string) string {
+			return "; only wglink's files go: the link " + link + " there isn't a WireGuard interface and stays"
 		}
-		out = l.wglink("apply", "--yes")
+		if want := "- alpha eth0   interface renamed to wg-lab" + kept("eth0"); !strings.Contains(out, want) {
+			t.Errorf("plan doesn't say %q:\n%s", want, out)
+		}
+		if want := `alpha: tun0 there has wglink's marker, for a network named lab, but this inventory's state file doesn't record it`; !strings.Contains(out, want) || strings.Contains(out, "- alpha tun0") {
+			t.Errorf("plan doesn't list tun0 with %q, or removes it:\n%s", want, out)
+		}
+		out = l.wglink("plan", "--prune", "tun0")
+		if want := "- alpha tun0   has wglink's marker, for a network named lab, but isn't in this inventory's state file; removed because of --prune" + kept("tun0"); !strings.Contains(out, want) {
+			t.Errorf("plan --prune tun0 doesn't say %q:\n%s", want, out)
+		}
+		out = l.wglink("apply", "--yes", "--prune", "tun0")
 		intact(t, "after the apply that removes the old names")
 		for _, link := range []string{"tun0", "eth0"} {
 			if !strings.Contains(out, "alpha: removed wglink's files for "+link+"; the link "+link+" isn't a WireGuard interface, so it stays as it is") {
