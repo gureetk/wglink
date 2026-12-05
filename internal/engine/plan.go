@@ -751,17 +751,14 @@ func used(f *node.Facts, own map[string]bool) ([]ipam.Use, []uint16) {
 	if !f.WGPortsKnown {
 		return out, nil
 	}
+	// Where wg reports port 0, as wireguard-go does on a host without
+	// IPv6, the probe has put the port of the interface's config in its
+	// place (wg_ports in probe.sh), for every interface on the node.
 	ownPorts := map[uint16]bool{}
 	for iface, port := range f.WGPorts {
-		if !skip(iface) {
-			continue
+		if skip(iface) {
+			ownPorts[port] = true
 		}
-		// wireguard-go on a host without IPv6 reports port 0; its config
-		// knows, whoever wrote it.
-		if i := f.Ifaces[iface]; port == 0 && i != nil {
-			port = i.ConfPort
-		}
-		ownPorts[port] = true
 	}
 	var ports []uint16
 	for _, port := range f.UDPPorts {

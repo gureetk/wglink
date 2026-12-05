@@ -75,7 +75,10 @@ Notable changes to wglink. The format follows
   ask for `--adopt`. A config's listen port is sent as a number, also from
   a line wglink hides, so that where `wg` reports port 0 (`wireguard-go` on
   a host without IPv6) `plan` still knows the interface's own port and
-  doesn't call it taken.
+  doesn't call it taken. This holds for every WireGuard interface on the
+  node, also one of a network that `--net` leaves out of the run: before,
+  `plan --net lab` on such a host warned that another network's port was
+  already in use on a node the two share, and to pin a different one.
   Preshared key hashes are named only by a peer name in the form wglink
   writes. Every node script now runs in the C locale. Hashes of configs
   wglink wrote, and of exports, are unchanged, so nothing reads as edited

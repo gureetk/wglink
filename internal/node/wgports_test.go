@@ -1,7 +1,11 @@
 package node
 
 import (
+	"maps"
+	"strings"
 	"testing"
+
+	"github.com/gureetk/wglink/internal/nodetest"
 )
 
 // Candidate B of the Ubuntu 26.04 notes: probe.sh ran
@@ -68,5 +72,38 @@ func TestParseProbeWGPorts(t *testing.T) {
 		if f.WGPortsKnown != c.known || len(f.WGPorts) != c.ports {
 			t.Errorf("%s: WGPortsKnown = %v, WGPorts = %v", c.name, f.WGPortsKnown, f.WGPorts)
 		}
+	}
+}
+
+// TestProbeTakesThePortFromTheConfigWhereWgSaysZero (owner note D of the
+// Stage 3 sign-off): wireguard-go on a host without IPv6 reports listen
+// port 0. The probe then reports the port the interface's config names, as
+// a number only, for every interface wg lists, also those it wasn't asked
+// about: the plan needs each of its own interfaces' ports, also of
+// networks an "apply --net" leaves out. An interface without a config, or
+// whose config names no port, stays at 0.
+func TestProbeTakesThePortFromTheConfigWhereWgSaysZero(t *testing.T) {
+	tok := token("text on a port line")
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t, shell, "none")
+			e.WriteFile("wg-lab.conf", string(rendered(false)))
+			e.WriteFile("wg-web.conf", "# Managed by wglink (network web).\n[Interface]\nListenPort=51821 # "+tok+"\n")
+			e.WriteFile("wg0.conf", "[Interface]\nListenPort = 51822\n")
+			e.WriteFile("wg-noport.conf", "[Interface]\nAddress = 10.0.0.1/24\n")
+			e.WriteStub("listen", "wg-lab\t0\nwg-web\t0\nwg0\t0\nwg-noport\t0\nwg-noconf\t0\nwg-real\t51830\n")
+			out := runScript(t, e.Fake, "probe", map[string]string{"WG_IFACES": "wg-lab"})
+			if strings.Contains(string(out), tok) {
+				t.Errorf("the probe sent text of the line:\n%s", out)
+			}
+			f, err := parseProbe(out)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			want := map[string]uint16{"wg-lab": 51820, "wg-web": 51821, "wg0": 51822, "wg-noport": 0, "wg-noconf": 0, "wg-real": 51830}
+			if !f.WGPortsKnown || !maps.Equal(f.WGPorts, want) {
+				t.Errorf("WGPorts = %v, want %v", f.WGPorts, want)
+			}
+		})
 	}
 }

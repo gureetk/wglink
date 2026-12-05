@@ -36,7 +36,7 @@ main() {
 	# wglink's own port would look like someone else's.
 	if have wg && ports=$(wg show all listen-port 2>/dev/null); then
 		out "@section wgports"
-		if [ -n "$ports" ]; then out "$ports" | raw; fi
+		if [ -n "$ports" ]; then out "$ports" | wg_ports | raw; fi
 	fi
 	for f in "$WG_DIR"/*.conf; do
 		if [ -f "$f" ] && is_managed "$f"; then
@@ -127,6 +127,22 @@ probe_iface() {
 			done
 		fi
 	fi
+}
+
+# wg_ports passes on "wg show all listen-port", with the port of an
+# interface that wg reports as 0 taken from its config in WG_DIR, if it
+# has one that names a port: wireguard-go on a host without IPv6 reports
+# 0, and the plan needs the port of each of its own interfaces, also of
+# those of networks it doesn't ask about here (WG_IFACES), to tell their
+# ports from what else is in use on this node. Interface names have no
+# spaces, tabs or slashes.
+wg_ports() {
+	while read -r name port; do
+		if [ "$port" = 0 ] && [ -f "$WG_DIR/$name.conf" ] && conf=$(conf_port "$WG_DIR/$name.conf") && [ -n "$conf" ]; then
+			port=$conf
+		fi
+		printf '%s\t%s\n' "$name" "$port"
+	done
 }
 
 # key_hash prints a key's SHA-256, which reveals nothing about the key.

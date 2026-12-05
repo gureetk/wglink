@@ -115,3 +115,36 @@ func TestPortsWithoutWg(t *testing.T) {
 		t.Errorf("plan without wg on pve1:\n%s", render(p))
 	}
 }
+
+// TestAnotherNetworksPortWhenWgSaysZero (owner note D of the Stage 3
+// sign-off): wireguard-go on a host without IPv6 reports listen port 0.
+// For an interface the probe is asked about, the plan takes the port from
+// its config; for one of another network of this inventory, which an
+// "apply --net" leaves out, it had nothing, and the interface's own
+// socket made its network's port "already in use" on the node, with the
+// advice to pin a different one. The probe now reports each WireGuard
+// interface's port from its config where wg says 0.
+func TestAnotherNetworksPortWhenWgSaysZero(t *testing.T) {
+	lab, web := udpSocket(t), udpSocket(t)
+	yaml := fmt.Sprintf(base+"  lab: {port: %d, members: [pve1, nas]}\n  web: {port: %d, members: [pve1, nas]}\n", lab, web)
+	l := newLab(t, "pve1", "nas")
+	// The sockets stand for the interfaces' own, which wg reports.
+	for _, f := range l.fakes {
+		f.WriteStub("listen", fmt.Sprintf("wg-lab\t%d\nwg-web\t%d\n", lab, web))
+	}
+	l.apply(yaml, Options{})
+	for _, f := range l.fakes {
+		f.WriteStub("listen", "wg-lab\t0\nwg-web\t0\n")
+	}
+	for _, opts := range []Options{{}, {Networks: []string{"lab"}}, {Networks: []string{"web"}}, {Nodes: []string{"nas"}}} {
+		_, p := l.plan(yaml, opts)
+		for _, msg := range slices.Concat(p.Problems, p.Warnings) {
+			if strings.Contains(msg, "already in use") {
+				t.Errorf("plan %+v: %s", opts, msg)
+			}
+		}
+		if !p.Empty() {
+			t.Errorf("plan %+v:\n%s", opts, render(p))
+		}
+	}
+}
