@@ -1,6 +1,7 @@
 package node
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -87,6 +88,34 @@ func TestParsedTextIsSanitised(t *testing.T) {
 				got = append(got, p.Iface)
 			}
 			mustBeInert(t, "status", got, 3)
+		})
+	}
+}
+
+// TestDiscoveredTextIsSanitised (CF-11): what Proxmox reports about its
+// guests, names, states and the reason a guest's addresses are unknown,
+// has been through sanitize.Line when Discover returns it.
+func TestDiscoveredTextIsSanitised(t *testing.T) {
+	for _, h := range nodetest.Hostile {
+		t.Run(h.Name, func(t *testing.T) {
+			e := setup(t, nodetest.Shell(t), "none")
+			text, _ := json.Marshal("MARK " + h.Text)
+			e.WriteStub("pvesh_cluster_status", `[{"type":"node","name":"pve1","local":1}]`)
+			e.WriteStub("pvesh_cluster_resources", `[
+				{"type":"lxc","vmid":101,"name":`+string(text)+`,"node":"pve1","status":"running"},
+				{"type":"lxc","vmid":102,"name":"old","node":"pve1","status":`+string(text)+`},
+				{"type":"qemu","vmid":201,"name":"win","node":"pve1","status":"running"}]`)
+			e.WriteStub("pvesh_nodes_pve1_lxc_101_interfaces", `[{"name":"eth0","inet":"192.168.1.101/24"}]`)
+			// discover.sh sends the first line of what pvesh says.
+			e.WriteStub("pvesh_nodes_pve1_qemu_201_agent_network-get-interfaces.err", "MARK "+h.Text+"\n")
+			_, guests, err := e.n.Discover(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(guests) != 3 {
+				t.Fatalf("guests = %+v", guests)
+			}
+			mustBeInert(t, "discover", []string{guests[0].Name, guests[1].Status, guests[2].Err}, 3)
 		})
 	}
 }
