@@ -15,16 +15,24 @@ import (
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
-// Rebuilt is what Rebuild recovered for one network.
+// Rebuilt is what rebuild found for one network, and what it records.
 type Rebuilt struct {
 	Name    string
 	Iface   string
-	Subnet  netip.Prefix // zero if no member had the network's config
+	Subnet  netip.Prefix // zero if there is nothing to record for the network
 	Subnet6 netip.Prefix // zero without IPv6
 	Port    uint16
-	Members []RebuiltMember
-	Notes   []string // disagreements between members' configs
-	// Problems are public keys rebuild couldn't trust, and so left out.
+	// Read is the number of members whose own config rebuild read.
+	Read int
+	// Kept says the network's record stays as the state file has it, if
+	// it has one: rebuild read no member's config, or couldn't tell the
+	// network's subnet or port from the configs it read.
+	Kept bool
+	// Unreachable are the members whose nodes couldn't be reached.
+	Unreachable []string
+	Members     []RebuiltMember
+	Notes       []string // disagreements between members' configs, and with the state file
+	// Problems are what rebuild couldn't trust, and so left out.
 	Problems []string
 }
 
@@ -32,19 +40,39 @@ type Rebuilt struct {
 type RebuiltMember struct {
 	Node string
 	Addr netip.Addr // zero if not found
-	From string     // "its config", "its peers' configs, ...", or why it wasn't found
+	// From is "its config", "the state file (...)", "its peers' configs,
+	// ..." or "NAME's config alone, ...", or why it wasn't found.
+	From string
 	// KeyFromPeers: its public key came from its peers' configs, which all
 	// agree on it, as wglink couldn't read the member's own.
 	KeyFromPeers bool
 }
 
-// Rebuild puts the state file back together from the configs on the nodes,
-// for when it was lost or went out of date. A member wglink can't read
-// directly, such as a manual or unreachable one, is taken from its peers'
-// configs. Its public key is taken from them only if every peer that names
-// it gives the same valid key, and no other member has it; a manual node's
-// key comes from wglink.yaml. Manual nodes are assumed to have their
-// current config.
+// Rebuild puts the state file back together from the configs on the
+// nodes, for when it was lost or went out of date.
+//
+// Rebuild goes member by member, and takes for each the best it has:
+//
+//   - The member's own config, where wglink can read it: its address, its
+//     public key and the hash of the config.
+//   - Else what the state file records for the member, unchanged. That a
+//     node can't be reached, or has no config just now, says nothing
+//     against the record, and the record is this inventory's own, which
+//     nothing a node says about another node outweighs.
+//   - Else, for a member the state file doesn't know, what its peers'
+//     configs say about it. Its address and its public key each count
+//     only if every peer that gives one gives the same, and the key only
+//     if it is valid and no other member has it. A manual node's key
+//     comes from wglink.yaml.
+//
+// The network's subnet and port come from the members' configs. If those
+// disagree, the state file's value decides if one of them has it, then the
+// value wglink.yaml pins, then the value most configs have. If none of
+// these settles it, or no member's config could be read, the network's
+// record stays exactly as the state file has it.
+//
+// Members that are in the state file's record of a network and no longer
+// in wglink.yaml keep their record: apply removes them by it.
 //
 // It reads the nodes first, then takes the inventory's lock and checks
 // that wglink.yaml and the state file are still the ones it started from
@@ -95,25 +123,22 @@ func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, e
 	defer unlock()
 	for _, name := range names {
 		n := s.Inv.Networks[name]
-		r, sn := s.rebuildNetwork(n, facts, errs)
+		r, sn, man := s.rebuildNetwork(n, facts, errs)
 		out = append(out, r)
 		if sn == nil {
-			delete(s.State.Networks, name)
 			continue
 		}
 		s.State.Networks[name] = sn
-		for _, m := range n.Members {
-			if s.manual(m.Name) && sn.Members[m.Name] != nil && s.Inv.Nodes[m.Name].Manual.PubKey != "" {
-				manual = append(manual, [2]string{name, m.Name})
-			}
+		for _, m := range man {
+			manual = append(manual, [2]string{name, m})
 		}
 	}
 	// SaveState never saves a file Load would refuse.
 	if err := s.SaveState(); err != nil {
 		return nil, err
 	}
-	// Record each manual node's config as given, with the preshared keys its
-	// peers have, so plan doesn't ask for exports.
+	// Record each new manual node's config as given, with the preshared
+	// keys its peers have, so plan doesn't ask for exports.
 	for _, nm := range manual {
 		e, _, err := s.planExport(ctx, nm[0], nm[1], false)
 		if err == nil {
@@ -126,14 +151,32 @@ func (s *Session) Rebuild(ctx context.Context, networks []string) ([]*Rebuilt, e
 	return out, nil
 }
 
-// rebuildNetwork reads one network's state out of its members' configs.
-func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts, errs map[string]error) (*Rebuilt, *state.Network) {
+// ownConfig is a member's own config, as rebuild read it from its node.
+type ownConfig struct {
+	c           wgconf.Interface
+	addr, addr6 netip.Prefix // its first IPv4 address, and IPv6 if any
+	iface       *node.Iface
+}
+
+// rebuildNetwork works out one network's record. It returns nil for the
+// record if the network keeps what the state file has for it, and the
+// manual members it recorded anew.
+func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts, errs map[string]error) (*Rebuilt, *state.Network, []string) {
 	iface := n.IfaceName()
 	r := &Rebuilt{Name: n.Name, Iface: iface}
-	sn := &state.Network{Iface: iface, Members: map[string]*state.Member{}}
+	old := s.State.Networks[n.Name]
+	if old == nil {
+		old = &state.Network{}
+	}
+
+	// The members' own configs.
+	own := map[string]*ownConfig{}
 	configs := map[string]wgconf.Interface{}
 	unusable := map[string]bool{} // members whose config rebuild couldn't use
 	for _, m := range n.Members {
+		if errs[m.Name] != nil {
+			r.Unreachable = append(r.Unreachable, m.Name)
+		}
 		f := facts[m.Name]
 		if f == nil || f.Managed[iface] != n.Name || f.Ifaces[iface] == nil {
 			continue
@@ -150,56 +193,195 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 			unusable[m.Name] = true
 			continue
 		}
-		subnet, port := addr.Masked(), c.ListenPort
-		if err := state.CheckSubnet(subnet); err != nil {
+		if err := state.CheckSubnet(addr.Masked()); err != nil {
 			r.Problems = append(r.Problems, fmt.Sprintf("%s's %s config has Address %s, which wglink can't use (subnet %v), so rebuild didn't use the config", m.Name, iface, addr, err))
 			unusable[m.Name] = true
 			continue
 		}
-		configs[m.Name] = c
 		if addr6.IsValid() {
-			switch err := state.CheckSubnet6(addr6.Masked()); {
-			case err != nil:
+			if err := state.CheckSubnet6(addr6.Masked()); err != nil {
 				r.Problems = append(r.Problems, fmt.Sprintf("%s's %s config has Address %s, which wglink can't use (IPv6 subnet %v), so rebuild recorded no IPv6 subnet from it", m.Name, iface, addr6, err))
-			case !sn.Subnet6.IsValid():
-				sn.Subnet6 = addr6.Masked()
+				addr6 = netip.Prefix{}
 			}
 		}
+		own[m.Name] = &ownConfig{c: c, addr: addr, addr6: addr6, iface: f.Ifaces[iface]}
+		configs[m.Name] = c
+	}
+	r.Read = len(own)
+	// why says why a member's own config wasn't read.
+	why := func(name string) string {
 		switch {
-		case !sn.Subnet.IsValid():
-			sn.Subnet, sn.Port = subnet, port
-		case subnet != sn.Subnet || port != sn.Port:
-			r.Notes = append(r.Notes, fmt.Sprintf("%s has %s udp/%d, unlike the others; plan will change it", m.Name, subnet, port))
+		case s.manual(name):
+			return "manual node"
+		case errs[name] != nil:
+			return "unreachable"
+		case unusable[name]:
+			return "its config isn't usable"
 		}
-		// An address that can't be a member's in the network's subnet
-		// isn't recorded, and plan gives the member another.
-		ip := addr.Addr()
-		if err := state.CheckAddr(sn.Subnet, ip); err != nil {
-			if subnet == sn.Subnet {
-				r.Notes = append(r.Notes, fmt.Sprintf("%s's address %v; plan will give it another", m.Name, err))
+		return "it has no " + iface
+	}
+	// keep leaves the network's record as the state file has it.
+	keep := func() (*Rebuilt, *state.Network, []string) {
+		r.Kept = true
+		r.Subnet, r.Subnet6, r.Port = old.Subnet, old.Subnet6, old.Port
+		for _, m := range n.Members {
+			rm := RebuiltMember{Node: m.Name, From: "not found (" + why(m.Name) + ")"}
+			if rec := old.Members[m.Name]; rec != nil {
+				rm.Addr, rm.From = rec.IP, "the state file ("+why(m.Name)+")"
 			}
-			ip = netip.Addr{}
+			r.Members = append(r.Members, rm)
 		}
-		i := f.Ifaces[iface]
-		if len(i.BadKeys) > 0 {
-			r.Problems = append(r.Problems, fmt.Sprintf("%s sent a public key for %s that isn't a valid WireGuard key (from its %s), so none was recorded for it; check %s on %s", m.Name, iface, andList(i.BadKeys), iface, m.Name))
+		// But for an interface name wglink passes to no tool, which an
+		// older version could record. Plan can neither look for that
+		// interface nor remove it, and stops for as long as the state
+		// file names it: the way on is to remove it by hand and rebuild.
+		if was := stateIface(n.Name, old.Iface); s.State.Networks[n.Name] != nil && was != iface && !node.Removable(was) {
+			renamed := *old
+			renamed.Iface = iface
+			r.Notes = append(r.Notes, fmt.Sprintf("the state file has the interface name %s for the network, which wglink passes to no tool, so it can't look for that interface or remove it; rebuild recorded %s, the name wglink.yaml gives. A member that still has %s keeps it until you take it down and delete its files there by hand",
+				was, iface, was))
+			return r, &renamed, nil
 		}
-		sn.Members[m.Name] = &state.Member{IP: ip, PubKey: i.PubKey, Applied: wgconf.Hash(i.Config)}
+		return r, nil, nil
 	}
-	if len(configs) == 0 {
-		return r, nil
+	if len(own) == 0 {
+		return keep()
 	}
-	r.Subnet, r.Subnet6, r.Port = sn.Subnet, sn.Subnet6, sn.Port
 
-	// Members without a config of their own are taken from their peers'.
+	// The network's subnet and port. One config that was edited, or that
+	// is another network's, must not decide them for the others.
+	subnets, subnets6, ports := map[netip.Prefix][]string{}, map[netip.Prefix][]string{}, map[uint16][]string{}
+	for _, m := range n.Members {
+		o := own[m.Name]
+		if o == nil {
+			continue
+		}
+		subnets[o.addr.Masked()] = append(subnets[o.addr.Masked()], m.Name)
+		ports[o.c.ListenPort] = append(ports[o.c.ListenPort], m.Name)
+		if o.addr6.IsValid() {
+			subnets6[o.addr6.Masked()] = append(subnets6[o.addr6.Masked()], m.Name)
+		}
+	}
+	pin := "pin the right one in wglink.yaml (\"wglink net set " + n.Name + " %s\") and run \"wglink state rebuild\" again"
+	subnet, ok := settle(subnets, old.Subnet, n.Subnet.Prefix)
+	if !ok {
+		r.Problems = append(r.Problems, fmt.Sprintf("the members' configs disagree about the subnet (%s), and neither the state file nor wglink.yaml says which is the network's, so rebuild left the network's record as it was; %s",
+			votes(subnets), fmt.Sprintf(pin, "--subnet SUBNET")))
+		return keep()
+	}
+	port, ok := settle(ports, old.Port, uint16(n.Port))
+	if !ok {
+		r.Problems = append(r.Problems, fmt.Sprintf("the members' configs disagree about the port (%s), and neither the state file nor wglink.yaml says which is the network's, so rebuild left the network's record as it was; %s",
+			votes(ports), fmt.Sprintf(pin, "--port PORT")))
+		return keep()
+	}
+	var subnet6 netip.Prefix
+	if len(subnets6) > 0 {
+		if subnet6, ok = settle(subnets6, old.Subnet6, n.IPv6.Subnet); !ok {
+			subnet6 = old.Subnet6
+			what := "none"
+			if subnet6.IsValid() {
+				what = "the state file's " + subnet6.String()
+			}
+			r.Notes = append(r.Notes, fmt.Sprintf("the members' configs disagree about the IPv6 subnet (%s); rebuild recorded %s, and plan will change the members that differ", votes(subnets6), what))
+		}
+	}
+	sn := &state.Network{Iface: iface, Subnet: subnet, Subnet6: subnet6, Port: port, Members: map[string]*state.Member{}}
+	r.Subnet, r.Subnet6, r.Port = subnet, subnet6, port
+	// Former members: apply removes their interfaces by this record.
+	for name, rec := range old.Members {
+		if _, in := n.Member(name); !in {
+			sn.Members[name] = rec
+		}
+	}
+
+	// What the configs that were read say about each other member.
 	views := map[string]*peerView{}
 	for _, m := range n.Members {
-		if sn.Members[m.Name] == nil {
-			views[m.Name] = peersView(m.Name, configs, sn.Subnet)
+		views[m.Name] = peersView(m.Name, configs, subnet)
+	}
+	// inSubnet returns the first of addrs that a member of the network
+	// can have.
+	inSubnet := func(addrs ...netip.Addr) netip.Addr {
+		for _, a := range addrs {
+			if a.IsValid() && state.CheckAddr(subnet, a) == nil {
+				return a
+			}
+		}
+		return netip.Addr{}
+	}
+	agreedAddr := func(name string) netip.Addr {
+		if pv := views[name]; pv != nil {
+			return pv.addr
+		}
+		return netip.Addr{}
+	}
+
+	// Members whose own config was read.
+	for _, m := range n.Members {
+		o := own[m.Name]
+		if o == nil {
+			continue
+		}
+		if o.addr.Masked() != subnet || o.c.ListenPort != port {
+			r.Notes = append(r.Notes, fmt.Sprintf("%s has %s udp/%d, unlike the network's %s udp/%d; plan will change it. If that config is another inventory's network of the same name, give this one another interface name first (\"wglink net set %s --iface NAME\")",
+				m.Name, o.addr.Masked(), o.c.ListenPort, subnet, port, n.Name))
+		}
+		// An address that can't be a member's in the network's subnet
+		// isn't recorded. The member keeps the one the state file has for
+		// it, or the one its peers agree on; failing those, plan gives it
+		// another.
+		ip := o.addr.Addr()
+		if err := state.CheckAddr(subnet, ip); err != nil {
+			var recorded netip.Addr
+			if rec := old.Members[m.Name]; rec != nil {
+				recorded = rec.IP
+			}
+			ip = inSubnet(recorded, agreedAddr(m.Name))
+			switch {
+			case ip.IsValid():
+				r.Notes = append(r.Notes, fmt.Sprintf("%s's address %v; rebuild recorded %s for it, from %s", m.Name, err, ip,
+					map[bool]string{true: "the state file", false: "its peers' configs"}[ip == recorded]))
+			case o.addr.Masked() == subnet:
+				r.Notes = append(r.Notes, fmt.Sprintf("%s's address %v; plan will give it another", m.Name, err))
+			}
+		}
+		if len(o.iface.BadKeys) > 0 {
+			r.Problems = append(r.Problems, fmt.Sprintf("%s sent a public key for %s that isn't a valid WireGuard key (from its %s), so none was recorded for it; check %s on %s", m.Name, iface, andList(o.iface.BadKeys), iface, m.Name))
+		}
+		sn.Members[m.Name] = &state.Member{IP: ip, PubKey: o.iface.PubKey, Applied: wgconf.Hash(o.iface.Config)}
+	}
+
+	// Members whose own config wasn't read, and that the state file
+	// records: the record stays.
+	kept := map[string]bool{}
+	for _, m := range n.Members {
+		rec := old.Members[m.Name]
+		if own[m.Name] != nil || rec == nil {
+			continue
+		}
+		kept[m.Name] = true
+		copied := *rec
+		sn.Members[m.Name] = &copied
+		pv := views[m.Name]
+		if rec.IP.IsValid() && state.CheckAddr(subnet, rec.IP) != nil {
+			copied.IP = inSubnet(agreedAddr(m.Name))
+			to := "plan will give it another"
+			if copied.IP.IsValid() {
+				to = fmt.Sprintf("rebuild recorded %s for it, from its peers' configs", copied.IP)
+			}
+			r.Notes = append(r.Notes, fmt.Sprintf("%s: the state file has %s for it, which isn't an address in %s; %s", m.Name, rec.IP, subnet, to))
+		} else if pv != nil && !s.manual(m.Name) && rec.IP.IsValid() && pv.addr.IsValid() && pv.addr != rec.IP {
+			r.Notes = append(r.Notes, fmt.Sprintf("%s: the state file has %s for it, its peers' configs have %s; rebuild kept the state file's. %s", m.Name, rec.IP, pv.addr, staleHint))
+		}
+		if pv != nil && !s.manual(m.Name) && rec.PubKey != "" && pv.agreed != "" && pv.agreed != rec.PubKey {
+			r.Notes = append(r.Notes, fmt.Sprintf("%s: the state file has the key %s for it, its peers' configs have %s; rebuild kept the state file's. %s", m.Name, shortKey(rec.PubKey), shortKey(pv.agreed), staleHint))
 		}
 	}
+
 	// A key two members have can't be both's. One that peers give for a
 	// member is dropped; two members' own are left for plan to refuse.
+	fromPeers := func(name string) bool { return sn.Members[name] == nil && !s.manual(name) }
 	owners := map[string][]string{}
 	for _, m := range n.Members {
 		key := ""
@@ -222,7 +404,7 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 		}
 		var dropped []string
 		for _, name := range names {
-			if pv := views[name]; pv != nil && pv.agreed != "" && !s.manual(name) {
+			if pv := views[name]; pv != nil && pv.agreed != "" && fromPeers(name) {
 				pv.agreed, pv.shared = "", true
 				dropped = append(dropped, name)
 			}
@@ -236,38 +418,42 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 		r.Problems = append(r.Problems, msg)
 	}
 
+	var manual []string
 	for _, m := range n.Members {
 		rm := RebuiltMember{Node: m.Name}
-		why := "it has no " + iface
-		switch {
-		case s.manual(m.Name):
-			why = "manual node"
-		case errs[m.Name] != nil:
-			why = "unreachable"
-		case unusable[m.Name]:
-			why = "its config isn't usable"
-		}
 		pv := views[m.Name]
 		switch {
-		case sn.Members[m.Name] != nil:
+		case own[m.Name] != nil:
 			rm.Addr, rm.From = sn.Members[m.Name].IP, "its config"
+		case kept[m.Name]:
+			rm.Addr, rm.From = sn.Members[m.Name].IP, "the state file ("+why(m.Name)+")"
 		case pv == nil:
-			rm.From = "not found (" + why + ")"
+			rm.From = "not found (" + why(m.Name) + ")"
+		case !pv.addr.IsValid():
+			rm.From = "not found (" + why(m.Name) + ")"
+			r.Problems = append(r.Problems, fmt.Sprintf("%s: its peers' configs disagree about its address (%s), so rebuild recorded nothing for it; plan will give it an address, which may not be the one it has",
+				m.Name, votesWith(pv.addrs, "gives", "give")))
 		default:
 			sm := &state.Member{IP: pv.addr}
 			sn.Members[m.Name] = sm
 			rm.Addr = pv.addr
+			// Agreement of one is no agreement: say whose word it is.
+			whose := "its peers' configs"
+			if len(pv.named) == 1 {
+				whose = pv.named[0] + "'s config alone"
+			}
 			switch {
 			case s.manual(m.Name) && s.Inv.Nodes[m.Name].Manual.PubKey != "":
 				sm.PubKey = s.Inv.Nodes[m.Name].Manual.PubKey
-				rm.From = "its peers' configs, key from wglink.yaml (" + why + ")"
+				rm.From = whose + ", key from wglink.yaml (" + why(m.Name) + ")"
+				manual = append(manual, m.Name)
 			case s.manual(m.Name):
-				rm.From = "its peers' configs, no key (" + why + ")"
+				rm.From = whose + ", no key (" + why(m.Name) + ")"
 			case pv.agreed != "":
 				sm.PubKey, rm.KeyFromPeers = pv.agreed, true
-				rm.From = "its peers' configs, key too (" + why + ")"
+				rm.From = whose + ", key too (" + why(m.Name) + ")"
 			default:
-				rm.From = "its peers' configs, no key (" + why + ")"
+				rm.From = whose + ", no key (" + why(m.Name) + ")"
 				if !pv.shared {
 					r.Problems = append(r.Problems, fmt.Sprintf("%s: %s, so rebuild recorded no key for it; until %s is applied again, plan leaves it out of its peers' configs",
 						m.Name, pv.disagreement(), m.Name))
@@ -276,7 +462,66 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 		}
 		r.Members = append(r.Members, rm)
 	}
-	return r, sn
+	return r, sn, manual
+}
+
+// staleHint is what to do when the state file and the nodes disagree about
+// a member rebuild couldn't read, and the nodes are right.
+const staleHint = "If the state file is the one that is out of date, move it aside and run \"wglink state rebuild\" again"
+
+// settle picks a network's value (its subnet or its port) from the ones
+// its members' configs have, given as the members by value. If they all
+// have the same, that is it. If not, the value the state file records
+// decides, if some config has it; then the value wglink.yaml pins, if some
+// config has it; then the value more configs have than any other. It
+// reports false if none of these settles it.
+func settle[T comparable](members map[T][]string, recorded, pinned T) (T, bool) {
+	var zero T
+	if len(members) == 1 {
+		for v := range members {
+			return v, true
+		}
+	}
+	for _, v := range []T{recorded, pinned} {
+		if v != zero && len(members[v]) > 0 {
+			return v, true
+		}
+	}
+	best, most, tied := zero, 0, false
+	for v, names := range members {
+		switch {
+		case len(names) > most:
+			best, most, tied = v, len(names), false
+		case len(names) == most:
+			tied = true
+		}
+	}
+	return best, most > 0 && !tied
+}
+
+// votes lists which members have which value, in member name order:
+// "nas has 10.9.0.0/24, pve1 and pi have 10.99.0.0/24".
+func votes[T comparable](members map[T][]string) string {
+	return votesWith(members, "has", "have")
+}
+
+func votesWith[T comparable](members map[T][]string, one, many string) string {
+	type vote struct {
+		v     T
+		names []string
+	}
+	var all []vote
+	for v, names := range members {
+		names = slices.Clone(names)
+		sort.Strings(names)
+		all = append(all, vote{v, names})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].names[0] < all[j].names[0] })
+	parts := make([]string, len(all))
+	for i, v := range all {
+		parts[i] = fmt.Sprintf("%s %s %v", andList(v.names), plural(len(v.names), one, many), v.v)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // byFamily returns the first IPv4 and the first IPv6 address of a config's
@@ -296,21 +541,31 @@ func byFamily(addrs []netip.Prefix) (v4, v6 netip.Prefix) {
 
 // peerView is what a member's peers' configs say about it.
 type peerView struct {
-	addr   netip.Addr
-	agreed string              // the key every peer that names it gives, if valid
-	keys   map[string][]string // the peers that name it, by the key each gives
-	shared bool                // the agreed key is another member's too
+	named  []string                // the peers that name it, in name order
+	addr   netip.Addr              // the address every peer that gives it one gives; zero if they differ
+	addrs  map[netip.Addr][]string // the peers that give it an address, by address
+	agreed string                  // the key every peer that names it gives, if valid
+	keys   map[string][]string     // the peers that name it, by the key each gives
+	shared bool                    // the agreed key is another member's too
 }
 
 // peersView finds a member in its peers' configs by the name wglink writes
-// above each peer. Its address is the first one found, in peer name order.
-// Its key counts only if every peer that names it gives the same valid key.
+// above each peer. Its address counts only if every peer that gives it one
+// in the subnet gives the same one, and its key only if every peer that
+// names it gives the same valid key: one peer can't decide either against
+// the others. It returns nil if no peer gives the member an address.
 func peersView(name string, configs map[string]wgconf.Interface, subnet netip.Prefix) *peerView {
-	pv := &peerView{keys: map[string][]string{}}
+	pv := &peerView{keys: map[string][]string{}, addrs: map[netip.Addr][]string{}}
 	for _, owner := range keys(configs) {
+		if owner == name {
+			continue
+		}
 		for _, p := range configs[owner].Peers {
 			if p.Name != name {
 				continue
+			}
+			if !slices.Contains(pv.named, owner) {
+				pv.named = append(pv.named, owner)
 			}
 			key := p.PublicKey
 			if !wgconf.ValidKey(key) {
@@ -320,14 +575,19 @@ func peersView(name string, configs map[string]wgconf.Interface, subnet netip.Pr
 				pv.keys[key] = append(pv.keys[key], owner)
 			}
 			for _, a := range p.AllowedIPs {
-				if !pv.addr.IsValid() && a.IsSingleIP() && state.CheckAddr(subnet, a.Addr()) == nil {
-					pv.addr = a.Addr()
+				if a.IsSingleIP() && state.CheckAddr(subnet, a.Addr()) == nil && !slices.Contains(pv.addrs[a.Addr()], owner) {
+					pv.addrs[a.Addr()] = append(pv.addrs[a.Addr()], owner)
 				}
 			}
 		}
 	}
-	if !pv.addr.IsValid() {
+	if len(pv.addrs) == 0 {
 		return nil
+	}
+	if len(pv.addrs) == 1 {
+		for a := range pv.addrs {
+			pv.addr = a
+		}
 	}
 	if len(pv.keys) == 1 {
 		for k := range pv.keys {

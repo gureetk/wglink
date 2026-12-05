@@ -59,7 +59,7 @@ func TestRebuildFromPeers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := got[0].Members[1]; m.Node != "nas" || m.Addr != nasIP || m.From != "its peers' configs, key too (it has no wg-lab)" || !m.KeyFromPeers {
+	if m := got[0].Members[1]; m.Node != "nas" || m.Addr != nasIP || m.From != "pve1's config alone, key too (it has no wg-lab)" || !m.KeyFromPeers {
 		t.Errorf("nas = %+v", m)
 	}
 	// Its address stays, so apply rebuilds nas without disturbing pve1.
