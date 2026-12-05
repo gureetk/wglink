@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/gureetk/wglink/internal/atomicfile"
 	"github.com/gureetk/wglink/internal/sanitize"
@@ -77,15 +78,22 @@ func Read(dir string) (*State, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := parse(path, data)
+	st, err := Parse(path, data)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, Unreadable(err)
 	}
 	return st, data, nil
 }
 
-// parse reads a state file's content; path is for error messages.
-func parse(path string, data []byte) (*State, error) {
+// Unreadable adds, to Parse's error for a state file wglink can't read,
+// what to do about it. Not for "state rebuild" itself, which goes on
+// without the file.
+func Unreadable(err error) error {
+	return fmt.Errorf("%w; correct it, or run \"wglink state rebuild\", which keeps the file under another name and puts a new one together from the nodes", err)
+}
+
+// Parse reads a state file's content; path is for error messages.
+func Parse(path string, data []byte) (*State, error) {
 	st := New()
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -93,7 +101,7 @@ func parse(path string, data []byte) (*State, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if st.Version != 1 {
-		return nil, fmt.Errorf("%s: unsupported version %d", path, st.Version)
+		return nil, fmt.Errorf("%s: unsupported version %d (this wglink reads version 1; a newer wglink may have written the file)", path, st.Version)
 	}
 	if st.Networks == nil {
 		st.Networks = map[string]*Network{}
@@ -105,7 +113,7 @@ func parse(path string, data []byte) (*State, error) {
 	}
 	st.Dropped = st.DropStrayAddrs()
 	if err := st.Check(); err != nil {
-		return nil, fmt.Errorf("%s: %w; correct it, or move the file aside and run \"wglink state rebuild\"", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return st, nil
 }
@@ -124,6 +132,13 @@ func (st *State) Check() error {
 		n, name := st.Networks[key], sanitize.Line(key)
 		if n == nil {
 			return fmt.Errorf("network %s: null instead of a network", name)
+		}
+		// The interface name goes into file names and commands on the
+		// nodes. Those check it again, but can't say which network's it
+		// is. Any name wg-quick takes passes: older versions recorded
+		// such names, and the code that uses one says what to do about it.
+		if n.Iface != "" && !wgconf.QuickIface(n.Iface) {
+			return fmt.Errorf("network %s: iface isn't a name an interface can have (1 to 15 letters, digits and _ = + . -)", name)
 		}
 		if err := CheckSubnet(n.Subnet); n.Subnet.IsValid() && err != nil {
 			return fmt.Errorf("network %s: subnet %w", name, err)
@@ -271,6 +286,20 @@ func (st *State) Save(dir string) error {
 
 // Write is Save, and also returns the content it wrote.
 func (st *State) Write(dir string) ([]byte, error) {
+	data, err := st.Encode()
+	if err != nil {
+		return nil, err
+	}
+	if err := atomicfile.Write(filepath.Join(dir, FileName), data, 0o644); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// Encode returns the state as Write would write it, after dropping the
+// member addresses DropStrayAddrs drops. It fails for a state Load would
+// refuse.
+func (st *State) Encode() ([]byte, error) {
 	st.DropStrayAddrs()
 	if err := st.Check(); err != nil {
 		return nil, fmt.Errorf("not saving %s: %w", FileName, err)
@@ -279,11 +308,43 @@ func (st *State) Write(dir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data = append(data, '\n')
-	if err := atomicfile.Write(filepath.Join(dir, FileName), data, 0o644); err != nil {
-		return nil, err
+	return append(data, '\n'), nil
+}
+
+// Backup keeps data, the content of a state file about to be replaced,
+// in a new file beside it whose name has the time in it, such as
+// wglink.state.json.20261205T143012Z.bak, and returns that name. The copy
+// gets perm, the mode of the file it copies, so that it is no easier to
+// read. It never writes over a file: if the name is taken, as by a backup
+// made in the same second, it adds a number.
+func Backup(dir string, data []byte, perm fs.FileMode, now time.Time) (string, error) {
+	stem := FileName + "." + now.UTC().Format("20060102T150405Z")
+	for n := 1; n <= 1000; n++ {
+		name := stem + ".bak"
+		if n > 1 {
+			name = fmt.Sprintf("%s.%d.bak", stem, n)
+		}
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = f.Write(data)
+		if err == nil {
+			err = f.Sync()
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(f.Name())
+			return "", err
+		}
+		return name, nil
 	}
-	return data, nil
+	return "", fmt.Errorf("too many backups named %s*.bak in %s", stem, dir)
 }
 
 // Net returns the named network, creating it if needed.

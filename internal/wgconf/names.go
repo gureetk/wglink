@@ -9,6 +9,17 @@ import "regexp"
 // suffixes and with unit types, and a leading "-" reads as an option.
 var ifaceRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,14}$`)
 
+// quickIfaceRE is wg-quick's own pattern for interface names, wider than
+// the one wglink creates names by.
+var quickIfaceRE = regexp.MustCompile(`^[a-zA-Z0-9_=+.-]{1,15}$`)
+
+// QuickIface reports whether wg-quick takes s as an interface name. Older
+// versions of wglink took any such name, so one can exist on a node or be
+// recorded in a state file from before wglink narrowed its own
+// (ValidIface). Not every such name is safe to use everywhere: see
+// node.Removable.
+func QuickIface(s string) bool { return quickIfaceRE.MatchString(s) }
+
 // IfaceRule says which names ValidIface takes, for error messages.
 const IfaceRule = "1-15 letters, digits, - or _, starting with a letter or digit, and not all, default or interfaces"
 

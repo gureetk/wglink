@@ -63,8 +63,9 @@ func TestRebuildIPv6First(t *testing.T) {
 // line as Load checks the state file. A config whose IPv4 address can't
 // give the network's subnet isn't used, and the member is taken from its
 // peers' configs instead; an IPv6 subnet that can't be one isn't recorded;
-// an address that can't be a member's isn't recorded. Each says why, and
-// what rebuild saves loads.
+// an address that can't be a member's isn't recorded, and the member gets
+// the one its peers' configs agree on. Each says why, and what rebuild
+// saves loads.
 func TestRebuildChecksAddresses(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -79,12 +80,14 @@ func TestRebuildChecksAddresses(t *testing.T) {
 		{"32-bit subnet", "Address = 10.99.0.1/32", "its peers' configs, key too (its config isn't usable)", true, "problem: pve1's wg-lab config has Address 10.99.0.1/32, which wglink can't use"},
 		{"IPv4-mapped IPv6", "Address = %4, ::ffff:10.98.0.1/120", "its config", true, "problem: pve1's wg-lab config has Address ::ffff:10.98.0.1/120, which wglink can't use (IPv6 subnet ::ffff:10.98.0.0/120 isn't IPv6)"},
 		{"124-bit IPv6 subnet", "Address = %4, fd00:1:2::1/124", "its config", true, "IPv6 subnet fd00:1:2::/124: prefix length must be between /32 and /120"},
-		{"network address", "Address = 10.99.0.0/24, %6", "its config", false, "note: pve1's address 10.99.0.0 is the network or broadcast address of 10.99.0.0/24; plan will give it another"},
-		{"another subnet", "Address = 10.98.0.1/24, %6", "its config", false, "note: pve1 has 10.98.0.0/24 udp/51820, unlike the others"},
+		// Its peers agree on the address it had, so it keeps that one.
+		{"network address", "Address = 10.99.0.0/24, %6", "its config", true, "note: pve1's address 10.99.0.0 is the network or broadcast address of 10.99.0.0/24; rebuild recorded 10.99.0.3 for it, from its peers' configs"},
+		{"another subnet", "Address = 10.98.0.1/24, %6", "its config", true, "note: pve1 has 10.98.0.0/24 udp/51820, unlike the network's 10.99.0.0/24 udp/51820; plan will change it"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			// pve1 comes last in member order here, so that nas's config
-			// gives the network's subnets.
+			// pve1 comes last in member order here. (Where it comes
+			// doesn't decide the network's subnet any more: see
+			// TestRebuildSubnetIsNotTheFirstConfigs.)
 			yaml := base + "  lab: {ipv6: auto, members: [nas, pi, pve1]}\n"
 			l := newLab(t, "pve1", "nas", "pi")
 			l.apply(yaml, Options{})

@@ -387,6 +387,9 @@ func TestRebuildKeyFromPeers(t *testing.T) {
 		conf := l.conf(n, "wg-lab")
 		l.fakes[n].WriteFile("wg-lab.conf", strings.Replace(conf, "# nas\nPublicKey = "+keys["nas"], "# nas\nPublicKey = "+keys["pi"], 1))
 	}
+	// Without the state file again: with it, nas would keep the record the
+	// first rebuild made (TestRebuildKeepsRecords).
+	os.Remove(filepath.Join(l.dir, state.FileName))
 	rebuilt, err = l.session(lab3).Rebuild(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
