@@ -500,11 +500,19 @@ func (a *app) newNetSetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set NETWORK",
 		Short: "Change a network's settings",
+		Long: `Change a network's settings. wglink.yaml is checked as a whole after the
+change, before it is saved, so this can also correct a setting the check
+refuses, such as an interface name older versions took, when every refused
+setting is in this network. With refused settings in more than one network
+it saves nothing: edit wglink.yaml by hand then.`,
 		Example: `  wglink net set lab --subnet 10.50.0.0/24
-  wglink net set lab --port auto --mtu 1380`,
+  wglink net set lab --port auto --mtu 1380
+  wglink net set lab --iface wglab`,
 		Args: exactArgs(1, "a network name"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			i, err := a.open()
+			// Not checked first: a name older versions took would stop
+			// every edit, including the one that renames it.
+			i, err := a.openToFix()
 			if err != nil {
 				return err
 			}

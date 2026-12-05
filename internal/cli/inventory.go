@@ -23,12 +23,18 @@ type inventory struct {
 }
 
 // open finds and loads the inventory.
-func (a *app) open() (*inventory, error) {
+func (a *app) open() (*inventory, error) { return a.openWith(edit.Load) }
+
+// openToFix finds and loads the inventory without validating it, so that
+// an edit can correct what validation refuses; save validates the result.
+func (a *app) openToFix() (*inventory, error) { return a.openWith(edit.LoadToFix) }
+
+func (a *app) openWith(load func(string) (string, *config.Doc, *config.Inventory, error)) (*inventory, error) {
 	dir, err := config.Find(a.dir)
 	if err != nil {
 		return nil, err
 	}
-	path, doc, inv, err := edit.Load(dir)
+	path, doc, inv, err := load(dir)
 	if err != nil {
 		return nil, err
 	}

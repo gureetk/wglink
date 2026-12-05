@@ -25,7 +25,8 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 	}
 	defer unlock()
 
-	// Removals go first so their addresses and ports are free again.
+	// Removals go first so their addresses and ports are free again. A
+	// rename's removal frees nothing: the member keeps its address.
 	for _, r := range p.Removals {
 		if !r.Gone {
 			nd, err := s.Node(r.Node)
@@ -37,7 +38,11 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 			}
 			logf("%s: removed %s", r.Node, r.Iface)
 		}
-		s.forget(r.Network, r.Node)
+		if r.Renamed {
+			s.forgetIface(r.Network, r.Node)
+		} else {
+			s.forget(r.Network, r.Node)
+		}
 		if err := s.SaveState(); err != nil {
 			return err
 		}
@@ -204,6 +209,20 @@ func (s *Session) pruneState(p *Plan) {
 func (s *Session) forget(network, nodeName string) {
 	if sn, ok := s.State.Networks[network]; ok {
 		delete(sn.Members, nodeName)
+	}
+}
+
+// forgetIface forgets what belonged to a member's interface that a rename
+// removed: its public key, whose private key the removal deleted, and the
+// hash of its config. The member keeps its recorded address, so an apply
+// that stops before the new interface exists doesn't renumber it: the
+// next plan gives it the same address. The network keeps its subnets and
+// port, and its recorded interface name until the new one is written.
+func (s *Session) forgetIface(network, nodeName string) {
+	if sn, ok := s.State.Networks[network]; ok {
+		if sm := sn.Members[nodeName]; sm != nil {
+			sm.PubKey, sm.Applied = "", ""
+		}
 	}
 }
 

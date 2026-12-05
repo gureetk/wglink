@@ -120,11 +120,21 @@ Notable changes to wglink. The format follows
   subnet than the state file. It no longer saves them, and it never saves a
   state file it would refuse to read.
 - An `iface` outside the rule above stops every command that reads
-  `wglink.yaml`, with an error that names the network and the rule. Rename it by editing `wglink.yaml`; see
-  "Renaming an interface" in the README. wglink still probes and removes
-  interfaces by the names it used to take, so `apply` cleans up the old
-  one. Until a fix for renames lands, if the `apply` that renames stops
-  partway, members may get new addresses on the next one.
+  `wglink.yaml`, with an error that names the network and the rule, except
+  `net set`. `wglink net set NETWORK --iface NEWNAME` renames it when it is
+  the only name refused; with refused names in more than one network, such
+  as old names on every network, edit `wglink.yaml` by hand, because
+  `net set` saves nothing while another one remains. See "Renaming an
+  interface" in the README. wglink
+  still probes and removes interfaces by the names it used to take, so
+  `apply` cleans up the old one.
+- `wglink net set` no longer checks `wglink.yaml` before its change, only
+  after it, before saving. So it can correct a setting the check refuses,
+  such as an interface name older versions took, when every refused setting
+  is in the network it changes. It still saves nothing the check refuses,
+  so with refused settings in more than one network it saves nothing at
+  all, and it still refuses a file that isn't an inventory at all, such as
+  one with an unknown setting.
 - Scripts on nodes name systemd units in full, such as
   `wg-quick@wg0.service` and `wglink-revert-wg0.service`, so systemd takes
   the whole interface name as the instance. For the names wglink creates
@@ -135,6 +145,16 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- An `apply` that renames an interface and stops after removing the old
+  one, for example because a node can't be reached or the new interface
+  fails to start, no longer gives members new addresses on the next run.
+  Removing the old interface made wglink forget each member's recorded
+  address, so the next `apply` numbered the automatic members afresh, from
+  the start of the subnet in the order `wglink.yaml` lists them: gaps left
+  by members that had left closed, and members could swap addresses.
+  Now a rename forgets only what belonged to the old interface, the
+  member's public key and the hash of its config; the member keeps its
+  address, and the network its subnets and port.
 - A line over 64 KiB in a node's report, such as its routes or `wg`'s dump,
   ended that part of the report without a word, so what followed was lost
   and, for example, addresses in use could go unseen when picking a subnet.
