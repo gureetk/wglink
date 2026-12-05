@@ -183,7 +183,7 @@ Run "wglink apply" to make these changes.
 
 | How | Example | Notes |
 | --- | --- | --- |
-| SSH | `--ssh root@192.168.1.10`, `--ssh pi-garage` | Uses your OpenSSH client, keys and `~/.ssh/config`. Runs in batch mode, so it needs key-based login. Opens one connection per node and reuses it. |
+| SSH | `--ssh root@192.168.1.10`, `--ssh pi-garage` | Uses your OpenSSH client, keys and `~/.ssh/config`. Runs in batch mode, so it needs key-based login. Opens one connection per node and reuses it; ssh keeps it open for 60 seconds after wglink ends, so the next command starts at once. |
 | Local | `--local` | The machine wglink runs on. |
 | Exec | `--exec "docker exec -i web"` | Any command that runs `sh -s` with stdin attached. |
 | Proxmox container | `--pct 101 --via pve1` | Runs `pct exec` on the Proxmox host node `pve1`. |
@@ -207,6 +207,16 @@ in a `Host` entry of `~/.ssh/config`, which the `ssh:` value then names.
 wglink runs `ssh` and `ssh -G` with your own `~/.ssh/config`; set
 `WGLINK_SSH_CONFIG` to the path of another file to use that one instead
 (wglink passes it to `ssh -F`, for every SSH node).
+
+The shared connections' sockets are in a `wglink-ssh` directory that only you
+can enter: in `$XDG_RUNTIME_DIR` if that is set, else in your cache directory
+(`~/.cache`, or `~/Library/Caches` on a Mac). A socket's path can't be long (104
+bytes on macOS, 108 on Linux), and ssh adds 58 to the directory's, so wglink
+uses a directory only if its own path is at most 45 bytes. If neither fits, as
+with a long home directory and no `$XDG_RUNTIME_DIR`, it uses
+`/tmp/wglink-ssh-UID`, with your user number as UID, and refuses one that is a
+link or isn't yours. If none fits it says so, and what to do: set
+`XDG_RUNTIME_DIR` to a short directory of yours.
 
 On a Proxmox host that is already a node, `wglink discover` lists its
 containers and VMs with their addresses. With `--add`, it adds the running

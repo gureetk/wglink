@@ -212,7 +212,7 @@ func (l *lab) addExecNode(name string, n int) {
 
 // addSSHNode adds a namespace node running its own sshd, reached over SSH as
 // root. Its endpoint comes from the SSH destination.
-func (l *lab) addSSHNode(name string, n int) {
+func (l *lab) addSSHNode(name string, n int) *sshServer {
 	l.t.Helper()
 	nd := l.netnsNode(name, n)
 	sshd := l.startSSHD(name, nd.run, nd.lan, 22)
@@ -223,6 +223,7 @@ func (l *lab) addSSHNode(name string, n int) {
 		}
 	})
 	l.wglink("node", "add", name, "--ssh", "root@"+nd.lan, "--service", "none")
+	return sshd
 }
 
 // sshServer is an sshd the lab started for one node.
