@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: stable
+          go-version-file: .go-version
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
@@ -97,7 +97,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: stable
+          go-version-file: .go-version
       - name: install busybox
         # Not busybox-static: see the test job.
         run: |
@@ -136,7 +136,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: stable
+          go-version-file: .go-version
       - name: install WireGuard and OpenSSH
         run: |
           sudo apt-get update -qq
@@ -177,6 +177,8 @@ jobs:
           exit "$status"
 
   packages:
+    # Builds the release files as the release workflow does, with
+    # scripts/release.sh, and installs the packages.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -184,11 +186,48 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: stable
-      - name: build
+          go-version-file: .go-version
+      - name: release.sh takes only vMAJOR.MINOR.PATCH
+        # Each of these must stop with the usage message before anything is
+        # built, under each shell.
         run: |
-          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
-          SNAPSHOT=1 scripts/release.sh v0.0.0
+          bad=('' v1.2 1.2.3 V1.2.3 v1.2.3.4 v1.2.3-rc1 v1.2.3+meta v01.2.3 v1.02.3 v1.2.03 v1..3 vv1.2.3 v1.2.x
+            ' v1.2.3' 'v1.2.3 ' v1.2.3/../../heads/main "$(printf 'v1.2.3\nv1.2.3')")
+          shells=(dash bash)
+          if command -v busybox >/dev/null; then shells+=(busybox); fi
+          for shell in "${shells[@]}"; do
+            run=("$shell")
+            if [ "$shell" = busybox ]; then run=(busybox sh); fi
+            for v in "${bad[@]}"; do
+              status=0
+              "${run[@]}" scripts/release.sh "$v" 2>/dev/null || status=$?
+              if [ "$status" -ne 2 ]; then
+                printf '::error::%s: scripts/release.sh %q exited %s, want 2\n' "${run[*]}" "$v" "$status"
+                exit 1
+              fi
+            done
+          done
+      - name: build
+        run: SNAPSHOT=1 scripts/release.sh v0.0.0
+      - name: a second build gives the same files
+        # Release builds are reproducible. The same commit, copied into a
+        # Debian container and built there as root, on another host, in
+        # another directory, with another umask and empty caches, gives the
+        # same files, byte for byte. The image has Go 1.26, so the go
+        # command fetches the Go version in .go-version, as it does for
+        # anyone rebuilding a release.
+        run: |
+          docker run --rm -v "$PWD:/src:ro" golang:1.26 sh -ec '
+            cp -R /src /build
+            cd /build
+            umask 002
+            SNAPSHOT=1 scripts/release.sh v0.0.0 >&2
+            cat dist/SHA256SUMS' >"$RUNNER_TEMP/SHA256SUMS.again"
+          if ! diff -u dist/SHA256SUMS "$RUNNER_TEMP/SHA256SUMS.again"; then
+            echo "::error title=release build not reproducible::Two builds of the same commit differ; see the diff above."
+            exit 1
+          fi
+          cat dist/SHA256SUMS
       # Install each package with its recommended dependencies, as users would.
       - name: install on Debian
         run: |

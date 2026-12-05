@@ -78,13 +78,26 @@ opt-in:</p>
 </code></pre>
 <p>CI runs them on every pull request, with the runner itself as a systemd node.</p>
 <p>To release, add the version's section to <code>CHANGELOG.md</code>, then push a <code>vX.Y.Z</code>
-tag, or run the <strong>release</strong> workflow from the Actions tab with the version
-(and, optionally, a commit). Either way it tests, builds the archives and
-packages with <code>scripts/release.sh</code>, and publishes them. The packages come
-from <a href="https://nfpm.goreleaser.com/">nfpm</a> and <code>packaging/nfpm.yaml</code>; CI
-builds them on every pull request and installs them on Debian and Fedora. To
-redo a release, run the workflow with <strong>replace</strong> ticked. It removes the old
-release and tag only after the new build passes.</p>
+tag, or run the <strong>release</strong> workflow from the Actions tab with the version;
+it then releases the head of the branch you run it on. Either way it tests,
+builds the archives and packages with <code>scripts/release.sh</code> without write
+access, attests them, and publishes them from a separate job. A published
+version never changes: the workflow stops if the version has a release
+already or its tag points at another commit, so a bad release is followed by
+a new patch version. The packages come from
+<a href="https://nfpm.goreleaser.com/">nfpm</a> and <code>packaging/nfpm.yaml</code>; CI builds
+them on every pull request, installs them on Debian and Fedora, and builds
+them again to check that the files come out the same.</p>
+<p>Release builds are reproducible. <code>scripts/release.sh</code> builds with the Go
+version in <code>.go-version</code>, which the go command downloads if needed, and
+gives every file the commit's time, so the same commit gives the same files
+on any Linux machine with Go, git, GNU tar and gzip. To rebuild a release
+after 0.4.0 and compare it with the published one:</p>
+<pre><code class="language-sh">VERSION=0.5.0 # a release after 0.4.0
+git clone --branch &quot;v$VERSION&quot; https://github.com/gureetk/wglink &amp;&amp; cd wglink
+scripts/release.sh &quot;v$VERSION&quot;
+curl -fsSL &quot;https://github.com/gureetk/wglink/releases/download/v$VERSION/SHA256SUMS&quot; | diff - dist/SHA256SUMS
+</code></pre>
 <p>The website is plain HTML and CSS in <code>site/</code>. Its docs pages are made from
 this README and the commands' help by <code>go -C scripts/docgen run .</code>, and CI
 fails if they're out of date. The <strong>pages</strong> workflow publishes the site with
