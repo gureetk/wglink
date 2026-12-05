@@ -10,6 +10,26 @@ import (
 	"testing"
 )
 
+// udpSocket opens a UDP socket of this process until the test ends and
+// returns its port. It stands in for an interface's listen port: the fakes
+// read this machine's /proc/net/udp. The port is kept away from the ones
+// wglink picks by itself, which tests in other packages plan with at the
+// same time, against the same /proc/net/udp.
+func udpSocket(t *testing.T) int {
+	t.Helper()
+	for {
+		conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if port := conn.LocalAddr().(*net.UDPAddr).Port; port < 51000 || port > 53000 {
+			t.Cleanup(func() { conn.Close() })
+			return port
+		}
+		conn.Close()
+	}
+}
+
 // TestPortsWhenWgCantList is candidate B of the Ubuntu 26.04 notes. On a
 // node where wg can't list its interfaces, as under Ubuntu 26.04's AppArmor
 // profile where /run/wireguard exists, the probe reported no WireGuard
@@ -20,14 +40,7 @@ import (
 // wasn't there, and its hint moved the network to another port on every
 // member. Now the plan says what failed on the node, and reports no clash.
 func TestPortsWhenWgCantList(t *testing.T) {
-	// A UDP socket of this process stands in for the interface's: the fakes
-	// read this machine's /proc/net/udp.
-	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	port := conn.LocalAddr().(*net.UDPAddr).Port
+	port := udpSocket(t)
 	yaml := fmt.Sprintf(base+"  lab: {port: %d, members: [pve1, nas]}\n", port)
 	l := newLab(t, "pve1", "nas")
 	for _, f := range l.fakes {
@@ -89,12 +102,7 @@ func TestPortsWhenWgCantList(t *testing.T) {
 // either. The plan says what to install, as before, and no longer names a
 // port clash next to it.
 func TestPortsWithoutWg(t *testing.T) {
-	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	port := conn.LocalAddr().(*net.UDPAddr).Port
+	port := udpSocket(t)
 	yaml := fmt.Sprintf(base+"  lab: {port: %d, members: [pve1, nas]}\n", port)
 	l := newLab(t, "pve1", "nas")
 	for _, f := range l.fakes {
