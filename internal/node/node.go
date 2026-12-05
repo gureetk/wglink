@@ -41,8 +41,12 @@ type Node struct {
 }
 
 var (
-	ifaceRE = regexp.MustCompile(`^[a-zA-Z0-9_=+.-]{1,15}$`)
-	nameRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	// oldIfaceRE is wg-quick's pattern for interface names, wider than the
+	// one wglink creates names by (wgconf.ValidIface). Names that match it
+	// may exist from before wglink narrowed its own, so probing, reading
+	// status and removing still take them: see existingIface.
+	oldIfaceRE = regexp.MustCompile(`^[a-zA-Z0-9_=+.-]{1,15}$`)
+	nameRE     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 )
 
 // run builds the named script with vars and runs it.
@@ -56,6 +60,14 @@ func (n Node) run(ctx context.Context, name string, vars map[string]string) ([]b
 		service = "auto"
 	}
 	all := map[string]string{"WG_DIR": dir, "WG_SERVICE": service, "WG_SYSCTL": sysctlDir, "WG_UNITS": unitDir}
+	if iface, ok := vars["WG_IFACE"]; ok {
+		// Units named in full, so systemd takes the whole interface name as
+		// the instance: for "wg9.service", wg-quick@wg9.service.service,
+		// never the admin's own wg-quick@wg9.
+		inst := unitInstance(iface)
+		all["WG_UNIT"] = "wg-quick@" + inst + ".service"
+		all["WG_REVERT_UNIT"] = "wglink-revert-" + inst
+	}
 	for k, v := range vars {
 		all[k] = v
 	}
@@ -92,9 +104,51 @@ func build(name string, vars map[string]string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// unitInstance escapes an interface name for a systemd unit instance as
+// systemctl escapes a unit name it is given (systemd-escape --mangle): a
+// byte a unit name can't hold becomes \xNN. Names wglink creates need no
+// escaping, so their units are named as before; for an older name with "+"
+// or "=" this is the unit systemctl made of it. Not systemd-escape's full
+// escaping, which also escapes "-": wg-quick@.service passes the instance
+// to wg-quick as it is (%i), and wg-quick@wg\x2dlab is not wg-quick@wg-lab.
+func unitInstance(iface string) string {
+	var b strings.Builder
+	for i := 0; i < len(iface); i++ {
+		c := iface[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte(":-_.\\", c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, `\x%02x`, c)
+		}
+	}
+	return b.String()
+}
+
+// checkNewIface checks a name before anything is created or changed for it:
+// it must be one wglink creates (decision D1 of the hardening plan).
+func checkNewIface(iface string) error {
+	if !wgconf.ValidIface(iface) {
+		return fmt.Errorf("invalid interface name %q: wglink only creates names of %s", iface, wgconf.IfaceRule)
+	}
+	return nil
+}
+
+// existingIface reports whether wglink may probe, read the status of, or
+// remove an interface named s: wg-quick's wider pattern, so that a name
+// from before D1 can still be looked at and cleaned up, minus a leading
+// "-", which tools would read as an option, and "." and "..", which can't
+// name a device and would name directories.
+func existingIface(s string) bool {
+	return oldIfaceRE.MatchString(s) && s[0] != '-' && s != "." && s != ".."
+}
+
+// checkIfaces checks names to probe, read or remove.
 func checkIfaces(ifaces []string) error {
 	for _, i := range ifaces {
-		if !ifaceRE.MatchString(i) {
+		switch {
+		case strings.HasPrefix(i, "-"):
+			return fmt.Errorf("interface name %q starts with \"-\", which tools read as an option, so wglink leaves it alone; remove it by hand", i)
+		case !existingIface(i):
 			return fmt.Errorf("invalid interface name %q", i)
 		}
 	}
@@ -114,7 +168,7 @@ func (n Node) RotateKey(ctx context.Context, iface string) (string, error) {
 }
 
 func (n Node) key(ctx context.Context, iface string, rotate bool) (pub string, created bool, err error) {
-	if err := checkIfaces([]string{iface}); err != nil {
+	if err := checkNewIface(iface); err != nil {
 		return "", false, err
 	}
 	out, err := n.run(ctx, "key", map[string]string{"WG_IFACE": iface, "WG_ROTATE": map[bool]string{true: "1", false: "0"}[rotate]})
@@ -138,7 +192,7 @@ func (n Node) key(ctx context.Context, iface string, rotate bool) (pub string, c
 // SetPSKs stores preshared keys for iface, by peer name, replacing any the
 // node has for those peers. Configs load them when next written.
 func (n Node) SetPSKs(ctx context.Context, iface string, psks map[string]string) error {
-	if err := checkIfaces([]string{iface}); err != nil {
+	if err := checkNewIface(iface); err != nil {
 		return err
 	}
 	words := make([]string, 0, len(psks))
@@ -174,7 +228,7 @@ type Write struct {
 
 // Write installs and loads a config, and returns its public form as now on disk.
 func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
-	if err := checkIfaces([]string{w.Iface}); err != nil {
+	if err := checkNewIface(w.Iface); err != nil {
 		return nil, err
 	}
 	i, err := checkConfig(w.Config)
@@ -247,14 +301,15 @@ func checkConfig(text []byte) (wgconf.Interface, error) {
 // Confirm keeps a change made by Write with Revert set. It fails if the
 // timer has already undone the change.
 func (n Node) Confirm(ctx context.Context, iface string) error {
-	if err := checkIfaces([]string{iface}); err != nil {
+	if err := checkNewIface(iface); err != nil {
 		return err
 	}
 	_, err := n.run(ctx, "confirm", map[string]string{"WG_IFACE": iface})
 	return err
 }
 
-// Remove stops the interface and deletes wglink's files for it.
+// Remove stops the interface and deletes wglink's files for it. It takes
+// names from before D1 too, so they can be cleaned up.
 func (n Node) Remove(ctx context.Context, iface string) error {
 	if err := checkIfaces([]string{iface}); err != nil {
 		return err

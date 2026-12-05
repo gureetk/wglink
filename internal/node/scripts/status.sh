@@ -14,10 +14,9 @@ main() {
 	for iface in $WG_IFACES; do
 		if is_up "$iface"; then
 			out "@iface $iface up"
-			# The first line holds the private key; peer lines hold preshared keys.
-			wg show "$iface" dump |
-				awk 'BEGIN { FS = OFS = "\t" } NR == 1 { $1 = "(hidden)" } NR > 1 && $2 != "(none)" { $2 = "(set)" } { print }' |
-				raw
+			# "wg show all dump" would dump every interface, each field one
+			# place to the right, where the mask misses the keys.
+			if ! reserved "$iface"; then dump "$iface" | raw; fi
 		else
 			out "@iface $iface down"
 		fi
@@ -32,6 +31,20 @@ main() {
 	done
 	wait
 	out "@end"
+}
+
+# dump IFACE prints wg's dump of IFACE with its keys masked: the first line
+# holds the private key, peer lines hold preshared keys. The mask goes by
+# field, so a line without the 4 fields of an interface line, or the 8 of a
+# peer line, is replaced, and Go refuses the dump.
+dump() {
+	wg show "$1" dump | awk '
+		BEGIN { FS = OFS = "\t" }
+		NF != (NR == 1 ? 4 : 8) { print "(malformed)"; next }
+		NR == 1 { $1 = "(hidden)" }
+		NR > 1 && $2 != "(none)" { $2 = "(set)" }
+		{ print }
+	'
 }
 
 # all_ifaces lists live WireGuard interfaces and the configs wglink wrote.

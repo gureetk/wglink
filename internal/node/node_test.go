@@ -135,7 +135,7 @@ func testHub(t *testing.T, shell []string) {
 			t.Errorf("drop-in lacks %q:\n%s", want, withV6)
 		}
 	}
-	if log := e.Log(); !strings.Contains(log, "systemctl daemon-reload\nsystemctl enable --quiet wg-quick@wg-lab\nsystemctl restart wg-quick@wg-lab\n") {
+	if log := e.Log(); !strings.Contains(log, "systemctl daemon-reload\nsystemctl enable --quiet wg-quick@wg-lab.service\nsystemctl restart wg-quick@wg-lab.service\n") {
 		t.Errorf("systemd didn't load the drop-in before the restart:\n%s", log)
 	}
 	if strings.Contains(conf(), "PostUp") {
@@ -264,7 +264,7 @@ func testWrite(t *testing.T, shell []string) {
 	if fi, _ := os.Stat(filepath.Join(e.Dir, "wg-lab.conf")); fi.Mode().Perm() != 0o600 {
 		t.Errorf("config mode = %v, want 0600", fi.Mode().Perm())
 	}
-	if log := e.Log(); !strings.Contains(log, "systemctl enable --quiet wg-quick@wg-lab") || !strings.Contains(log, "systemctl restart wg-quick@wg-lab") {
+	if log := e.Log(); !strings.Contains(log, "systemctl enable --quiet wg-quick@wg-lab.service\n") || !strings.Contains(log, "systemctl restart wg-quick@wg-lab.service\n") {
 		t.Errorf("unit not enabled and started:\n%s", log)
 	}
 	// A second write keeps the old file as .prev.
@@ -301,7 +301,7 @@ func testRevert(t *testing.T, shell []string) {
 	if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: v2, Revert: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if !e.Timer("wg-lab") || !strings.Contains(e.Log(), "systemd-run --quiet --collect --unit=wglink-revert-wg-lab --on-active=60s") {
+	if !e.Timer("wg-lab") || !strings.Contains(e.Log(), "systemd-run --quiet --collect --unit=wglink-revert-wg-lab.service --on-active=60s") {
 		t.Fatalf("no timer armed:\n%s", e.Log())
 	}
 	if !strings.Contains(read(), "ListenPort = 51821") {
@@ -311,7 +311,7 @@ func testRevert(t *testing.T, shell []string) {
 	if read() != before {
 		t.Errorf("revert left:\n%s\nwant:\n%s", read(), before)
 	}
-	if !strings.HasSuffix(strings.TrimSpace(e.Log()), "systemctl restart wg-quick@wg-lab") {
+	if !strings.HasSuffix(strings.TrimSpace(e.Log()), "systemctl restart wg-quick@wg-lab.service") {
 		t.Errorf("revert didn't restart the unit:\n%s", e.Log())
 	}
 	if err := e.n.Confirm(ctx, "wg-lab"); err == nil || !strings.Contains(err.Error(), "already undid the change") {
@@ -340,7 +340,7 @@ func testRevert(t *testing.T, shell []string) {
 		t.Fatal(err)
 	}
 	e.FireRevert("wg-new")
-	if _, err := os.Stat(filepath.Join(e.Dir, "wg-new.conf")); err == nil || !strings.Contains(e.Log(), "systemctl disable --now wg-quick@wg-new") {
+	if _, err := os.Stat(filepath.Join(e.Dir, "wg-new.conf")); err == nil || !strings.Contains(e.Log(), "systemctl disable --now wg-quick@wg-new.service\n") {
 		t.Errorf("new interface not taken down:\n%s", e.Log())
 	}
 
@@ -373,7 +373,7 @@ func testWriteModes(t *testing.T, shell []string) {
 	if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false), Mode: wgconf.Restart}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(e.Log(), "systemctl restart wg-quick@wg-lab") {
+	if !strings.Contains(e.Log(), "systemctl restart wg-quick@wg-lab.service\n") {
 		t.Errorf("restart not used:\n%s", e.Log())
 	}
 
@@ -467,7 +467,7 @@ func testRemove(t *testing.T, shell []string) {
 	if len(entries) != 1 || entries[0].Name() != "other.conf" {
 		t.Errorf("left behind: %v", entries)
 	}
-	if !strings.Contains(e.Log(), "systemctl disable --now --quiet wg-quick@wg-lab") {
+	if !strings.Contains(e.Log(), "systemctl disable --now --quiet wg-quick@wg-lab.service\n") {
 		t.Errorf("unit not disabled:\n%s", e.Log())
 	}
 	if err := e.n.Remove(ctx, "other"); err == nil || !strings.Contains(err.Error(), "not written by wglink") {

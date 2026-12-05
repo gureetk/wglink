@@ -16,7 +16,7 @@ main() {
 	conf="$WG_DIR/$WG_IFACE.conf"
 	key="$WG_DIR/$WG_IFACE.key"
 	strip="$WG_DIR/.$WG_IFACE.strip"
-	trap 'rm -f "$conf.new" "$strip" "$strip.raw"' EXIT
+	trap 'rm -f -- "$conf.new" "$strip" "$strip.raw"' EXIT
 	have wg-quick || die "wg-quick is not installed; install wireguard-tools"
 	[ -s "$key" ] || die "no private key at $key"
 	if [ -f "$conf" ] && ! is_managed "$conf" && [ "$WG_ADOPT" != 1 ]; then
@@ -24,15 +24,15 @@ main() {
 	fi
 	fill >"$conf.new"
 	if [ "$WG_REVERT" -gt 0 ]; then arm_revert; fi
-	if [ -f "$conf" ]; then cp -p "$conf" "$conf.prev"; fi
-	mv -f "$conf.new" "$conf"
+	if [ -f "$conf" ]; then cp -p -- "$conf" "$conf.prev"; fi
+	mv -f -- "$conf.new" "$conf"
 	if use_systemd; then set_dropin "$(dropin_text)"; fi
 	load
 	forward
 	# The config holds the preshared keys it uses; drop files for any others.
 	psk_peers "$WG_IFACE" | while read -r peer; do
 		if ! printf '%s\n' "$WG_CONFIG" | grep -qxF "PresharedKey = @$peer"; then
-			rm -f "$WG_DIR/$WG_IFACE.psk.$peer"
+			rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"
 		fi
 	done
 	out "@section config"
@@ -46,13 +46,13 @@ fill() {
 		case $line in
 		'[Interface]')
 			out "$line"
-			out "PrivateKey = $(cat "$key")"
+			out "PrivateKey = $(cat -- "$key")"
 			;;
 		'PresharedKey = @'*)
 			peer=${line#'PresharedKey = @'}
 			psk="$WG_DIR/$WG_IFACE.psk.$peer"
 			[ -s "$psk" ] || die "no preshared key for $peer at $psk"
-			out "PresharedKey = $(cat "$psk")"
+			out "PresharedKey = $(cat -- "$psk")"
 			;;
 		*) out "$line" ;;
 		esac
@@ -60,7 +60,7 @@ fill() {
 }
 
 load() {
-	unit="wg-quick@$WG_IFACE"
+	unit=$WG_UNIT
 	if use_systemd; then systemctl enable --quiet "$unit"; fi
 	if is_up "$WG_IFACE"; then
 		if [ "$WG_MODE" = live ]; then
@@ -146,18 +146,21 @@ arm_revert() {
 	if ! use_systemd || ! have systemd-run; then
 		die "undoing a change needs systemd; apply with --no-revert to go ahead without it"
 	fi
-	timer="wglink-revert-$WG_IFACE"
+	timer=$WG_REVERT_UNIT
 	systemctl stop "$timer.timer" 2>/dev/null || true
 	systemctl reset-failed "$timer.timer" "$timer.service" 2>/dev/null || true
-	if [ -f "$conf" ]; then cp -p "$conf" "$conf.revert"; else rm -f "$conf.revert"; fi
+	if [ -f "$conf" ]; then cp -p -- "$conf" "$conf.revert"; else rm -f -- "$conf.revert"; fi
 	revert_script >"$WG_DIR/.$WG_IFACE.revert"
-	systemd-run --quiet --collect --unit="$timer" --on-active="${WG_REVERT}s" \
+	# Named in full: systemd-run names the timer after the service.
+	systemd-run --quiet --collect --unit="$timer.service" --on-active="${WG_REVERT}s" \
 		--timer-property=AccuracySec=1s /bin/sh "$WG_DIR/.$WG_IFACE.revert" ||
 		die "couldn't set the timer that undoes this change; apply with --no-revert to go ahead without it"
 	out "@revert ${WG_REVERT}s"
 }
 
-# revert_script prints what the timer runs. Interface names need no escaping.
+# revert_script prints what the timer runs. Interface and unit names need no
+# escaping: wglink writes only names of letters, digits, "-" and "_". File
+# names get "--" all the same, since they are relative here.
 revert_script() {
 	undo=$(revert_dropin)
 	cat <<EOF
@@ -165,19 +168,19 @@ revert_script() {
 # Written by wglink: undoes a change to $WG_IFACE that wasn't confirmed.
 cd "\$(dirname "\$0")" || exit 1
 if [ -f '$WG_IFACE.conf.revert' ]; then
-	mv -f '$WG_IFACE.conf.revert' '$WG_IFACE.conf'
+	mv -f -- '$WG_IFACE.conf.revert' '$WG_IFACE.conf'
 EOF
 	if [ -n "$undo" ]; then out "$undo"; fi
 	cat <<EOF
-	systemctl restart 'wg-quick@$WG_IFACE'
+	systemctl restart '$WG_UNIT'
 else
-	systemctl disable --now 'wg-quick@$WG_IFACE'
-	rm -f '$WG_IFACE.conf'
+	systemctl disable --now '$WG_UNIT'
+	rm -f -- '$WG_IFACE.conf'
 EOF
 	if [ -n "$undo" ]; then out "$undo"; fi
 	cat <<EOF
 fi
-rm -f "\$0"
+rm -f -- "\$0"
 EOF
 }
 
@@ -186,16 +189,16 @@ EOF
 revert_dropin() {
 	file=$(dropin)
 	old=
-	if [ -f "$file" ]; then old=$(cat "$file"); fi
+	if [ -f "$file" ]; then old=$(cat -- "$file"); fi
 	if [ "$old" = "$(dropin_text)" ]; then return 0; fi
 	if [ -n "$old" ]; then
-		out "	mkdir -p '${file%/*}'"
+		out "	mkdir -p -- '${file%/*}'"
 		out "	cat >'$file' <<'WGLINK_EOF'"
 		out "$old"
 		out "WGLINK_EOF"
 	else
-		out "	rm -f '$file'"
-		out "	rmdir '${file%/*}' 2>/dev/null"
+		out "	rm -f -- '$file'"
+		out "	rmdir -- '${file%/*}' 2>/dev/null"
 	fi
 	out "	systemctl daemon-reload"
 }

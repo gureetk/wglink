@@ -33,7 +33,7 @@ main() {
 	for f in "$WG_DIR"/*.conf; do
 		if [ -f "$f" ] && is_managed "$f"; then
 			name=${f##*/}
-			out "@managed ${name%.conf} $(sed -n '1s/^# Managed by wglink (network \([a-z0-9-]*\)).*/\1/p' "$f")"
+			out "@managed ${name%.conf} $(sed -n '1s/^# Managed by wglink (network \([a-z0-9-]*\)).*/\1/p' -- "$f")"
 		fi
 	done
 	# shellcheck disable=SC2086 # validated names, split on purpose
@@ -61,12 +61,12 @@ probe_iface() {
 	fi
 	if have ip && is_up "$1"; then
 		out "@up"
-		if have wg && pub=$(wg show "$1" public-key 2>/dev/null); then out "@livepub $pub"; fi
+		if have wg && ! reserved "$1" && pub=$(wg show "$1" public-key 2>/dev/null); then out "@livepub $pub"; fi
 	fi
 	# Preshared keys, by hash: in their files, and as the config has them.
 	if have sha256sum; then
 		psk_peers "$1" | while read -r peer; do
-			out "@pskfile $peer $(key_hash "$(cat "$WG_DIR/$1.psk.$peer")")"
+			out "@pskfile $peer $(key_hash "$(cat -- "$WG_DIR/$1.psk.$peer")")"
 		done
 		if [ -f "$conf" ]; then
 			conf_psks "$conf" | while read -r peer psk; do
@@ -96,5 +96,5 @@ conf_psks() {
 
 # conf_key prints the private key in a config, which stays on this node.
 conf_key() {
-	sed -n 's/^[[:blank:]]*[Pp][Rr][Ii][Vv][Aa][Tt][Ee][Kk][Ee][Yy][[:blank:]]*=[[:blank:]]*//p' "$1" | head -n 1
+	sed -n 's/^[[:blank:]]*[Pp][Rr][Ii][Vv][Aa][Tt][Ee][Kk][Ee][Yy][[:blank:]]*=[[:blank:]]*//p' -- "$1" | head -n 1
 }
