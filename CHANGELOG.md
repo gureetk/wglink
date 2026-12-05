@@ -166,6 +166,16 @@ Notable changes to wglink. The format follows
 
 ### Changed
 
+- A second wglink command on an inventory that another one is changing now
+  stops at once ("another wglink is changing ..."), also the commands that
+  edit `wglink.yaml`. `apply`, `export` and `state rebuild` stop with
+  "changed since this command read it ... run the command again" when
+  `wglink.yaml` or the state file was changed between their plan and their
+  first change, as by an edit made while `apply` waited at its prompt.
+  Nothing is changed in either case. See "One command at a time" in the
+  README.
+- A build for a system without file locks (Windows) says once, on standard
+  error, that it can't lock the inventory.
 - `apply` removes an interface only if this inventory's `wglink.state.json`
   records it: the node as a member of the interface's network. Before, the
   marker in the config was enough. So what is left of a network that was
@@ -435,6 +445,47 @@ Notable changes to wglink. The format follows
   unit starts. A hub's config marks it with a comment instead, and the next
   `apply` moves older hubs over live. A manual hub's exported config keeps
   the `PostUp` lines.
+- Two wglink commands on one inventory could undo each other's work. The
+  lock file beside the state file was held only while a command wrote, and
+  only by `apply`, `export` and `state rebuild`:
+  - A command went on from the `wglink.yaml` and state file it had read
+    before another command changed them. An `apply` left at its prompt
+    while `wglink rotate` ran wrote the configs of its older plan, with the
+    replaced key in them, and saved its older state over the rotation's.
+    `apply`, `export` and `state rebuild` now take the lock, read both
+    files again and compare them with what they planned from; if either
+    changed, they stop with nothing changed and say to run the command
+    again.
+  - The commands that edit `wglink.yaml` and the dashboard's forms took no
+    lock, so of two that ran at once the later one saved the file without
+    the earlier one's change, and an edit could land in the middle of an
+    `apply`. They now hold the lock from before they read the file until
+    they have written it. `discover --add`, which asks a node in between,
+    compares the file before it saves instead.
+  - `export` saved a new device key into `wglink.yaml` from the copy it
+    had read at its start, after the lock was free again. It now saves it
+    under the same hold of the lock as the state file.
+  - `state rebuild` let go of the lock before it recorded manual nodes.
+- Two wglink scripts could change one node at the same time, as when two
+  inventories that share it ran `apply` together: the inventory's lock is
+  per directory, and the scripts' files on their way have fixed names
+  (`IFACE.conf.new`, `IFACE.key.new`, ...), so one could put the other's
+  half-written file in place or delete it. The scripts that change a node
+  now take a lock there first, with `flock` on `/etc/wireguard`. A second
+  script waits up to ten seconds, then stops with nothing changed and says
+  that another wglink run is changing the node. The kernel drops the lock
+  when the script ends, however it ends, so nothing can be left locked,
+  and programs that outlive the script, such as wireguard-go, don't get
+  it. The script a revert timer runs takes no lock. A node without `flock`
+  has none, as before.
+- `apply` created an interface over a config that had appeared on the node
+  since the plan, such as one another inventory wrote for a network of the
+  same name: one with wglink's marker without asking, and with `--adopt`,
+  which holds for the whole run, any config. The node now creates an
+  interface only if it still has no config for it; otherwise it changes
+  nothing, `apply` stops and drops the record it had just made of the
+  member, and the next `plan` shows the config as one this inventory has
+  no record of.
 
 ### Added
 

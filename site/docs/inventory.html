@@ -246,6 +246,28 @@ address when it reads the file, and <code>plan</code> warns about it, naming the
 network and the member; the member gets a new address in the subnet at the
 next <code>apply</code>. wglink no longer writes such addresses itself, but older
 versions did.</p>
+<h3 id="one-command-at-a-time">One command at a time</h3>
+<p>Only one wglink command at a time changes an inventory. A command that
+changes <code>wglink.yaml</code>, the state file or a node holds a lock on the
+directory while it does: <code>apply</code>, <code>rotate</code>, <code>export</code>, <code>state rebuild</code>, the
+commands that edit <code>wglink.yaml</code> (<code>node add</code>, <code>net join</code>, <code>connect</code> and the
+rest) and the dashboard's forms and its apply. A second such command
+started in the meantime stops at once and says that another wglink is
+changing the directory; run it again when the first is done. <code>plan</code>,
+<code>status</code> and the other commands that only read take no lock.</p>
+<p>The lock isn't held while <code>apply</code> waits for your answer, or while the
+dashboard shows a plan, so another command can run then. That is why
+<code>apply</code>, <code>export</code> and <code>state rebuild</code> look again once they have the lock:
+if <code>wglink.yaml</code> or the state file is no longer what the command read when
+it made its plan, because another command or an editor changed it, the
+command stops with nothing changed and says to run it again. The new run
+plans from the files as they are. <code>discover --add</code>, which asks a Proxmox
+host for its guests before it writes <code>wglink.yaml</code>, checks the same way
+before it saves.</p>
+<p>The lock is the empty file <code>.wglink.state.json.lock</code> beside the state file.
+It stays there; a wglink that is killed leaves nothing locked. A build for
+a system without file locks, such as Windows, can't take it: it says so
+once, and then it is up to you to run one command at a time.</p>
 <h3 id="more-than-one-inventory-on-a-node">More than one inventory on a node</h3>
 <p>A machine can be a node in two inventories: two directories, each with its
 own <code>wglink.yaml</code> and <code>wglink.state.json</code>, such as yours and a colleague's.
@@ -264,6 +286,22 @@ that machine: give one of them another name with
 set up, and both say what they will do in the plan. The other inventory's
 next <code>plan</code> then shows the difference: an adopted interface as edited, or
 as one it has no record of, and a pruned one as missing, to be made again.</li>
+<li>Each inventory has its own lock (see &quot;One command at a time&quot;), so their
+commands can run at the same time. On the machine itself only one of
+them changes files at a time: a wglink script that changes something
+there takes a lock on <code>/etc/wireguard</code> with <code>flock</code> first. A script that
+finds another at work waits up to ten seconds for it, then stops with
+nothing changed, and the command says that another wglink run is
+changing that node; run it again. The lock goes when the script ends,
+however it ends, and leaves no file. A machine without <code>flock</code> (it
+comes with util-linux, and with most builds of busybox) has no such
+lock: there, don't let two inventories' commands change the machine at
+the same moment.</li>
+<li>An interface that <code>plan</code> found no config for is created only if the
+machine still has none when <code>apply</code> gets there. A config that appeared
+in between, as when the other inventory set up a network of the same
+name meanwhile, is left as it is; <code>apply</code> stops, and the next <code>plan</code>
+shows it as a config this inventory has no record of.</li>
 </ul>
 <h3 id="renaming-an-interface">Renaming an interface</h3>
 <p>Run <code>wglink net set NETWORK --iface NEWNAME</code>, or change the network's

@@ -93,6 +93,11 @@ that are no longer wanted, create missing keys on their own nodes, and write
 configs one node at a time. It stops at the first failure; running it again
 picks up where it stopped.
 
+While it changes things, apply holds the inventory's lock, and other wglink
+commands that change the inventory or its nodes stop and say so. Not while
+it waits for your answer: if wglink.yaml or the state file changes in that
+time, apply stops before it changes anything and says to run it again.
+
 Only interfaces that wglink.state.json records are removed. Others that have
 wglink's marker, such as another inventory's on a node you share, or what a
 deleted network left behind after the state file was lost, are listed as
