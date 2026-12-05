@@ -60,9 +60,9 @@ func TestDamagedKeyFiles(t *testing.T) {
 		"unknown line": {"[Interface]\nPrivateKey = " + key + "\nSECOND-LINE-OF-THE-FILE " + key + "\n", "Line unrecognized (wglink hid the line)"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := os.WriteFile(filepath.Join(l.nodes["alpha"].wgDir, ".cf24.conf"), []byte(c.conf), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			// Written by root, as wglink's files are: where AppArmor confines
+			// wg, as on Ubuntu 26.04, root can't read another user's 0600 file.
+			l.root("sh", "-c", `umask 077; printf '%s' "$2" >"$1"`, "sh", filepath.Join(l.nodes["alpha"].wgDir, ".cf24.conf"), c.conf)
 			out, err := l.on("alpha", "sh", "-c", string(lib)+"\nkeyless wg syncconf wg-psk /etc/wireguard/.cf24.conf")
 			if err == nil || !strings.Contains(out, c.want) || !strings.Contains(out, "Configuration parsing error") ||
 				strings.Contains(out, key[:16]) || strings.Contains(out, "SECOND-LINE") {
