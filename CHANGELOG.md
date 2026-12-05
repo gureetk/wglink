@@ -51,14 +51,14 @@ Notable changes to wglink. The format follows
 - `wglink.state.json` is checked for values wglink never records: a `null`
   network or member, an IPv4 subnet that isn't an IPv4 network address from
   /1 to /30, an IPv6 subnet that isn't an IPv6 network address from /32 to
-  /120, and a member address outside its network's subnet, at its network or
-  broadcast address, or with a zone. Such a file stops wglink with an error
-  naming the network and member, which says to correct the file or move it
-  aside and run `wglink state rebuild`. Before, these values were read as
-  they were: a `null` entry or an IPv6 subnet in the IPv4 field made `plan`
-  and `apply` crash, a `null` network or an address without a subnet made
-  `status` and `net show` crash too, and an IPv4 subnet in the IPv6 field
-  gave members IPv4 addresses as their IPv6 ones.
+  /120, and a member address that isn't IPv4, has a zone, or is set without
+  a subnet. Such a file stops wglink with an error naming the network and
+  member, which says to correct the file or move it aside and run
+  `wglink state rebuild`. Before, these values were read as they were: a
+  `null` entry or an IPv6 subnet in the IPv4 field made `plan` and `apply`
+  crash, a `null` network or an address without a subnet made `status` and
+  `net show` crash too, and an IPv4 subnet in the IPv6 field gave members
+  IPv4 addresses as their IPv6 ones.
 - In a network with preshared keys, a member without `sha256sum` is a plan
   problem naming the member, and `apply` refuses until it's installed.
   Before, its probe reported no hashes, which read as "no key", so every
@@ -82,6 +82,15 @@ Notable changes to wglink. The format follows
 
 ### Changed
 
+- A member address in `wglink.state.json` outside its network's recorded
+  subnet, or at the subnet's network or broadcast address, is dropped when
+  wglink reads the file, and `plan` warns about it, naming the network and
+  the member; the next `apply` gives the member a new address in the
+  subnet. wglink left such addresses behind itself after a change of subnet
+  or prefix: when `apply` was limited with `--node` or stopped partway, and
+  when `export` or `state rebuild` ran while `wglink.yaml` named another
+  subnet than the state file. It no longer saves them, and it never saves a
+  state file it would refuse to read.
 - An `iface` outside the rule above stops every command that reads
   `wglink.yaml`, with an error that names the network and the rule. Rename it by editing `wglink.yaml`; see
   "Renaming an interface" in the README. wglink still probes and removes

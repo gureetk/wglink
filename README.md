@@ -445,9 +445,18 @@ why.
 
 wglink checks the state file each time it reads it. A value it never
 records, such as a `null` entry, a subnet of the wrong family or size, or a
-member address outside its network's subnet, stops it with an error that
-names the network and member. Correct the file, or move it aside and run
+member address with a zone, stops it with an error that names the network
+and member. Correct the file, or move it aside and run
 `wglink state rebuild`.
+
+A member address outside its network's recorded subnet, or at the subnet's
+network or broadcast address, is different: a change of subnet or prefix
+that `apply` hasn't carried to every member yet leaves one behind, because
+the apply was limited with `--node` or stopped partway. wglink drops such an
+address when it reads the file, and `plan` warns about it, naming the
+network and the member; the member gets a new address in the subnet at the
+next `apply`. wglink no longer writes such addresses itself, but older
+versions did.
 
 ### Renaming an interface
 

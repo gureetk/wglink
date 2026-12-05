@@ -100,3 +100,50 @@ func TestLock(t *testing.T) {
 	}
 	unlock2()
 }
+
+// TestSaveWritesOnlyWhatLoadTakes (CF-09, Stage 1 sign-off required change
+// 1): Save drops a member address the subnet can't hold, which a subnet
+// change applied with --node leaves behind, and refuses to write anything
+// else Load would refuse, keeping the file it had.
+func TestSaveWritesOnlyWhatLoadTakes(t *testing.T) {
+	dir := t.TempDir()
+	st := New()
+	lab := st.Net("lab")
+	lab.Subnet = netip.MustParsePrefix("10.60.0.0/24")
+	lab.Member("pve1").IP = netip.MustParseAddr("10.60.0.1")
+	lab.Member("nas").IP = netip.MustParseAddr("10.50.0.2")
+	lab.Member("pi").IP = netip.MustParseAddr("10.60.0.255")
+	if err := st.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := os.ReadFile(filepath.Join(dir, FileName))
+	if strings.Contains(string(saved), "10.50.0.2") || strings.Contains(string(saved), "10.60.0.255") || !strings.Contains(string(saved), "10.60.0.1") {
+		t.Errorf("Save should drop the addresses the subnet can't hold, and only those:\n%s", saved)
+	}
+	again, err := Load(dir)
+	if err != nil || len(again.Dropped) > 0 {
+		t.Fatalf("Load of what Save wrote: %v, dropped %q", err, again.Dropped)
+	}
+
+	for name, spoil := range map[string]func(n *Network){
+		"IPv6 address":       func(n *Network) { n.Member("nas").IP = netip.MustParseAddr("fd00::2") },
+		"address, no subnet": func(n *Network) { n.Subnet = netip.Prefix{} },
+		"bad key":            func(n *Network) { n.Member("nas").PubKey = "not-a-key" },
+		"null member":        func(n *Network) { n.Members["nas"] = nil },
+		"31-bit subnet":      func(n *Network) { n.Subnet = netip.MustParsePrefix("10.60.0.0/31") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, err := Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spoil(st.Networks["lab"])
+			if err := st.Save(dir); err == nil || !strings.Contains(err.Error(), "not saving "+FileName+": network lab") {
+				t.Errorf("Save should refuse, naming the network: %v", err)
+			}
+			if now, _ := os.ReadFile(filepath.Join(dir, FileName)); string(now) != string(saved) {
+				t.Errorf("Save changed the file:\n%s", now)
+			}
+		})
+	}
+}
