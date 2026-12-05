@@ -98,16 +98,28 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 				return err
 			}
 			var pub string
+			created := true
 			err = s.timed(ctx, func(ctx context.Context) (err error) {
 				if mp.Rotate {
 					pub, err = nd.RotateKey(ctx, np.Iface)
 				} else {
-					pub, _, err = nd.EnsureKey(ctx, np.Iface)
+					pub, created, err = nd.EnsureKey(ctx, np.Iface)
 				}
 				return err
 			})
 			if err != nil {
 				return fmt.Errorf("creating a key on %s: %w", mp.Node, err)
+			}
+			if !created {
+				// The plan found no key there, and the node kept one it
+				// has now: a key that came after the plan, as when another
+				// inventory set up an interface of this name in the
+				// meantime. Recorded with it, the member would make that
+				// interface this inventory's to the next plan, also if
+				// this apply stops before it gets to the node's config, so
+				// it stops here, before anything records the member.
+				return &node.StaleError{Err: fmt.Errorf("%s has a key for %s that wasn't there when wglink planned to create %s, as when another wglink inventory set it up in the meantime, so wglink didn't record %s in network %s and changed nothing there; plan again",
+					mp.Node, np.Iface, np.Iface, mp.Node, np.Name)}
 			}
 			if other := p.keyOwner(np.Name, pub, mp.Node); other != "" {
 				return fmt.Errorf("%s reported the same public key for %s as %s has; stopped before any config uses it, so check both nodes", mp.Node, np.Iface, other)

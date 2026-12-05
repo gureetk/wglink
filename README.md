@@ -691,7 +691,10 @@ that machine:
   machine still has none when `apply` gets there. A config that appeared
   in between, as when the other inventory set up a network of the same
   name meanwhile, is left as it is; `apply` stops, and the next `plan`
-  shows it as a config this inventory has no record of.
+  shows it as a config this inventory has no record of. The same goes for
+  the interface's key, which `apply` makes before any config: if the
+  machine has one by then that `plan` didn't find, `apply` stops there,
+  before it records anything of that machine in the network.
 - `wglink state rebuild` can't tell this inventory's config from the
   other's for a network of the same name and interface name, since it is
   the command that makes the state file: see "The inventory" for what it

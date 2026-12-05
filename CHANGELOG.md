@@ -526,7 +526,12 @@ Notable changes to wglink. The format follows
   interface only if it still has no config for it; otherwise it changes
   nothing, `apply` stops and drops the record it had just made of the
   member, and the next `plan` shows the config as one this inventory has
-  no record of.
+  no record of. `apply` also stops, before it records anything of the
+  member, where the node has a key for the interface that wasn't there
+  when wglink planned: `apply` makes keys before any config, and a member
+  recorded with the other inventory's key made that inventory's interface
+  this one's to the next `plan` if the `apply` stopped before it got to
+  the node's config, as at another node that couldn't be reached.
 - `state rebuild` replaced the state file with what the nodes said at that
   moment, so one run with a node down, or with one edited config, could
   lose what the file was there to keep. It now merges, member by member
