@@ -97,13 +97,14 @@ download but not a changed release. Releases after 0.4.0 also come with
 build provenance attestations, for each archive and package and for
 `SHA256SUMS`, signed by GitHub Actions while the release workflow builds
 them. Check one with the [GitHub CLI](https://cli.github.com/) before you
-install it; it fails unless a workflow in this repository built that very
-file, and prints which workflow it was:
+install it; it fails unless this repository's release workflow built that
+very file:
 
 ```sh
-gh attestation verify "wglink_${VERSION}-1_amd64.deb" --repo gureetk/wglink
-gh attestation verify "wglink-${VERSION}-1.x86_64.rpm" --repo gureetk/wglink
-gh attestation verify "wglink_${VERSION}_linux_$ARCH.tar.gz" --repo gureetk/wglink
+SIGNER=gureetk/wglink/.github/workflows/release.yml
+gh attestation verify "wglink_${VERSION}-1_amd64.deb" --repo gureetk/wglink --signer-workflow "$SIGNER"
+gh attestation verify "wglink-${VERSION}-1.x86_64.rpm" --repo gureetk/wglink --signer-workflow "$SIGNER"
+gh attestation verify "wglink_${VERSION}_linux_$ARCH.tar.gz" --repo gureetk/wglink --signer-workflow "$SIGNER"
 ```
 
 Or build it with Go 1.26 or newer:

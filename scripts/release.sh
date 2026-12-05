@@ -56,6 +56,16 @@ export SOURCE_DATE_EPOCH
 GOTOOLCHAIN=go$(cat .go-version)
 export GOTOOLCHAIN
 
+# Build flags and experiments would change the binaries. None from the
+# environment, and the build stops if go env -w set any.
+unset GOFLAGS GOEXPERIMENT
+for v in GOFLAGS GOEXPERIMENT; do
+	if [ -n "$(go env "$v")" ]; then
+		echo "$0: go env has $v=$(go env "$v"); remove it with go env -u $v" >&2
+		exit 1
+	fi
+done
+
 case $(tar --version 2>/dev/null) in
 *'GNU tar'*) ;;
 *)
