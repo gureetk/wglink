@@ -252,9 +252,9 @@ func TestOneCommandAtATime(t *testing.T) {
 		}
 	}
 	busy("apply", b.Apply(ctx, pb, func(string, ...any) {}))
-	_, err := ex.Export(ctx, "lab", "phone")
+	_, err := ex.Export(ctx, "lab", "phone", taken)
 	busy("export", err)
-	_, err = ex.ExportNewKey(ctx, "lab", "phone", phoneKey)
+	_, err = ex.ExportNewKey(ctx, "lab", "phone", phoneKey, taken)
 	busy("export with a new key", err)
 	_, err = rb.Rebuild(ctx, nil)
 	busy("state rebuild", err)
@@ -303,7 +303,10 @@ func TestExportAfterAnotherCommandChangedTheState(t *testing.T) {
 		l.apply(yaml, Options{Rotate: []string{"pve1"}})
 		_, stOther = l.files()
 	})
-	ex, err := s.Export(ctx, "lab", "phone")
+	ex, err := s.Export(ctx, "lab", "phone", func(*Exported) error {
+		t.Error("export gave out a config it didn't record")
+		return nil
+	})
 	if file := staleErr(t, err); file != state.FileName {
 		t.Errorf("the error names %s", file)
 	}
@@ -319,7 +322,7 @@ func TestExportAfterAnotherCommandChangedTheState(t *testing.T) {
 		}
 	}
 	// Run again, it works.
-	if _, err := l.session(yaml).Export(ctx, "lab", "phone"); err != nil {
+	if _, err := l.session(yaml).Export(ctx, "lab", "phone", taken); err != nil {
 		t.Fatal(err)
 	}
 	if l.psk("pve1", "phone") == "" {
@@ -344,7 +347,7 @@ func TestExportNewKey(t *testing.T) {
 		}
 	})
 	_, stBefore := l.files()
-	_, err := s.ExportNewKey(ctx, "lab", "phone", phoneKey)
+	_, err := s.ExportNewKey(ctx, "lab", "phone", phoneKey, taken)
 	if file := staleErr(t, err); file != config.FileName {
 		t.Errorf("the error names %s", file)
 	}
@@ -355,7 +358,7 @@ func TestExportNewKey(t *testing.T) {
 	// Unchanged, it records the export and the key together, and holds
 	// the lock while it writes wglink.yaml.
 	s = l.session(yaml)
-	ex, err := s.ExportNewKey(ctx, "lab", "phone", phoneKey)
+	ex, err := s.ExportNewKey(ctx, "lab", "phone", phoneKey, taken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +388,7 @@ func TestExportNewKey(t *testing.T) {
 		t.Errorf("pve1 lacks phone:\n%s", l.conf("pve1", "wg-lab"))
 	}
 
-	if _, err := l.session(withPhone(phoneKey, "pve1, nas, phone")).ExportNewKey(ctx, "lab", "phone", "not a key"); err == nil {
+	if _, err := l.session(withPhone(phoneKey, "pve1, nas, phone")).ExportNewKey(ctx, "lab", "phone", "not a key", taken); err == nil {
 		t.Error("ExportNewKey took a key that isn't one")
 	}
 }
@@ -418,7 +421,7 @@ func TestRebuildKeepsTheLockForManualNodes(t *testing.T) {
 	l := newLab(t, "pve1", "nas", "pi")
 	yaml := withPhone(phoneKey, "pve1, nas, phone, pi")
 	l.apply(yaml, Options{})
-	if _, err := l.session(yaml).Export(ctx, "lab", "phone"); err != nil {
+	if _, err := l.session(yaml).Export(ctx, "lab", "phone", taken); err != nil {
 		t.Fatal(err)
 	}
 	l.apply(yaml, Options{})

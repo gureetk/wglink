@@ -155,11 +155,11 @@ func TestExportAfterSubnetChange(t *testing.T) {
 	nodes := manualLab()
 	y1 := nodes + "  lab: {subnet: 10.50.0.0/24, members: [pve1, nas, phone]}\n"
 	l.apply(y1, Options{})
-	if _, err := l.session(y1).Export(ctx, "lab", "phone"); err != nil {
+	if _, err := l.session(y1).Export(ctx, "lab", "phone", taken); err != nil {
 		t.Fatalf("export 1: %v", err)
 	}
 	y2 := nodes + "  lab: {subnet: 10.60.0.0/24, members: [pve1, nas, phone]}\n"
-	if _, err := l.session(y2).Export(ctx, "lab", "phone"); err != nil {
+	if _, err := l.session(y2).Export(ctx, "lab", "phone", taken); err != nil {
 		t.Logf("export 2: %v", err)
 	}
 	loadsClean(t, l.dir, "export")

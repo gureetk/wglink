@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -28,6 +29,11 @@ unless --new-key replaces the pair.
 
 In a network with preshared keys, every export makes new ones: the peers
 wglink can reach store theirs, and the config carries the device's.
+
+The config is written first: nothing is stored on a peer or recorded until
+it is, so an export whose config can't be written can just be run again. A
+device has one key pair for all its networks; after a new one, export it
+for each of the others too.
 
 Then run "wglink apply" so the other members add the device as a peer.
 "wglink plan" says when a device's config has changed and needs exporting
@@ -59,6 +65,13 @@ again.`,
 				return fmt.Errorf("%s isn't in %s; add it with: wglink net join %s %s", name, network, network, name)
 			}
 			errOut := cmd.ErrOrStderr()
+			// A directory takes no config: the rename into it would fail
+			// once the key pair is made.
+			if output != "" {
+				if fi, err := os.Stat(output); err == nil && fi.IsDir() {
+					return fmt.Errorf("-o %s is a directory; give the name of the file to write the config to", output)
+				}
+			}
 			// Make sure the config has somewhere to go before making a key.
 			var file *os.File
 			if output != "" {
@@ -73,43 +86,56 @@ again.`,
 			if err != nil {
 				return err
 			}
-			// A new public key is saved in wglink.yaml by the export
-			// itself, under the lock it records the export under.
+			// The export hands the config to deliver before it stores a
+			// key on a peer or records anything, and a new public key goes
+			// into wglink.yaml only once the config with its private key
+			// is out. A config that can't be written, as to a pipe whose
+			// reader is gone, changes nothing.
 			private, pub := "", n.Manual.PubKey
+			hadKey := pub != ""
+			delivered := false
+			deliver := func(ex *engine.Exported) error {
+				key := private
+				if key == "" {
+					key = fmt.Sprintf("(the private key from %s's first export)", name)
+				}
+				text := wgconf.WithPresharedKeys(wgconf.WithPrivateKey(ex.Config, key), ex.PSKs)
+				if file == nil {
+					if _, err := cmd.OutOrStdout().Write(text); err != nil {
+						return fmt.Errorf("couldn't write the config: %w", err)
+					}
+				} else if err := finishPrivate(file, text, output); err != nil {
+					return fmt.Errorf("couldn't write the config to %s: %w", output, err)
+				}
+				delivered = true
+				return nil
+			}
 			var ex *engine.Exported
 			if pub == "" || newKey {
 				if private, pub, err = wgconf.GenerateKey(); err != nil {
 					return err
 				}
-				ex, err = s.ExportNewKey(cmd.Context(), network, name, pub)
+				ex, err = s.ExportNewKey(cmd.Context(), network, name, pub, deliver)
 			} else {
-				ex, err = s.Export(cmd.Context(), network, name)
+				ex, err = s.Export(cmd.Context(), network, name, deliver)
 			}
-			if err != nil {
+			if !delivered {
 				if ex != nil && ex.Plan != nil {
 					engine.WritePlan(errOut, ex.Plan, style(errOut))
 				}
 				return err
 			}
 
-			key := private
-			if key == "" {
-				key = fmt.Sprintf("(the private key from %s's first export)", name)
-			}
-			text := wgconf.WithPresharedKeys(wgconf.WithPrivateKey(ex.Config, key), ex.PSKs)
-			if file == nil {
-				if _, err := cmd.OutOrStdout().Write(text); err != nil {
-					return err
-				}
-			} else if err := finishPrivate(file, text, output); err != nil {
-				return err
-			}
-
+			// The config is out. What follows holds even if storing a key
+			// or recording the export failed after that (err).
 			switch {
 			case private != "":
 				fmt.Fprintf(errOut, "Made a new key pair for %s. Its private key is only in this config, so keep it safe.\n", name)
 			default:
 				fmt.Fprintf(errOut, "wglink doesn't keep %s's private key: fill in the one from its first export, or use --new-key.\n", name)
+			}
+			if private != "" {
+				warnOtherNetworks(errOut, i, network, name, hadKey)
 			}
 			if len(ex.Missing) > 0 {
 				fmt.Fprintf(errOut, "Left out %s, which %s no key yet; run \"wglink apply\", then export again.\n", strings.Join(ex.Missing, ", "), plural(len(ex.Missing), "has", "have"))
@@ -118,18 +144,43 @@ again.`,
 				fmt.Fprintf(errOut, "Couldn't reach %s to give %s a preshared key, so the config has none for %s; export again once %s.\n",
 					strings.Join(ex.NoPSK, ", "), plural(len(ex.NoPSK), "it", "them"), plural(len(ex.NoPSK), "it", "them"), plural(len(ex.NoPSK), "it's reachable", "they're reachable"))
 			}
-			if len(ex.PSKs) > 0 {
+			if len(ex.PSKs) > 0 && err == nil {
 				fmt.Fprintf(errOut, "Stored new preshared keys for %s on %s.\n", name, strings.Join(slices.Sorted(maps.Keys(ex.PSKs)), ", "))
 			}
 			if !ex.Plan.Empty() || private != "" || len(ex.PSKs) > 0 {
 				fmt.Fprintf(errOut, "Run \"wglink apply\" so the other members of %s update their side.\n", network)
 			}
-			return nil
+			return err
 		},
 	}
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write the config to this file (mode 0600) instead of stdout")
 	cmd.Flags().BoolVar(&newKey, "new-key", false, "make a new key pair; the device needs the new config")
 	return cmd
+}
+
+// warnOtherNetworks says, after an export that made the device a new key
+// pair, that its configs for its other networks need the new private key
+// too: a device has one key pair for all of them. With a key pair before
+// (hadKey), those configs still have the old one, which stops working
+// there once their other members are applied; plan says so too.
+func warnOtherNetworks(w io.Writer, i *inventory, network, name string, hadKey bool) {
+	var others, cmds []string
+	for _, other := range i.inv.NetworkNames() {
+		if _, ok := i.inv.Networks[other].Member(name); ok && other != network {
+			others = append(others, other)
+			cmds = append(cmds, fmt.Sprintf("\"wglink export %s %s\"", other, name))
+		}
+	}
+	if len(others) == 0 {
+		return
+	}
+	if hadKey {
+		fmt.Fprintf(w, "%s is also in %s. %s there still %s the old key pair, which stops working once the other members are applied: export %s again with %s, and fill in the private key from this config.\n",
+			name, strings.Join(others, ", "), plural(len(others), "Its config", "Its configs"), plural(len(others), "has", "have"), plural(len(others), "it", "them"), strings.Join(cmds, ", "))
+		return
+	}
+	fmt.Fprintf(w, "%s is also in %s: export %s there too with %s, and fill in the private key from this config.\n",
+		name, strings.Join(others, ", "), name, strings.Join(cmds, ", "))
 }
 
 // finishPrivate writes data to a temp file made by os.CreateTemp, which only

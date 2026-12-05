@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/ipam"
+	"github.com/gureetk/wglink/internal/state"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
@@ -36,31 +38,52 @@ func ExportText(i wgconf.Interface, member string) []byte {
 	return append([]byte(head), text...)
 }
 
-// Export works out a manual member's config and records it as given, so
-// plan can tell when it goes stale. The member's public key must already be
-// in wglink.yaml. In a network with preshared keys, each peer it can reach
-// stores a new one for the member, and Export returns them for the config.
+// Deliver hands an export's config to whoever loads it on the device: the
+// CLI writes it to stdout or to a file. Export calls it under the
+// inventory's lock, once it has checked that nothing changed since it
+// planned, and before it stores or records anything: if it returns an
+// error, no peer has stored a key and neither the state file nor
+// wglink.yaml has changed, so the export can simply be run again. Only a
+// config that has gone out is recorded, and only a key pair whose private
+// key has gone out is saved.
+type Deliver func(*Exported) error
+
+// Export works out a manual member's config, delivers it, and records it as
+// given, so plan can tell when it goes stale. The member's public key must
+// already be in wglink.yaml. In a network with preshared keys, the config
+// has a new one for each peer it can reach, and once it is delivered each
+// of those peers stores its own; Export returns them for the config.
 //
 // The plan is made first, without the lock. Then Export takes the lock,
 // checks that wglink.yaml and the state file are still the ones it planned
-// from (a *ChangedError if not, with nothing stored), and holds the lock
-// until the keys are stored and the state file is saved.
-func (s *Session) Export(ctx context.Context, network, member string) (*Exported, error) {
-	return s.export(ctx, network, member, "")
+// from (a *ChangedError if not, with nothing delivered or stored), and
+// holds the lock until the config is delivered, the keys are stored and
+// the state file is saved.
+//
+// A peer that fails to store its key, once the config has gone out, doesn't
+// stop the others, and the export is recorded all the same, with the keys
+// the config has: plan then asks for the member to be exported again,
+// naming that peer. The error says what failed, and Exported is returned
+// with it.
+func (s *Session) Export(ctx context.Context, network, member string, deliver Deliver) (*Exported, error) {
+	return s.export(ctx, network, member, "", deliver)
 }
 
 // ExportNewKey is Export for a device that gets a new key pair, whose
 // public key is pub: the config is worked out with pub as the member's key,
-// and wglink.yaml gets pub once the export is recorded, before the lock is
-// released, so that no other command sees one without the other.
-func (s *Session) ExportNewKey(ctx context.Context, network, member, pub string) (*Exported, error) {
+// and wglink.yaml gets pub once the config is delivered, before the lock
+// is released, so that no other command sees one without the other.
+func (s *Session) ExportNewKey(ctx context.Context, network, member, pub string, deliver Deliver) (*Exported, error) {
 	if !wgconf.ValidKey(pub) {
 		return nil, fmt.Errorf("the new public key for %s isn't a valid WireGuard key", member)
 	}
-	return s.export(ctx, network, member, pub)
+	return s.export(ctx, network, member, pub, deliver)
 }
 
-func (s *Session) export(ctx context.Context, network, member, newKey string) (*Exported, error) {
+func (s *Session) export(ctx context.Context, network, member, newKey string, deliver Deliver) (*Exported, error) {
+	if deliver == nil {
+		return nil, errors.New("export: nowhere to deliver the config")
+	}
 	if newKey != "" && s.manual(member) {
 		s.Inv.Nodes[member].Manual.PubKey = newKey
 	}
@@ -73,13 +96,20 @@ func (s *Session) export(ctx context.Context, network, member, newKey string) (*
 		return nil, err
 	}
 	defer unlock()
-	if err := s.recordExport(ctx, e); err != nil {
-		return nil, err
+	ex.Config = e.text
+	if err := deliver(ex); err != nil {
+		return nil, fmt.Errorf("%w; wglink stored and recorded nothing, so run the export again", err)
 	}
+	// The config is out: from here on, whatever fails, what it holds is
+	// recorded as far as it can be.
+	err = s.recordExport(ctx, e)
 	if newKey != "" {
-		if err := s.saveManualKey(member, newKey); err != nil {
-			return nil, err
+		if kerr := s.saveManualKey(member, newKey); kerr != nil {
+			err = errors.Join(err, fmt.Errorf("couldn't save %s's new public key in %s: %w; it is %s: put it there by hand, under %s's manual: pubkey", member, config.FileName, kerr, newKey, member))
 		}
+	}
+	if err != nil {
+		return ex, fmt.Errorf("the config was given out, but: %w", err)
 	}
 	return ex, nil
 }
@@ -167,17 +197,25 @@ func (s *Session) planExport(ctx context.Context, network, member string, fresh 
 
 // recordExport stores an export's new preshared keys on the member's peers
 // and records the export in the state file. Its caller holds the
-// inventory's lock.
+// inventory's lock, and has delivered the config.
+//
+// A peer that fails to store its key doesn't stop the others, and the
+// export is recorded with every key the config has: the device has them
+// all once it loads the config. Plan then finds that peer's key different
+// from the one the device was given, and asks for an export again, naming
+// the peer; until then, apply leaves that pair without a preshared key.
+// The errors are returned, joined.
 func (s *Session) recordExport(ctx context.Context, e *exporting) error {
 	n, member := e.n, e.member
+	var errs []error
 	for _, peer := range keys(e.psks) {
 		nd, err := s.Node(peer)
-		if err != nil {
-			return err
+		if err == nil {
+			psk := map[string]string{member: e.psks[peer]}
+			err = s.timed(ctx, func(ctx context.Context) error { return nd.SetPSKs(ctx, n.IfaceName(), psk) })
 		}
-		psk := map[string]string{member: e.psks[peer]}
-		if err := s.timed(ctx, func(ctx context.Context) error { return nd.SetPSKs(ctx, n.IfaceName(), psk) }); err != nil {
-			return fmt.Errorf("storing a preshared key for %s on %s: %w", member, peer, err)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("storing a preshared key for %s on %s: %w; \"wglink plan\" asks for %s to be exported again once %s can store it", member, peer, err, member, peer))
 		}
 	}
 	a := e.a
@@ -194,10 +232,10 @@ func (s *Session) recordExport(ctx context.Context, e *exporting) error {
 		sm.PSKs = e.given
 	}
 	if err := s.SaveState(); err != nil {
-		return err
+		errs = append(errs, fmt.Errorf("couldn't record the export in %s: %w", state.FileName, err))
 	}
 	e.ex.Config = e.text
-	return nil
+	return errors.Join(errs...)
 }
 
 // saveManualKey saves a manual node's new public key in wglink.yaml. Its

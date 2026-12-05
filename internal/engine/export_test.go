@@ -34,7 +34,7 @@ func TestManualNode(t *testing.T) {
 
 	// The CLI saves a key, then exports.
 	keyed := withPhone(phoneKey, "pve1, nas, phone")
-	ex, err := l.session(keyed).Export(ctx, "lab", "phone")
+	ex, err := l.session(keyed).Export(ctx, "lab", "phone", taken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestManualNode(t *testing.T) {
 	if _, p = l.plan(three, Options{}); members(p, "lab")["phone"].Action != Export || !strings.Contains(render(p), "its config changed") {
 		t.Errorf("plan after pi joined:\n%s", render(p))
 	}
-	ex, err = l.session(three).Export(ctx, "lab", "phone")
+	ex, err = l.session(three).Export(ctx, "lab", "phone", taken)
 	if err != nil || !strings.Contains(string(ex.Config), "# pi\n") {
 		t.Fatalf("export with pi: %v\n%s", err, ex.Config)
 	}
@@ -117,11 +117,11 @@ func TestExportErrors(t *testing.T) {
 		{"lab", "phone", "phone isn't in network lab"},
 		{"lab", "nas", "nas isn't a manual node"},
 	} {
-		if _, err := l.session(yaml).Export(ctx, c.network, c.node); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := l.session(yaml).Export(ctx, c.network, c.node, taken); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("export %s %s: %v, want %q", c.network, c.node, err, c.want)
 		}
 	}
-	if _, err := l.session(withPhone("", "pve1, phone")).Export(ctx, "lab", "phone"); err == nil || !strings.Contains(err.Error(), "no public key") {
+	if _, err := l.session(withPhone("", "pve1, phone")).Export(ctx, "lab", "phone", taken); err == nil || !strings.Contains(err.Error(), "no public key") {
 		t.Errorf("keyless export: %v", err)
 	}
 }
@@ -132,7 +132,7 @@ func TestExportHub(t *testing.T) {
 	l := newLab(t, "pve1", "nas")
 	yaml := strings.Replace(withPhone(phoneKey, "pve1, nas, phone"), "members: [pve1, nas, phone]", "members: [pve1, nas, phone], hub: phone", 1)
 	l.apply(yaml, Options{})
-	ex, err := l.session(yaml).Export(ctx, "lab", "phone")
+	ex, err := l.session(yaml).Export(ctx, "lab", "phone", taken)
 	if err != nil {
 		t.Fatal(err)
 	}

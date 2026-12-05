@@ -32,7 +32,7 @@ func TestExportHashUnchanged(t *testing.T) {
 	l := newLab(t, "pve1", "nas")
 	yaml := strings.Replace(withPhone(phoneKey, "pve1, nas, phone"), "members: [pve1, nas, phone]", "members: [pve1, nas, phone], hub: phone, psk: true, ipv6: auto", 1)
 	l.apply(yaml, Options{})
-	ex, err := l.session(yaml).Export(ctx, "lab", "phone")
+	ex, err := l.session(yaml).Export(ctx, "lab", "phone", taken)
 	if err != nil {
 		t.Fatal(err)
 	}

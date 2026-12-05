@@ -135,7 +135,7 @@ func TestExportBesideABrokenNetwork(t *testing.T) {
 		"  road: {members: [nas, phone]}\n"
 	l.apply(inv, Options{})
 	broken := strings.Replace(inv, "  lab: {members: [pve1, nas]}\n", "  lab: {subnet: 10.50.0.0/30, members: {pve1: auto, nas: auto, pi: auto}}\n", 1)
-	ex, err := l.session(broken).Export(ctx, "road", "phone")
+	ex, err := l.session(broken).Export(ctx, "road", "phone", taken)
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestExportBesideABrokenNetwork(t *testing.T) {
 	}
 	// The broken network itself still can't be exported.
 	withPhone := strings.Replace(broken, "nas: auto, pi: auto}", "nas: auto, pi: auto, phone: auto}", 1)
-	if _, err := l.session(withPhone).Export(ctx, "lab", "phone"); err == nil || err.Error() != "can't work out addresses for lab" {
+	if _, err := l.session(withPhone).Export(ctx, "lab", "phone", taken); err == nil || err.Error() != "can't work out addresses for lab" {
 		t.Errorf("export from lab: %v", err)
 	}
 }

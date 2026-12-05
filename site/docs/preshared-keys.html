@@ -91,7 +91,9 @@ A key file that <code>wg</code> can't read, say after a hand edit, gets a new ke
 one keeps the key its config has and leaves the file alone, as above. A node
 never puts such a file into a config: it stops with an error that names the
 file, and <code>wglink rotate</code> replaces it. For a phone, each <code>wglink export</code> makes new keys: its peers store theirs,
-and the config carries the phone's.</p>
+and the config carries the phone's. A peer that can't store its key once
+the config is written doesn't stop the others; <code>plan</code> then asks for the
+phone to be exported again, naming that peer.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="ipv6.html"><span>Previous</span>IPv6</a>

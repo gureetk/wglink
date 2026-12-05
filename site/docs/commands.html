@@ -486,6 +486,11 @@ unless --new-key replaces the pair.
 In a network with preshared keys, every export makes new ones: the peers
 wglink can reach store theirs, and the config carries the device&#39;s.
 
+The config is written first: nothing is stored on a peer or recorded until
+it is, so an export whose config can&#39;t be written can just be run again. A
+device has one key pair for all its networks; after a new one, export it
+for each of the others too.
+
 Then run &#34;wglink apply&#34; so the other members add the device as a peer.
 &#34;wglink plan&#34; says when a device&#39;s config has changed and needs exporting
 again.
