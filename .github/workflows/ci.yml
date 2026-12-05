@@ -175,7 +175,13 @@ jobs:
     # (TestChattyWireguardGo), and scripts cut off while wg-quick runs
     # (TestCutOffWithRealTools). The tests that set up units on this runner
     # itself are left to the job above.
-    runs-on: ubuntu-latest
+    #
+    # On Ubuntu 24.04: on 26.04 (ubuntu-latest) AppArmor's profiles for wg
+    # and wg-quick leave no way to wireguard-go. wg-quick may not start it
+    # ("/usr/bin/wireguard-go: Permission denied") and wg may not open
+    # /run/wireguard, where its sockets are. That is the distribution's
+    # doing, with or without wglink.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
