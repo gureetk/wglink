@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gureetk/wglink/internal/nodetest"
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // CF-04, on the node. The lock in the inventory's directory keeps two
@@ -411,6 +412,86 @@ func TestAFlockThatCannotLock(t *testing.T) {
 			}
 			if _, err := e.n.Remove(ctx, "wg-lab"); err != nil {
 				t.Errorf("remove where flock can't lock: %v", err)
+			}
+		})
+	}
+}
+
+// TestAWriteThatCreates: a write that wglink planned for a node without a
+// config is made only if the node still has none. A config that came in
+// between is one the plan never saw: wglink plans whether it may replace a
+// config that isn't its inventory's own (--adopt, and its state file), and
+// about this one it never asked. Before, the write replaced a config with
+// wglink's marker without a word, and with --adopt, which holds for the
+// whole run, any config.
+func TestAWriteThatCreates(t *testing.T) {
+	const theirs = "# Managed by wglink (network lab). Edits here are replaced on the next apply.\n[Interface]\nAddress = 10.50.0.1/24\nListenPort = 51999\n"
+	appeared := "is on this node now and wasn't when wglink planned to create wg-lab"
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			nodetest.NeedStubs(t, shell)
+			e := setup(t, shell, "systemd")
+			e.n.EnsureKey(ctx, "wg-lab")
+			for _, c := range []struct {
+				what, conf string
+				adopt      bool
+			}{
+				{"another inventory's config", theirs, false},
+				{"another inventory's config, with --adopt", theirs, true},
+				{"someone's own config, with --adopt", "[Interface]\nListenPort = 51999\nPrivateKey = x\n", true},
+			} {
+				e.WriteFile("wg-lab.conf", c.conf)
+				before, log := content(t, e), e.Log()
+				_, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51820"), New: true, Adopt: c.adopt, Revert: time.Minute})
+				if err == nil || !strings.Contains(err.Error(), appeared) || !strings.Contains(err.Error(), "plan again") {
+					t.Errorf("%s came after the plan: the write said %v", c.what, err)
+				}
+				// wglink can tell this refusal from any other failure.
+				var stale *StaleError
+				if !errors.As(err, &stale) {
+					t.Errorf("%s came after the plan: the error is a %T, want a *StaleError", c.what, err)
+				}
+				if now := content(t, e); !maps.Equal(now, before) {
+					t.Errorf("%s came after the plan, and the write changed files: %v, before %v", c.what, names(now), names(before))
+				}
+				// It checked the key, which changes nothing, and that is all.
+				if ran := strings.TrimPrefix(e.Log(), log); ran != "wg pubkey\n" {
+					t.Errorf("%s came after the plan, and the write ran:\n%s", c.what, ran)
+				}
+				if e.Timer("wg-lab") {
+					t.Errorf("%s came after the plan, and the write set a timer", c.what)
+				}
+			}
+			// With no config there, as planned, it creates one; a link
+			// that leads nowhere is no config, to the probe either.
+			os.Remove(filepath.Join(e.Dir, "wg-lab.conf"))
+			if err := os.Symlink(filepath.Join(e.Dir, "gone"), filepath.Join(e.Dir, "wg-lab.conf")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51820"), New: true}); err != nil {
+				t.Fatalf("a write that creates, on a node without a config: %v", err)
+			}
+			if port := portOf(e, "wg-lab.conf"); port != "51820" {
+				t.Errorf("the new config listens on %q", port)
+			}
+			// A write over another config than the one planned from is
+			// refused the same way; any other failure is not.
+			var stale *StaleError
+			_, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51820"), Mode: wgconf.Live, Have: wgconf.Public(withPort("51777"))})
+			if !errors.As(err, &stale) {
+				t.Errorf("a live write over another config than planned: %T %v, want a *StaleError", err, err)
+			}
+			e.WriteFile("wg-lab.key", "not a key\n")
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51821")}); err == nil || errors.As(err, &stale) {
+				t.Errorf("a write that failed for another reason: %T %v", err, err)
+			}
+			e.n.RotateKey(ctx, "wg-lab")
+			// The caller can't ask for both.
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51821"), New: true, Have: withPort("51820")}); err == nil {
+				t.Error("a write both for a node without a config and over one was accepted")
+			}
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51821"), New: true, Mode: wgconf.Live}); err == nil {
+				t.Error("a live write for a node without a config was accepted")
 			}
 		})
 	}

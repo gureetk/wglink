@@ -489,3 +489,183 @@ func TestSessionFromNewTakesTheLock(t *testing.T) {
 		t.Errorf("apply: %v", err)
 	}
 }
+
+// beforeFirstWrite has fn called once, just before the session's first
+// write of a config to any node.
+func beforeFirstWrite(s *Session, fn func()) {
+	var once sync.Once
+	inner := s.newRunner
+	s.newRunner = func(node *config.Node) (runner.Runner, error) {
+		r, err := inner(node)
+		if err != nil {
+			return nil, err
+		}
+		return writeHook{r, func() { once.Do(fn) }}, nil
+	}
+}
+
+type writeHook struct {
+	runner.Runner
+	before func()
+}
+
+func (h writeHook) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, error) {
+	if bytes.Contains(stdin, []byte("\nWG_CONFIG=")) {
+		h.before()
+	}
+	return h.Runner.Run(ctx, argv, stdin)
+}
+
+// The lock beside wglink.yaml is one inventory's. Two inventories that
+// manage one node each have their own, so nothing on the controller keeps
+// their commands apart, and on the node their scripts share the names of
+// the files they have on their way (Stage 2 sign-off, owner note B). The
+// node's own lock does: while a script of one is in the middle of a change
+// there, the other's stops at that node and changes nothing on it.
+func TestTwoInventoriesOnOneNode(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	if !l.fakes["pve1"].HasFlock() {
+		t.Skip("the fakes' userland on this machine has no flock")
+	}
+	other := l.otherInventory()
+	const otherNet = base + "  backup: {members: [pve1, nas]}\n"
+	a, pa := l.plan(labNet, Options{})
+	b, pb := other.plan(otherNet, Options{})
+	for _, f := range l.fakes {
+		f.LockWait(0)
+	}
+
+	// A makes pve1's key and is held there, inside "wg genkey".
+	hold := l.fakes["pve1"].Hold("wg-genkey")
+	done := make(chan error, 1)
+	go func() { done <- a.Apply(ctx, pa, func(string, ...any) {}) }()
+	hold.Reached()
+
+	err := b.Apply(ctx, pb, func(string, ...any) {})
+	if err == nil || !strings.Contains(err.Error(), "pve1") || !strings.Contains(err.Error(), "another wglink run is changing files in") {
+		t.Errorf("the other inventory's apply, while a script changes pve1: %v", err)
+	}
+	if entries, _ := os.ReadDir(l.fakes["pve1"].Dir); len(entries) != 1 || entries[0].Name() != "wg-lab.key.new" {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("pve1 holds %v, want only the first apply's key on its way", names)
+	}
+
+	hold.Release()
+	if err := <-done; err != nil {
+		t.Fatalf("the apply that was first on pve1: %v", err)
+	}
+	// With pve1 free again the other inventory's apply goes through, and
+	// each has its own interface there.
+	other.apply(otherNet, Options{})
+	if l.conf("pve1", "wg-lab") == "" || l.conf("pve1", "wg-backup") == "" {
+		t.Errorf("pve1 should have both networks' configs")
+	}
+	if _, p := l.plan(labNet, Options{}); !p.Empty() {
+		t.Errorf("the first inventory's plan after both applied:\n%s", render(p))
+	}
+}
+
+// A config that appears on a node between the plan and the apply, here
+// from another inventory with a network of the same name, is one the plan
+// never saw. The plan would have refused to change it without --adopt
+// (its state file doesn't record it). An apply made from the older plan
+// must not replace it either: before, it did, without a word. Nor may the
+// apply leave a record of the member behind, which it makes before it
+// writes: by that record the next plan would take the config for this
+// inventory's own.
+func TestApplyAfterAConfigAppearedOnANode(t *testing.T) {
+	const theirNet = base + "  lab: {subnet: 10.77.0.0/24, members: [pve1]}\n"
+	for _, c := range []struct {
+		name string
+		opts Options
+		// When the other inventory sets its network up: before the apply
+		// starts, or just before it writes its first config.
+		midway bool
+	}{
+		{"before the apply", Options{}, false},
+		{"before the apply, with --adopt", Options{Adopt: true}, false},
+		// The apply has made a key on each node by then, and recorded it.
+		{"between the apply's keys and its configs", Options{}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := newLab(t, "pve1", "nas")
+			other := l.otherInventory()
+			var theirs string
+			setUp := func() {
+				// The other inventory sets up its own "lab" on pve1 alone.
+				other.apply(theirNet, Options{})
+				theirs = l.conf("pve1", "wg-lab")
+			}
+			a := l.session(labNet)
+			if c.midway {
+				beforeFirstWrite(a, func() {
+					if _, err := os.Stat(filepath.Join(l.fakes["pve1"].Dir, "wg-lab.key")); err != nil {
+						t.Errorf("the apply hadn't made pve1's key yet: %v", err)
+					}
+					setUp()
+				})
+			}
+			pa, err := a.Plan(ctx, c.opts)
+			if err != nil || len(pa.Problems) > 0 || members(pa, "lab")["pve1"].Action != Create {
+				t.Fatalf("plan: %v, %v\n%s", err, pa.Problems, render(pa))
+			}
+			if !c.midway {
+				setUp()
+			}
+			err = a.Apply(ctx, pa, func(string, ...any) {})
+			if !strings.Contains(theirs, "10.77.0.") {
+				t.Fatalf("the other inventory's config:\n%s", theirs)
+			}
+			if err == nil || !strings.Contains(err.Error(), "is on this node now and wasn't when wglink planned to create wg-lab") {
+				t.Errorf("apply after a config appeared on pve1: %v", err)
+			}
+			if now := l.conf("pve1", "wg-lab"); now != theirs {
+				t.Errorf("apply replaced a config its plan never saw:\n%s", now)
+			}
+			// The state file doesn't claim it, so a new plan says what it
+			// is, and that it takes --adopt.
+			s, p := l.plan(labNet, Options{})
+			if sn := s.State.Networks["lab"]; sn != nil && sn.Members["pve1"] != nil {
+				t.Errorf("the state file records pve1 as a member: %+v", sn.Members["pve1"])
+			}
+			if !said(p.Problems, "pve1", "this inventory's state file doesn't record it") {
+				t.Errorf("the plan after: %v\n%s", p.Problems, render(p))
+			}
+		})
+	}
+}
+
+// Only the record an apply made itself goes when a node refuses a write
+// as not planned for. A member the state file had before keeps its record:
+// its interface is this inventory's whatever was done to its config.
+func TestARefusedWriteKeepsAnEarlierRecord(t *testing.T) {
+	l := newLab(t, "pve1", "nas", "pi")
+	l.apply(labNet, Options{})
+	before := l.session(labNet).State.Networks["lab"].Members["pve1"]
+	if before == nil || before.PubKey == "" {
+		t.Fatalf("pve1's record after the first apply: %+v", before)
+	}
+
+	// Adding pi gives pve1 a new peer, which loads live.
+	a, pa := l.plan(threeNet, Options{})
+	if got := members(pa, "lab")["pve1"].Action; got != Live {
+		t.Fatalf("pve1's action = %v, want a live change\n%s", got, render(pa))
+	}
+	// Someone edits pve1's config before the apply.
+	path := filepath.Join(l.fakes["pve1"].Dir, "wg-lab.conf")
+	conf, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, append(conf, "# a note\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := a.Apply(ctx, pa, func(string, ...any) {})
+	if err == nil || !strings.Contains(err.Error(), "changed on this node after wglink planned this change") {
+		t.Fatalf("apply over an edited config: %v", err)
+	}
+	after := l.session(threeNet).State.Networks["lab"].Members["pve1"]
+	if after == nil || after.PubKey != before.PubKey || after.IP != before.IP {
+		t.Errorf("pve1's record after the refused write: %+v, want it as before: %+v", after, before)
+	}
+}
