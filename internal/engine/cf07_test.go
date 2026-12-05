@@ -170,7 +170,39 @@ func TestSameNetworkNameInOtherInventory(t *testing.T) {
 			if _, p := second.plan(c.yaml, Options{}); !p.Empty() || len(p.Problems) > 0 {
 				t.Errorf("the second inventory's plan after adopting:\n%s", render(p))
 			}
+
+			// What the first inventory sees then. Under another network's
+			// marker the config is no longer its own, though the state
+			// file still has the name and the member. Under the same
+			// marker, and with the key --adopt kept, nothing tells the two
+			// apart: the plan shows the config as changed on the node.
+			_, p = first.plan(labNet, Options{})
+			m = members(p, "lab")["pve1"]
+			if c.rebuild {
+				if len(p.Problems) > 0 || m.Action == Keep || !m.Drift {
+					t.Errorf("the first inventory's plan after the other adopted:\n%s", render(p))
+				}
+			} else if len(p.Problems) != 1 || !said(p.Problems, "pve1: wg-lab.conf there "+markerWarning+", for a network named home,", "--adopt") || said(p.Problems, "wglink state rebuild") {
+				t.Errorf("the first inventory's plan after the other adopted:\n%s", render(p))
+			}
 		})
+	}
+}
+
+// TestJoiningMemberFindsAnotherInventorysConfig: the second inventory has
+// a network lab, as the first one has, and pve1 isn't in it yet. When pve1
+// joins, the wg-lab.conf that the first inventory wrote there has the name
+// and the marker of the second one's network. Its state file records lab,
+// but not pve1 as a member of it.
+func TestJoiningMemberFindsAnotherInventorysConfig(t *testing.T) {
+	first := newLab(t, "pve1", "nas", "pi")
+	first.apply(base+"  lab: {members: [pve1]}\n", Options{})
+	second := first.otherInventory()
+	second.apply(base+"  lab: {members: [nas, pi]}\n", Options{})
+	clearLog(first, "pve1")
+	refused(t, second, labThree, Options{}, "pve1", "pve1: wg-lab.conf there "+markerWarning+", for a network named lab,", "--adopt")
+	if _, p := second.plan(labThree, Options{}); len(p.Problems) != 1 || len(p.Removals) > 0 {
+		t.Errorf("the second inventory's plan:\n%s", render(p))
 	}
 }
 
@@ -717,6 +749,118 @@ func TestFailedWriteLeavesARecordedConfig(t *testing.T) {
 	l.apply(labThree, Options{})
 	if _, p := l.plan(labThree, Options{}); !p.Empty() || len(p.Problems) > 0 {
 		t.Errorf("not converged:\n%s", render(p))
+	}
+}
+
+// TestRecordedOn goes through the two rules that make a config with
+// wglink's marker this inventory's: the recorded interface name with the
+// network's marker, or the network's marker with the member's recorded key.
+func TestRecordedOn(t *testing.T) {
+	const k1, k2, k9 = "pub000000000000000000000000000000000000001A=", "pub000000000000000000000000000000000000002A=", "pub000000000000000000000000000000000000009A="
+	st := state.New()
+	st.Net("lab").Iface = "wg-lab"
+	st.Net("lab").Member("nas").PubKey = k1
+	st.Net("lab").Member("pi") // no key recorded, as after a rebuild that couldn't read one
+	st.Net("home").Member("nas").PubKey = k2
+	s := &Session{State: st}
+	key := func(k string) *node.Iface { return &node.Iface{PubKey: k} }
+	for _, c := range []struct {
+		name, node string
+		managed    map[string]string
+		ifaces     map[string]*node.Iface
+		want       map[string]string
+	}{
+		{"the recorded name and the marker", "nas", map[string]string{"wg-lab": "lab"}, nil, map[string]string{"wg-lab": "lab"}},
+		{"the recorded name, no key recorded", "pi", map[string]string{"wg-lab": "lab"}, nil, map[string]string{"wg-lab": "lab"}},
+		{"the recorded name, another key in the file", "nas", map[string]string{"wg-lab": "lab"}, map[string]*node.Iface{"wg-lab": key(k9)}, map[string]string{"wg-lab": "lab"}},
+		{"the recorded name, a marker that can't be read", "nas", map[string]string{"wg-lab": ""}, nil, map[string]string{"wg-lab": "lab"}},
+		{"the recorded name, another network's marker", "nas", map[string]string{"wg-lab": "home"}, nil, map[string]string{}},
+		{"the name a network gets by default", "nas", map[string]string{"wg-home": "home"}, nil, map[string]string{"wg-home": "home"}},
+		{"the recorded name on a node that isn't a member", "pve1", map[string]string{"wg-lab": "lab"}, nil, map[string]string{}},
+		{"a network the state file doesn't have", "nas", map[string]string{"wg-x": "x"}, map[string]*node.Iface{"wg-x": key(k1)}, map[string]string{}},
+		{"another name, the recorded key", "nas", map[string]string{"wg-old": "lab"}, map[string]*node.Iface{"wg-old": key(k1)}, map[string]string{"wg-old": "lab"}},
+		{"another name, another key", "nas", map[string]string{"wg-old": "lab"}, map[string]*node.Iface{"wg-old": key(k9)}, map[string]string{}},
+		{"another name, the key recorded for another network", "nas", map[string]string{"wg-old": "lab"}, map[string]*node.Iface{"wg-old": key(k2)}, map[string]string{}},
+		{"another name, not asked about", "nas", map[string]string{"wg-old": "lab"}, nil, map[string]string{}},
+		{"another name, no key file and no key recorded", "pi", map[string]string{"wg-old": "lab"}, map[string]*node.Iface{"wg-old": key("")}, map[string]string{}},
+		{"another name, no key file", "nas", map[string]string{"wg-old": "lab"}, map[string]*node.Iface{"wg-old": key("")}, map[string]string{}},
+		{"the key under another name, and the recorded name", "nas", map[string]string{"wg-old": "lab", "wg-lab": "lab"}, map[string]*node.Iface{"wg-old": key(k1)}, map[string]string{"wg-old": "lab"}},
+		{"the key under both names", "nas", map[string]string{"wg-old": "lab", "wg-lab": "lab"}, map[string]*node.Iface{"wg-old": key(k1), "wg-lab": key(k1)}, map[string]string{"wg-old": "lab", "wg-lab": "lab"}},
+		{"two networks", "nas", map[string]string{"wg-lab": "lab", "wg-home": "home", "wg-x": "x"}, nil, map[string]string{"wg-lab": "lab", "wg-home": "home"}},
+	} {
+		f := &node.Facts{Managed: c.managed, Ifaces: c.ifaces}
+		if got := s.recordedOn(c.node, f); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%s: recorded on %s = %v, want %v", c.name, c.node, got, c.want)
+		}
+	}
+}
+
+// TestOtherNetworksWithNetScope: with --net, nodes aren't asked about the
+// interfaces of the networks left out. Those are still this inventory's,
+// by their recorded names: not listed, not in use, and no reason to ask a
+// node a second time.
+func TestOtherNetworksWithNetScope(t *testing.T) {
+	const both = base + "  lab: {members: [pve1, nas]}\n  home: {members: [pve1, pi]}\n"
+	l := newLab(t, "pve1", "nas", "pi")
+	l.apply(both, Options{})
+	s, probes := l.countingSession(both, nil)
+	p, err := s.Plan(ctx, Options{Networks: []string{"lab"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Empty() || len(p.Problems) > 0 || len(p.Warnings) > 0 {
+		t.Errorf("plan --net lab:\n%s", render(p))
+	}
+	if rec := p.recorded["pve1"]; len(rec) != 2 || rec["wg-lab"] != "lab" || rec["wg-home"] != "home" || !p.own["pve1"]["wg-home"] {
+		t.Errorf("recorded on pve1 = %v, own = %v", rec, p.own["pve1"])
+	}
+	if got := fmt.Sprint(probes["pve1"].Load(), probes["nas"].Load(), probes["pi"].Load()); got != "1 1 0" {
+		t.Errorf("probes of pve1, nas and pi: %s", got)
+	}
+}
+
+// TestPruneWithNetScope: --prune goes by node, whatever --net says, and the
+// network its removal names is the marker's, which can be the name of one
+// of this inventory's own networks. Here that network isn't planned, so
+// nothing would record pve1 in it again if pruning forgot it.
+func TestPruneWithNetScope(t *testing.T) {
+	first := newLab(t, "pve1", "nas", "pi")
+	first.apply(labNet, Options{})
+	second := first.otherInventory()
+	const theirs = base + "  lab: {iface: wglab, members: [pve1, pi]}\n  home: {members: [pve1, pi]}\n"
+	second.apply(theirs, Options{})
+	before := second.loadState()
+	opts := Options{Networks: []string{"home"}, Prune: []string{"wg-lab"}}
+	_, p := second.plan(theirs, opts)
+	if len(p.Problems) > 0 || len(p.Removals) != 1 || p.Removals[0].Iface != "wg-lab" || p.Removals[0].Network != "lab" || !p.Removals[0].Unrecorded {
+		t.Fatalf("plan --net home --prune wg-lab:\n%s", render(p))
+	}
+	second.apply(theirs, opts)
+	if got := files(t, first.fakes["pve1"]); !slices.Equal(got, []string{"wg-home.conf", "wg-home.key", "wglab.conf", "wglab.key"}) {
+		t.Errorf("files on pve1: %v", got)
+	}
+	after := second.loadState()
+	if a, b := after.Networks["lab"].Members["pve1"], before.Networks["lab"].Members["pve1"]; !sameMember(a, b) || b.PubKey == "" {
+		t.Errorf("pve1 in the second inventory's lab: %+v, was %+v", a, b)
+	}
+}
+
+// TestFormerMemberWithoutItsInterface: pve1 leaves home, and its wg-home is
+// already gone, deleted there by hand. The state file forgets pve1 in home
+// though pve1 still has another interface of this inventory's.
+func TestFormerMemberWithoutItsInterface(t *testing.T) {
+	const both = base + "  lab: {members: [pve1, nas]}\n  home: {members: [pve1, pi]}\n"
+	const left = base + "  lab: {members: [pve1, nas]}\n  home: {members: [pi]}\n"
+	l := newLab(t, "pve1", "nas", "pi")
+	l.apply(both, Options{})
+	for _, f := range []string{"wg-home.conf", "wg-home.key"} {
+		if err := os.Remove(filepath.Join(l.fakes["pve1"].Dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.apply(left, Options{})
+	if st := l.loadState(); st.Networks["home"].Members["pve1"] != nil || st.Networks["lab"].Members["pve1"] == nil || st.Networks["home"].Members["pi"] == nil {
+		t.Errorf("state: home %v, lab %v", st.Networks["home"].MemberNames(), st.Networks["lab"].MemberNames())
 	}
 }
 
