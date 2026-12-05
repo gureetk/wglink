@@ -35,7 +35,7 @@ const (
 type Options struct {
 	Networks []string // only these networks; all when empty
 	Nodes    []string // only change these nodes; all when empty
-	Adopt    bool     // replace configs wglink didn't write
+	Adopt    bool     // replace configs wglink didn't write, and running interfaces it didn't set up
 	NoRevert bool     // don't arm the timer that undoes a change cutting off an SSH node
 	Rotate   []string // replace these nodes' keys
 }
@@ -88,6 +88,9 @@ type Removal struct {
 	// Renamed: the node stays a member of the network under the network's
 	// new interface name, so it keeps its recorded address.
 	Renamed bool
+	// KeepsLink: the link of that name on the node isn't a WireGuard
+	// interface, so only wglink's files for it are removed.
+	KeepsLink bool
 }
 
 // Changes counts planned actions.
@@ -508,10 +511,33 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 		if iface == nil {
 			iface = &node.Iface{}
 		}
+		rename := fmt.Sprintf("give network %s another interface name with \"wglink net set %s --iface NAME\"", n.Name, n.Name)
+		switch {
+		case !iface.Up:
+		case iface.Link == node.LinkOther:
+			// Such as "iface: eth0". --adopt is for WireGuard interfaces.
+			p.problem("%s: %s is a network link there that isn't a WireGuard interface, so wglink won't use or change it, with or without --adopt; %s",
+				m.Name, np.Iface, rename)
+		case iface.Link != node.LinkWireGuard && f.Have["wg"]:
+			// Without wg, checkNodes says what to install.
+			p.problem("%s: couldn't tell whether %s there is a WireGuard interface, because \"wg show interfaces\" failed, so wglink won't change it; check that command on %s",
+				m.Name, np.Iface, m.Name)
+		}
 		switch iface.Conf {
 		case node.ConfNone:
 			mp.Action = Create
 			mp.Reasons = []string{fmt.Sprintf("new interface, %d %s", len(want.Peers), plural(len(want.Peers), "peer", "peers"))}
+			if iface.Up && iface.Link == node.LinkWireGuard {
+				// It runs, but not from a config in the node's directory, as
+				// one set up by systemd-networkd, NetworkManager or
+				// "wg-quick up" with a config elsewhere does; or wglink's
+				// own, whose config was deleted.
+				if !p.opts.Adopt {
+					p.problem("%s: %s is running there, but there is no %s.conf from wglink, so it may not be wglink's to change; rerun with --adopt to replace it, or %s",
+						m.Name, np.Iface, np.Iface, rename)
+				}
+				mp.Action, mp.Reasons = Restart, []string{"replace a running interface that has no config from wglink"}
+			}
 		case node.ConfUnmanaged:
 			if !p.opts.Adopt {
 				p.problem("%s: %s.conf exists and wasn't written by wglink; rerun with --adopt to replace it", m.Name, np.Iface)
@@ -787,7 +813,11 @@ func (s *Session) planRemovals(p *Plan, scoped []string) {
 					reason, renamed = "interface renamed to "+n.IfaceName(), true
 				}
 			}
-			p.Removals = append(p.Removals, &Removal{Node: nodeName, Network: network, Iface: iface, Reason: reason, Renamed: renamed})
+			keeps := f.OtherLinks[iface]
+			if keeps {
+				reason += fmt.Sprintf("; only wglink's files go: the link %s there isn't a WireGuard interface and stays", iface)
+			}
+			p.Removals = append(p.Removals, &Removal{Node: nodeName, Network: network, Iface: iface, Reason: reason, Renamed: renamed, KeepsLink: keeps})
 		}
 	}
 	sort.SliceStable(p.Removals, func(i, j int) bool {

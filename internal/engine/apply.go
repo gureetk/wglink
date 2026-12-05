@@ -33,10 +33,19 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 			if err != nil {
 				return err
 			}
-			if err := s.timed(ctx, func(ctx context.Context) error { return nd.Remove(ctx, r.Iface) }); err != nil {
+			kept := false
+			err = s.timed(ctx, func(ctx context.Context) (err error) {
+				kept, err = nd.Remove(ctx, r.Iface)
+				return err
+			})
+			if err != nil {
 				return fmt.Errorf("removing %s from %s: %w", r.Iface, r.Node, err)
 			}
-			logf("%s: removed %s", r.Node, r.Iface)
+			if kept {
+				logf("%s: removed wglink's files for %s; the link %s isn't a WireGuard interface, so it stays as it is", r.Node, r.Iface, r.Iface)
+			} else {
+				logf("%s: removed %s", r.Node, r.Iface)
+			}
 		}
 		if r.Renamed {
 			s.forgetIface(r.Network, r.Node)

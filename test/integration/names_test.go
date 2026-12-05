@@ -136,8 +136,8 @@ func TestRemoveOldUnitName(t *testing.T) {
 	mustRoot("ip", "link", "add", "dev", old, "type", "wireguard")
 
 	host := node.Node{Runner: runner.Local{Sudo: true}, Service: "systemd"}
-	if err := host.Remove(context.Background(), old); err != nil {
-		t.Fatalf("removing %s: %v", old, err)
+	if kept, err := host.Remove(context.Background(), old); err != nil || kept {
+		t.Fatalf("removing %s: kept the link %v, %v", old, kept, err)
 	}
 
 	if out, _ := root("systemctl", "is-active", "wg-quick@"+admin); out != "active" {

@@ -195,6 +195,19 @@ where <code>ip</code> can be left out.</p>
 </tr>
 </tbody>
 </table>
+<p>A network's interface name must be free on each member, or belong to an
+interface wglink set up there. <code>plan</code> reports a problem otherwise, and
+<code>apply</code> changes nothing:</p>
+<ul>
+<li>A member already runs a WireGuard interface of that name without a config
+from wglink, as one set up by systemd-networkd, NetworkManager or
+<code>wg-quick up</code> with a config elsewhere does. <code>--adopt</code> replaces it: wglink
+takes it down and starts its own in its place. Or give the network another
+name with <code>wglink net set NETWORK --iface NAME</code>.</li>
+<li>The name is that of a link that isn't a WireGuard interface, such as
+<code>eth0</code>, <code>tun0</code> or a bridge. wglink never changes such a link, with or
+without <code>--adopt</code>: give the network another name.</li>
+</ul>
 <p>What wglink picks is recorded in <code>wglink.state.json</code> next to the inventory, so
 addresses don't move when you add members later. The state file holds public
 keys, addresses and hashes, and no secrets. Keep both files together, for

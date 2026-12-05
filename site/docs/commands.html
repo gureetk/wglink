@@ -452,7 +452,7 @@ Usage:
   wglink apply [flags]
 
 Flags:
-      --adopt          replace configs wglink didn&#39;t write
+      --adopt          replace configs wglink didn&#39;t write, and running interfaces it didn&#39;t set up
   -h, --help           help for apply
       --net strings    only these networks (repeatable)
       --no-revert      don&#39;t have SSH nodes undo a change that wglink can&#39;t confirm
@@ -502,7 +502,7 @@ Usage:
   wglink plan [flags]
 
 Flags:
-      --adopt          replace configs wglink didn&#39;t write
+      --adopt          replace configs wglink didn&#39;t write, and running interfaces it didn&#39;t set up
       --exit-code      exit with status 2 when there are changes
   -h, --help           help for plan
       --net strings    only these networks (repeatable)

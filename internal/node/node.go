@@ -224,7 +224,9 @@ type Write struct {
 	Iface  string
 	Config []byte        // from wgconf.Render
 	Mode   wgconf.Change // Live or Restart
-	Adopt  bool          // replace a config wglink didn't write
+	// Adopt: replace a config wglink didn't write, or a WireGuard interface
+	// that runs without a config in the node's directory.
+	Adopt bool
 	// Revert, if set, has systemd undo the change after this long unless
 	// Confirm runs first.
 	Revert time.Duration
@@ -315,17 +317,26 @@ func (n Node) Confirm(ctx context.Context, iface string) error {
 	return finished(out, "confirmed", "%s: confirming the change to %s didn't finish", n.Runner, iface)
 }
 
-// Remove stops the interface and deletes wglink's files for it. It takes
-// names from before D1 too, so they can be cleaned up.
-func (n Node) Remove(ctx context.Context, iface string) error {
+// Remove stops an interface wglink set up and deletes wglink's files for
+// it. It takes names from before D1 too, so they can be cleaned up. The
+// node refuses unless the interface's config is one wglink wrote, and it
+// takes down and deletes only a WireGuard interface: if the link of that
+// name is of another kind, the files go, the link stays as it is, and
+// kept is true.
+func (n Node) Remove(ctx context.Context, iface string) (kept bool, err error) {
 	if err := checkIfaces([]string{iface}); err != nil {
-		return err
+		return false, err
 	}
 	out, err := n.run(ctx, "remove", map[string]string{"WG_IFACE": iface})
 	if err != nil {
-		return err
+		return false, err
 	}
-	return finished(out, "removed", "%s: removing %s didn't finish", n.Runner, iface)
+	for _, d := range parse(out) {
+		if d.key == "kept" {
+			kept = true
+		}
+	}
+	return kept, finished(out, "removed", "%s: removing %s didn't finish", n.Runner, iface)
 }
 
 // finished checks that a script printed its last line, "@" + last: a

@@ -132,7 +132,7 @@ func TestProbeAndRemoveNames(t *testing.T) {
 			}) {
 				t.Errorf("Status pinged through %q", iface)
 			}
-			if !refuse(t, f, iface, "Remove", func() error { return n.Remove(ctx, iface) }) {
+			if !refuse(t, f, iface, "Remove", func() error { _, err := n.Remove(ctx, iface); return err }) {
 				t.Errorf("Remove ran for %q", iface)
 			}
 		})
@@ -148,8 +148,13 @@ func TestProbeAndRemoveNames(t *testing.T) {
 		if _, err := n.Status(ctx, []string{iface}, nil); err != nil {
 			t.Errorf("Status %q: %v", iface, err)
 		}
-		if err := n.Remove(ctx, iface); err != nil {
+		// Remove needs a config wglink wrote, as one from before D1.
+		f.WriteFile(iface+".conf", string(rendered(false)))
+		if _, err := n.Remove(ctx, iface); err != nil {
 			t.Errorf("Remove %q: %v", iface, err)
+		}
+		if readFile(f.Dir, iface+".conf") != "" {
+			t.Errorf("Remove %q left its config", iface)
 		}
 	}
 	for _, iface := range []string{"ALL", "all0", "defaults", "Interfaces"} {
@@ -241,7 +246,7 @@ func TestRemoveUnitSuffixName(t *testing.T) {
 	f.SetUp("wg9.service", true) // wglink's, from before D1
 	f.WriteFile("wg9.service.conf", string(rendered(false)))
 	n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "systemd"}
-	if err := n.Remove(ctx, "wg9.service"); err != nil {
+	if _, err := n.Remove(ctx, "wg9.service"); err != nil {
 		t.Errorf("Remove: %v", err)
 	}
 	for _, l := range strings.Split(f.Log(), "\n") {
@@ -300,7 +305,8 @@ func TestUnitNames(t *testing.T) {
 	nodetest.NeedStubs(t, shell)
 	f := nodetest.New(t, shell, 0)
 	n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "systemd"}
-	if err := n.Remove(ctx, "a+b"); err != nil {
+	f.WriteFile("a+b.conf", string(rendered(false)))
+	if _, err := n.Remove(ctx, "a+b"); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`systemctl stop wglink-revert-a\x2bb.timer`, `systemctl disable --now --quiet wg-quick@a\x2bb.service`} {

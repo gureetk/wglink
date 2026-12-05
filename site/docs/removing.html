@@ -77,7 +77,10 @@ wglink apply
 <p>Take a node out of its networks and apply before <code>wglink node rm</code>, since
 wglink can't reach a node once it's out of the inventory. If the node is
 removed first, <code>plan</code> names the interfaces left on it, to delete by hand.
-wglink never removes a config it didn't write.</p>
+wglink never removes a config it didn't write, and takes down only WireGuard
+interfaces: where the name of a config it wrote is that of some other kind
+of link on the node, it deletes its own files and leaves the link, and both
+<code>plan</code> and <code>apply</code> say so.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="rotating-keys.html"><span>Previous</span>Rotating keys</a>

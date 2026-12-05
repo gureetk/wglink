@@ -115,10 +115,11 @@ monitoring, and has <code>--local</code> mode for checking one machine by itself
 <li><strong>Agentless.</strong> wglink sends small POSIX <code>sh</code> scripts over stdin to the
 machines it manages. They need only <code>wireguard-tools</code>, and nothing of
 wglink's stays running on them.</li>
-<li><strong>Careful by default.</strong> wglink won't overwrite configs it didn't write,
-keeps a backup of every config it replaces, and lets only one <code>apply</code> run
-at a time per inventory. A change that cuts wglink off from an SSH node is
-undone by the node itself a minute later.</li>
+<li><strong>Careful by default.</strong> wglink won't overwrite configs it didn't write or
+take over interfaces it didn't set up, keeps a backup of every config it
+replaces, and lets only one <code>apply</code> run at a time per inventory. A change
+that cuts wglink off from an SSH node is undone by the node itself a
+minute later.</li>
 </ul>
 
 <nav class="pager" aria-label="Previous and next pages">

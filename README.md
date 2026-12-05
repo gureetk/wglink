@@ -58,10 +58,11 @@ All 3 links are ok.
 - **Agentless.** wglink sends small POSIX `sh` scripts over stdin to the
   machines it manages. They need only `wireguard-tools`, and nothing of
   wglink's stays running on them.
-- **Careful by default.** wglink won't overwrite configs it didn't write,
-  keeps a backup of every config it replaces, and lets only one `apply` run
-  at a time per inventory. A change that cuts wglink off from an SSH node is
-  undone by the node itself a minute later.
+- **Careful by default.** wglink won't overwrite configs it didn't write or
+  take over interfaces it didn't set up, keeps a backup of every config it
+  replaces, and lets only one `apply` run at a time per inventory. A change
+  that cuts wglink off from an SSH node is undone by the node itself a
+  minute later.
 
 ## Install
 
@@ -359,7 +360,10 @@ wglink apply
 Take a node out of its networks and apply before `wglink node rm`, since
 wglink can't reach a node once it's out of the inventory. If the node is
 removed first, `plan` names the interfaces left on it, to delete by hand.
-wglink never removes a config it didn't write.
+wglink never removes a config it didn't write, and takes down only WireGuard
+interfaces: where the name of a config it wrote is that of some other kind
+of link on the node, it deletes its own files and leaves the link, and both
+`plan` and `apply` say so.
 
 ## The inventory
 
@@ -432,6 +436,19 @@ Network settings, all optional:
 | `hub` | none: a full mesh | member the others connect through |
 | `psk` | off | a preshared key for each pair of peers |
 | `ipv6` | off | `auto` for a random unique local /64, or a subnet |
+
+A network's interface name must be free on each member, or belong to an
+interface wglink set up there. `plan` reports a problem otherwise, and
+`apply` changes nothing:
+
+- A member already runs a WireGuard interface of that name without a config
+  from wglink, as one set up by systemd-networkd, NetworkManager or
+  `wg-quick up` with a config elsewhere does. `--adopt` replaces it: wglink
+  takes it down and starts its own in its place. Or give the network another
+  name with `wglink net set NETWORK --iface NAME`.
+- The name is that of a link that isn't a WireGuard interface, such as
+  `eth0`, `tun0` or a bridge. wglink never changes such a link, with or
+  without `--adopt`: give the network another name.
 
 What wglink picks is recorded in `wglink.state.json` next to the inventory, so
 addresses don't move when you add members later. The state file holds public
@@ -666,9 +683,18 @@ can't hold wglink up.
   short and ends with `[...]`.
 - **Your SSH setup, unchanged.** wglink uses your SSH client in batch mode
   with your keys, agent and known hosts, and only ever runs `sudo -n`.
-- **Hands off foreign configs.** wglink marks the files it writes and won't
-  replace a config without that marker unless you pass `--adopt`. It keeps
-  the previous file as `IFACE.conf.prev`.
+- **Hands off what it didn't set up.** wglink marks the files it writes,
+  and an interface on a node is wglink's only if the config of that name
+  there has the marker. It won't replace a config without the marker, or an
+  interface that runs without a config from wglink, unless you pass
+  `--adopt`; `plan` reports either as a problem, and the node's scripts
+  refuse again before they change anything. It never removes anything for a
+  name without a config it wrote. And whatever the files say, it takes down,
+  deletes or loads a config into a link only if `wg` lists it as a WireGuard
+  interface: an `iface` that is the name of another link on a member, such
+  as `eth0`, is a plan problem that `--adopt` doesn't lift. If `wg` can't
+  list its interfaces on a node, wglink changes no running interface there.
+  It keeps the previous file as `IFACE.conf.prev`.
 
 ## Compared with other tools
 
