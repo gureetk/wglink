@@ -538,6 +538,11 @@ interface wglink set up there. `plan` reports a problem otherwise, and
   of", and whoever else manages that interface will find it changed. Or
   give the network another name.
 
+Whatever it takes over, `--adopt` gives the interface a new key pair, made
+on the node, also when a key file of that name is there already: that file
+may be someone else's. The plan line says "new key, as --adopt always
+makes one".
+
 What wglink picks is recorded in `wglink.state.json` next to the inventory, so
 addresses don't move when you add members later. The state file holds public
 keys, addresses and hashes, and no secrets. Keep both files together, for
@@ -901,7 +906,13 @@ can't hold wglink up.
 - **Keys you can replace.** `wglink rotate NETWORK [NODE...]` makes new keys
   on the members and hands their peers the new public keys, all loaded live.
   If a rotation is interrupted, the next `plan` notices a config or
-  interface still using the old key and loads the new one. Once the new
+  interface still using the old key and loads the new one. It also notices
+  a config wglink wrote whose `PrivateKey` line was deleted, or damaged so
+  that `wg` can't read it, and writes it again; the node tells wglink only
+  that the key is missing or unreadable. A key file that is gone gets a new
+  key: the plan line says "new key, as its key file is gone", and when the
+  state file recorded the old key, a warning says that the member's peers
+  need an `apply` to take the new one. Once the new
   key is loaded and confirmed, no file on the node holds the old one:
   wglink keeps no `IFACE.conf.prev` of a config whose private or preshared
   key was replaced or dropped, however the key's line was written, if

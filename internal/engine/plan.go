@@ -414,6 +414,51 @@ func (s *Session) manual(name string) bool {
 
 func (p *Plan) rotating(name string) bool { return slices.Contains(p.opts.Rotate, name) }
 
+// adopts reports whether apply takes member's interface iface over with
+// --adopt: a config wglink didn't write, a WireGuard interface running
+// without a config, or a config with wglink's marker that this inventory's
+// state file doesn't record. Such an interface gets a new key (D4), also
+// when a key file is there already: the file can be another's, and what
+// apply replaces is replaced whole.
+func (p *Plan) adopts(member, iface string) bool {
+	if !p.opts.Adopt || !p.applies(member) {
+		return false
+	}
+	i := p.facts[member].Ifaces[iface]
+	switch {
+	case i == nil:
+		return false
+	case i.Conf == node.ConfUnmanaged:
+		return true
+	case i.Conf == node.ConfNone:
+		return i.Up && i.Link == node.LinkWireGuard
+	default:
+		return p.recorded[member][iface] == ""
+	}
+}
+
+// lostKey reports whether member's key file for iface is gone while the
+// state file records a key for the member there (D4). Apply makes a new
+// one, which its peers need too.
+func (p *Plan) lostKey(n *config.Network, iface, member string, sn *state.Network) bool {
+	f := p.facts[member]
+	if sn == nil || f == nil || !f.Have["wg"] || stateIface(n.Name, sn.Iface) != iface {
+		return false
+	}
+	sm, i := sn.Members[member], f.Ifaces[iface]
+	if sm == nil || sm.PubKey == "" || i == nil || i.PubKey != "" || len(i.BadKeys) > 0 {
+		return false
+	}
+	// A member that a rename hasn't reached yet has the recorded key under
+	// its old name, and the new name gets a new key.
+	for other, network := range p.recorded[member] {
+		if network == n.Name && other != iface {
+			return false
+		}
+	}
+	return true
+}
+
 // applies reports whether apply runs on the node this time: it was reached
 // and is selected.
 func (p *Plan) applies(name string) bool { return p.facts[name] != nil && p.inNodeScope(name) }
@@ -759,7 +804,7 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 		} else if sn != nil && sn.Members[m.Name] != nil {
 			key, from[m.Name] = sn.Members[m.Name].PubKey, "as the state file records"
 		}
-		if p.rotating(m.Name) {
+		if p.rotating(m.Name) || p.adopts(m.Name, np.Iface) {
 			key = "" // peers wait for the new one
 		}
 		p.keys[n.Name][m.Name] = key
@@ -804,7 +849,13 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 			continue
 		}
 		mp.NewKey = p.keys[n.Name][m.Name] == ""
-		mp.Rotate = p.rotating(m.Name)
+		adopted := p.adopts(m.Name, np.Iface)
+		mp.Rotate = p.rotating(m.Name) || adopted
+		lost := mp.NewKey && !mp.Rotate && p.lostKey(n, np.Iface, m.Name, sn)
+		if lost {
+			p.warn("network %s: %s's key file for %s is gone, though the state file records its key; apply makes a new key pair there, and its peers take the new public key when they are applied too",
+				n.Name, m.Name, np.Iface)
+		}
 		want := s.desired(ctx, p, n, m.Name)
 		iface := f.Ifaces[np.Iface]
 		if iface == nil {
@@ -878,10 +929,19 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 		}
 		var why []string
 		switch {
+		case adopted:
+			why = append(why, "new key, as --adopt always makes one")
 		case mp.Rotate:
 			why = append(why, "rotate its key")
+		case lost:
+			why = append(why, "new key, as its key file is gone")
 		case mp.NewKey:
 			why = append(why, "new key")
+		case iface.ConfKeyBad == "missing":
+			// Taken out by hand: the interface fails at its next start.
+			why = append(why, "put back the private key its config lacks")
+		case iface.ConfKeyBad != "":
+			why = append(why, "replace a private key in its config that wg can't read")
 		case iface.StaleKey():
 			// Its key file changed, but the config or the interface still has the old key.
 			why = append(why, "load its new key")

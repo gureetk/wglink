@@ -252,6 +252,12 @@ Notable changes to wglink. The format follows
 - A manual node's `pubkey` must be the canonical form `wg` takes. A
   non-canonical one, which `wg` refuses on its peers anyway, used to pass
   `wglink.yaml` validation and `node add --pubkey`.
+- `--adopt` always gives the interface it takes over a new key pair: a
+  config wglink didn't write, a WireGuard interface running without a
+  config, or a config with wglink's marker that this inventory's state file
+  doesn't record. Before, it used a key file of that name if one was
+  there, which could be someone else's. The plan line says "new key, as
+  --adopt always makes one".
 
 ### Fixed
 
@@ -668,6 +674,20 @@ Notable changes to wglink. The format follows
   export ("its key pair changed since this config was exported") until it
   is exported there; `apply` no longer records the device's new public key
   for a network whose config it hasn't been given.
+- A config whose `PrivateKey` line was deleted or damaged by hand counted
+  as up to date: the text `plan` compares leaves the key out, so it looked
+  the same, and the interface failed at its next start. A node now reports
+  such a config's key as missing or as one `wg` can't read (no more than
+  that word leaves the node), and `plan` writes it again: "put back the
+  private key its config lacks", "replace a private key in its config that
+  wg can't read". The node reads the key line as `wg` does: in
+  `[Interface]`, the last one, in any case, with spaces and a comment taken
+  out. Before, it read the first line in any section.
+- A key file that was gone while the state file recorded the member's key,
+  as after `/etc/wireguard` was cleaned out by hand, got a new key with the
+  same plan line as a member that never had one. The plan now says "new
+  key, as its key file is gone" and warns that the state file's key is
+  being replaced and its peers need an `apply` too.
 
 ### Added
 

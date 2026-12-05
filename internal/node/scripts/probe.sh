@@ -80,9 +80,14 @@ probe_iface() {
 	if [ -s "$WG_DIR/$1.key" ] && have wg; then
 		out "@pub $(wg pubkey <"$WG_DIR/$1.key")"
 		# Which key the config file and the running interface use, so a key
-		# that changed but wasn't loaded shows up.
+		# that changed but wasn't loaded shows up. Of a config wglink wrote,
+		# also that it has no private key, or one wg can't read: the text
+		# plan compares leaves the key out, so it looks the same, and the
+		# interface fails at its next start.
 		if [ -f "$conf" ] && pub=$(conf_key "$conf" | wg pubkey 2>/dev/null); then
 			out "@confpub $pub"
+		elif [ -n "$managed" ]; then
+			if conf_key "$conf" >/dev/null; then out "@confkey invalid"; else out "@confkey missing"; fi
 		fi
 	fi
 	# @up says a link of that name exists, and @link whether wg lists it as
@@ -144,7 +149,15 @@ conf_port() {
 	'
 }
 
-# conf_key prints the private key in a config, which stays on this node.
+# conf_key prints the private key in a config, which stays on this node, as
+# wg reads it: in [Interface], the last PrivateKey line, with spaces, tabs
+# and anything from "#" on taken out and the key in any case. It fails if
+# there is no such line.
 conf_key() {
-	sed -n 's/^[[:blank:]]*[Pp][Rr][Ii][Vv][Aa][Tt][Ee][Kk][Ee][Yy][[:blank:]]*=[[:blank:]]*//p' -- "$1" | head -n 1
+	LC_ALL=C tr '\000' '\001' <"$1" | LC_ALL=C awk '
+		{ line = $0; sub(/#.*/, "", line); gsub(/[ \t\r]/, "", line) }
+		line ~ /^\[/ { section = tolower(line); next }
+		section == "[interface]" && tolower(substr(line, 1, 11)) == "privatekey=" { key = substr(line, 12); found = 1 }
+		END { if (!found) exit 1; print key }
+	'
 }
