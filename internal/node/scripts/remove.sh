@@ -13,6 +13,7 @@
 main() {
 	exec </dev/null
 	conf="$WG_DIR/$WG_IFACE.conf"
+	node_lock
 	[ -f "$conf" ] || die "there is no $conf, so wglink can't tell that $WG_IFACE is its own; leaving it alone"
 	is_managed "$conf" || die "$conf was not written by wglink; leaving it alone"
 	kept=

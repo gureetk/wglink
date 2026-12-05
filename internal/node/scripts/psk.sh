@@ -6,6 +6,7 @@
 main() {
 	exec </dev/null
 	mkdir -p "$WG_DIR"
+	node_lock
 	# shellcheck disable=SC2086 # validated "peer=key" words, split on purpose
 	for pk in $WG_PSKS; do
 		f="$WG_DIR/$WG_IFACE.psk.${pk%%=*}"

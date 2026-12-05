@@ -33,6 +33,13 @@ const (
 	unitDir   = "/etc/systemd/system"
 )
 
+// lockWait is how many seconds a script that changes files on a node waits
+// for another wglink script there to finish (node_lock in lib.sh) before
+// it gives up, having changed nothing. A script holds the node's lock for
+// as long as it runs: a second or two as a rule, longer when it restarts
+// an interface whose config names a host that is slow to resolve.
+const lockWait = "10"
+
 // Node runs scripts on one machine.
 type Node struct {
 	Runner  runner.Runner
@@ -59,7 +66,7 @@ func (n Node) run(ctx context.Context, name string, vars map[string]string) ([]b
 	if service == "" {
 		service = "auto"
 	}
-	all := map[string]string{"WG_DIR": dir, "WG_SERVICE": service, "WG_SYSCTL": sysctlDir, "WG_UNITS": unitDir}
+	all := map[string]string{"WG_DIR": dir, "WG_SERVICE": service, "WG_SYSCTL": sysctlDir, "WG_UNITS": unitDir, "WG_LOCK_WAIT": lockWait}
 	if iface, ok := vars["WG_IFACE"]; ok {
 		// Units named in full, so systemd takes the whole interface name as
 		// the instance: for "wg9.service", wg-quick@wg9.service.service,

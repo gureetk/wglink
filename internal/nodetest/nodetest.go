@@ -559,6 +559,10 @@ type Fake struct {
 	// the fake uses these, whatever the Node that runs it says.
 	Sysctl, Units string
 
+	// lockWait, if set, is the WG_LOCK_WAIT every script run on the fake
+	// gets: see LockWait.
+	lockWait string
+
 	mu      sync.Mutex
 	checked map[string]bool // exec-wrapper runs already checked for leaks
 	execed  bool
@@ -721,6 +725,47 @@ func (f *Fake) CheckLeaks() {
 // Runner runs scripts on the fake and fails the test if a private or
 // preshared key ever appears in their output.
 func (f *Fake) Runner() runner.Runner { return fakeRunner{f} }
+
+// LockWait sets how many seconds a script on the fake waits for another
+// script's lock on the fake's /etc/wireguard (node_lock in lib.sh),
+// whatever the Node that runs it says: 0 for a test that wants the second
+// script's answer at once. The lock itself is real: flock from the fake's
+// userland, if it has one. Hide("flock") makes a node without.
+func (f *Fake) LockWait(seconds int) { f.lockWait = strconv.Itoa(seconds) }
+
+// HasFlock reports whether the fake's scripts find flock, and so lock.
+func (f *Fake) HasFlock() bool {
+	for _, e := range f.env {
+		if path, ok := strings.CutPrefix(e, "PATH="); ok {
+			for _, dir := range filepath.SplitList(path) {
+				if _, err := os.Stat(filepath.Join(dir, "flock")); err == nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// SetTool puts a script in place of a tool on the fake, before the
+// userland's own and any stub of that name.
+func (f *Fake) SetTool(name, script string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.bin, name), []byte(script), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// vars points a script at the fake's own sysctls and unit files, and gives
+// it the fake's wait for the lock if a test set one.
+func (f *Fake) vars(script []byte) []byte {
+	script = setVar(script, "WG_SYSCTL", f.Sysctl)
+	script = setVar(script, "WG_UNITS", f.Units)
+	if f.lockWait != "" {
+		script = setVar(script, "WG_LOCK_WAIT", f.lockWait)
+	}
+	return script
+}
 
 // Fail makes every command on the fake fail, like an unreachable host.
 func (f *Fake) Fail(msg string) { f.WriteStub("unreachable", msg) }
@@ -1012,8 +1057,7 @@ type Run struct {
 // it, so that a test can signal it or drop its connection while it runs.
 func (f *Fake) Start(script []byte) *Run {
 	f.t.Helper()
-	script = setVar(script, "WG_SYSCTL", f.Sysctl)
-	script = setVar(script, "WG_UNITS", f.Units)
+	script = f.vars(script)
 	r, w, err := os.Pipe()
 	if err != nil {
 		f.t.Fatal(err)
@@ -1043,6 +1087,21 @@ func (r *Run) Signal(sig syscall.Signal) {
 	}
 }
 
+// Ended reports whether the script's shell has ended. A command the shell
+// started can still run then, as after a SIGKILL, which the shell can't
+// pass on; Wait would wait for that command too, since it holds the
+// script's output.
+func (r *Run) Ended() bool {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", r.cmd.Process.Pid))
+	if err != nil {
+		return true
+	}
+	// "PID (NAME) STATE ...": a shell that ended and wasn't waited for
+	// yet is a zombie.
+	i := bytes.LastIndexByte(stat, ')')
+	return i < 0 || i+2 >= len(stat) || stat[i+2] == 'Z'
+}
+
 // Disconnect closes the reading end of the script's stdout, as when the
 // connection wglink ran it over is gone: the next thing the script prints
 // gets it a SIGPIPE.
@@ -1069,9 +1128,7 @@ func (r fakeRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byt
 	if msg, err := os.ReadFile(filepath.Join(f.Stub, "unreachable")); err == nil {
 		return nil, &runner.ExitError{Target: "fake", Code: 255, Stderr: string(msg)}
 	}
-	// Point the script at the fake's own sysctls and unit files.
-	stdin = setVar(stdin, "WG_SYSCTL", f.Sysctl)
-	stdin = setVar(stdin, "WG_UNITS", f.Units)
+	stdin = f.vars(stdin)
 	cmd := exec.CommandContext(ctx, f.shell[0], append(f.shell[1:], argv[1:]...)...)
 	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.Env = f.env

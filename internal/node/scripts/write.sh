@@ -32,6 +32,7 @@ main() {
 	mine="$WG_DIR/.$WG_IFACE.rearming"
 	have wg-quick || die "wg-quick is not installed; install wireguard-tools"
 	have wg || die "wg is not installed; install wireguard-tools"
+	node_lock
 	check_link
 	[ -s "$key" ] || die "no private key at $key"
 	check_key "$key" "private key"
