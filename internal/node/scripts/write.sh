@@ -18,7 +18,9 @@ main() {
 	strip="$WG_DIR/.$WG_IFACE.strip"
 	trap 'rm -f -- "$conf.new" "$strip" "$strip.raw"' EXIT
 	have wg-quick || die "wg-quick is not installed; install wireguard-tools"
+	have wg || die "wg is not installed; install wireguard-tools"
 	[ -s "$key" ] || die "no private key at $key"
+	check_key "$key" "private key"
 	if [ -f "$conf" ] && ! is_managed "$conf" && [ "$WG_ADOPT" != 1 ]; then
 		die "$conf was not written by wglink; use --adopt to replace it"
 	fi
@@ -40,7 +42,8 @@ main() {
 }
 
 # fill prints WG_CONFIG with the private key after [Interface] and each
-# "PresharedKey = @peer" replaced by that peer's key file.
+# "PresharedKey = @peer" replaced by that peer's key file, once check_key
+# has taken it.
 fill() {
 	printf '%s' "$WG_CONFIG" | while IFS= read -r line || [ -n "$line" ]; do
 		case $line in
@@ -52,6 +55,7 @@ fill() {
 			peer=${line#'PresharedKey = @'}
 			psk="$WG_DIR/$WG_IFACE.psk.$peer"
 			[ -s "$psk" ] || die "no preshared key for $peer at $psk"
+			check_key "$psk" "preshared key for $peer"
 			out "PresharedKey = $(cat -- "$psk")"
 			;;
 		*) out "$line" ;;
@@ -66,7 +70,7 @@ load() {
 		if [ "$WG_MODE" = live ]; then
 			wg-quick strip "$WG_IFACE" >"$strip.raw"
 			zero_unset "$strip.raw" >"$strip"
-			wg syncconf "$WG_IFACE" "$strip"
+			keyless wg syncconf "$WG_IFACE" "$strip"
 			out "@loaded live"
 			return 0
 		fi
@@ -80,7 +84,7 @@ load() {
 	if use_systemd; then
 		systemctl restart "$unit" || unit_failed "$unit"
 	else
-		wg-quick up "$WG_IFACE"
+		keyless wg-quick up "$WG_IFACE"
 	fi
 	out "@loaded start"
 }
@@ -203,7 +207,9 @@ revert_dropin() {
 	out "	systemctl daemon-reload"
 }
 
+# unit_failed UNIT reports the unit's last journal lines, in which wg-quick
+# may have quoted a key, and fails.
 unit_failed() {
-	journalctl -u "$1" -n 15 --no-pager >&2 2>/dev/null || true
+	journalctl -u "$1" -n 15 --no-pager 2>/dev/null | hide_keys >&2 || true
 	die "$1 failed to start"
 }

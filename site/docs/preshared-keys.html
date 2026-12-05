@@ -80,7 +80,10 @@ doesn't match, or a new key isn't loaded yet, without the keys leaving the
 nodes. The nodes need <code>sha256sum</code> for that: <code>plan</code> reports a member without
 it as a problem, and <code>apply</code> makes no keys until it's installed.
 <code>wglink rotate</code> replaces a member's preshared keys along with its key pair.
-For a phone, each <code>wglink export</code> makes new keys: its peers store theirs,
+A key file that <code>wg</code> can't read, say after a hand edit, gets a new key when
+<code>apply</code> covers both members of the pair; an <code>apply --node</code> that covers only
+one stops at it with an error that names the file, and <code>wglink rotate</code>
+replaces it. For a phone, each <code>wglink export</code> makes new keys: its peers store theirs,
 and the config carries the phone's.</p>
 
 <nav class="pager" aria-label="Previous and next pages">

@@ -84,6 +84,13 @@ pair from the operating system's random source and sends it to both
 members over the same connection as the scripts, on standard input. It
 never writes them on the controller; nodes report only their hashes. The
 tests fail if a preshared key shows up in any script's output.</li>
+<li><strong>Damaged key files refused, not quoted.</strong> <code>wg</code> quotes a key it can't read
+in its error message. Before a node puts its private key and preshared
+keys into a config, it checks each file with <code>wg pubkey</code>, which never
+quotes one, and refuses a damaged file with an error that names the file
+and shows nothing of it; nothing on the node changes. Should <code>wg</code> quote a
+value all the same, the scripts hide it in what they send back, including
+the journal lines of a unit that failed to start.</li>
 <li><strong>Every public key checked.</strong> wglink takes a public key only in the form
 <code>wg</code> itself takes: the standard base64 of 32 bytes, 44 characters, with
 nothing before or after. That goes for keys from nodes, from the state

@@ -91,6 +91,17 @@ Notable changes to wglink. The format follows
   rewrite the plan shown above the "Apply these changes?" question, hide
   lines or set the terminal's title. Messages keep their line breaks and are
   cut at 16 KiB; names are kept to one line and cut at 256 bytes.
+- A node checks its private key file and each preshared key file with
+  `wg pubkey` before it puts them into a config, and refuses a damaged one
+  with an error that names the file, changing nothing. Before, `wg` read the
+  damaged key in the config and quoted it in full in its error
+  (``Key is not the correct length or format: `...'``), which wglink
+  printed, and which under systemd also stayed in the system journal. A
+  damaged preshared key file got that far when `apply --node` covered only
+  one member of the pair, and a private key file when it changed after the
+  probe. Should `wg` quote a value all the same, the scripts hide it in
+  their errors and in the journal lines they report for a unit that failed
+  to start: `Key is not the correct length or format (wglink hid the value)`.
 - After a command exits or times out, wglink waits at most 5 seconds for
   its output to close. Before, something the command left running with
   the output open, such as an SSH `ProxyCommand` that outlived a killed

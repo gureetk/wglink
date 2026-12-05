@@ -77,6 +77,37 @@ set_dropin() {
 	if use_systemd; then systemctl daemon-reload; fi
 }
 
+# check_key FILE WHAT refuses a key file wg can't read, naming the file
+# but not what is in it. wg quotes a key it can't read when it reads a
+# config ("Key is not the correct length or format: `KEY'"), so a damaged
+# file must not reach the config. wg pubkey reads a key as wg does and
+# never quotes it.
+check_key() {
+	wg pubkey <"$1" >/dev/null 2>&1 ||
+		die "$1 doesn't hold a valid $2, so wglink changed nothing; \"wglink rotate\" replaces the node's keys"
+}
+
+# hide_keys copies its input, with the value hidden on each line where wg
+# quotes something in a config it can't read, since that can be a key:
+# "Key is not the correct length or format: `VALUE'" and
+# "Line unrecognized: `LINE'". The message itself stays, also in journal
+# lines, which put the program's name and more before it. sed runs in the
+# C locale: in a UTF-8 one, GNU sed's ".*" doesn't match a byte that isn't
+# UTF-8, which a damaged key file often holds, and the line would go
+# through as it is.
+hide_keys() {
+	LC_ALL=C sed -e 's/\(Key is not the correct length or format\): `.*$/\1 (wglink hid the value)/' \
+		-e 's/\(Line unrecognized\): `.*$/\1 (wglink hid the line)/'
+}
+
+# keyless CMD... runs CMD, which reads a config with keys in it, with what
+# it prints on stderr passed through hide_keys, and returns its status.
+keyless() {
+	{ if msg=$("$@" 2>&1 >&3 3>&-); then rc=0; else rc=$?; fi; } 3>&1
+	if [ -n "$msg" ]; then printf '%s\n' "$msg" | hide_keys >&2; fi
+	return "$rc"
+}
+
 # psk_peers IFACE prints the peers that have a preshared key file for IFACE.
 psk_peers() {
 	for f in "$WG_DIR/$1".psk.*; do
