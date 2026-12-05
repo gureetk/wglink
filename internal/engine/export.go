@@ -120,7 +120,7 @@ func (s *Session) planExport(ctx context.Context, network, member string, fresh 
 	if err != nil {
 		return nil, nil, err
 	}
-	if p.assigned == nil {
+	if p.assigned[network] == nil {
 		return nil, &Exported{Plan: p}, fmt.Errorf("can't work out addresses for %s", network)
 	}
 	if len(p.keyProblems) > 0 {

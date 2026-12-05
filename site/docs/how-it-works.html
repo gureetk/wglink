@@ -81,7 +81,13 @@ profile for <code>wg</code> may not read.</p>
 </li>
 <li>
 <p><strong>Resolve.</strong> Pinned values come first, then values recorded from earlier
-runs, then new picks that avoid everything the nodes reported.</p>
+runs, then new picks that avoid everything the nodes reported. Each
+network is resolved on its own. One that can't be, as when its subnet
+now overlaps an address that appeared on a member, is a plan problem
+for that network, or a warning when <code>--net</code> leaves it out, and the
+other networks are planned and can be applied with <code>--net</code>. What the
+broken network pins or has recorded, its subnets and its port, stays
+taken, so no other network is given them in the meantime.</p>
 </li>
 <li>
 <p><strong>Diff.</strong> wglink renders each member's <code>wg-quick</code> config and compares it

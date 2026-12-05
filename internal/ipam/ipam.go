@@ -66,18 +66,43 @@ type Assigned struct {
 
 // Resolve assigns every network a subnet, a port and member addresses. It
 // returns an error, never panics, for input of the wrong address family,
-// such as an IPv6 subnet recorded as a network's IPv4 one.
+// such as an IPv6 subnet recorded as a network's IPv4 one. If any network
+// can't be resolved, it returns no result, and the errors of every network
+// that can't; ResolveEach resolves the others all the same.
 func Resolve(req Request) (map[string]*Assigned, error) {
-	if !req.Pool.Addr().Is4() || req.Pool != req.Pool.Masked() || req.Prefix > 32 {
-		return nil, fmt.Errorf("pool %s and prefix /%d must be an IPv4 network address and a length up to /32", req.Pool, req.Prefix)
+	out, failed, err := ResolveEach(req)
+	if err != nil {
+		return nil, err
 	}
-	r := &resolver{req: req, out: map[string]*Assigned{}}
+	if len(failed) > 0 {
+		var errs []error
+		for _, name := range slices.Sorted(maps.Keys(failed)) {
+			errs = append(errs, failed[name])
+		}
+		return nil, errors.Join(errs...)
+	}
+	return out, nil
+}
+
+// ResolveEach is Resolve one network at a time. A network that can't be
+// resolved, such as one whose recorded subnet now overlaps an address on a
+// member, has no entry in out, and its errors in failed; the others are
+// resolved as if it could be. What such a network pins or has recorded,
+// its subnets and its port, stays taken while the others are resolved, so
+// that none of them is given what it will have again once it is fixed.
+// err is for a request that can't be resolved at all.
+func ResolveEach(req Request) (out map[string]*Assigned, failed map[string]error, err error) {
+	if !req.Pool.Addr().Is4() || req.Pool != req.Pool.Masked() || req.Prefix > 32 {
+		return nil, nil, fmt.Errorf("pool %s and prefix /%d must be an IPv4 network address and a length up to /32", req.Pool, req.Prefix)
+	}
+	r := &resolver{req: req, out: map[string]*Assigned{}, held: map[string]*Assigned{}, errs: map[string][]error{}}
 	nets := append([]Net(nil), req.Networks...)
 	sort.Slice(nets, func(i, j int) bool { return nets[i].Name < nets[j].Name })
 
 	// Fixed and recorded subnets claim space first, then the rest are picked.
 	for _, n := range nets {
 		r.out[n.Name] = &Assigned{Addrs: map[string]netip.Addr{}, Addrs6: map[string]netip.Addr{}}
+		r.held[n.Name] = &Assigned{}
 		switch {
 		case n.Subnet.IsValid():
 			r.claimSubnet(n, n.Subnet, "")
@@ -128,20 +153,37 @@ func Resolve(req Request) (map[string]*Assigned, error) {
 			r.assignAddrs6(n)
 		}
 	}
-	if len(r.errs) > 0 {
-		return nil, errors.Join(r.errs...)
+	failed = map[string]error{}
+	for name, errs := range r.errs {
+		failed[name] = errors.Join(errs...)
+		delete(r.out, name)
 	}
-	return r.out, nil
+	return r.out, failed, nil
 }
 
 type resolver struct {
-	req  Request
-	out  map[string]*Assigned
-	errs []error
+	req Request
+	out map[string]*Assigned
+	// held is, for each network, the subnets and port it pins or has
+	// recorded and couldn't claim. They count as taken all the same: the
+	// network fails, and gets them once what is in the way is fixed.
+	held map[string]*Assigned
+	errs map[string][]error // by network
 }
 
 func (r *resolver) fail(n Net, format string, args ...any) {
-	r.errs = append(r.errs, fmt.Errorf("network %s: "+format, append([]any{n.Name}, args...)...))
+	r.errs[n.Name] = append(r.errs[n.Name], fmt.Errorf("network %s: "+format, append([]any{n.Name}, args...)...))
+}
+
+// heldBy lists the networks other than n that hold something, by name.
+func (r *resolver) heldBy(n Net) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(r.held)) {
+		if name != n.Name {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // claimSubnet takes a fixed or recorded subnet after checking for clashes.
@@ -167,8 +209,16 @@ func (r *resolver) claimSubnet(n Net, p netip.Prefix, hint string) {
 			ok = false
 		}
 	}
+	for _, name := range r.heldBy(n) {
+		if h := r.held[name].Subnet; h.IsValid() && h.Overlaps(p) && r.shareNode(name, n.Name) {
+			r.fail(n, "subnet %s overlaps network %s (%s), which shares a node with it", p, name, h)
+			ok = false
+		}
+	}
 	if ok {
 		r.out[n.Name].Subnet = p
+	} else {
+		r.held[n.Name].Subnet = p
 	}
 }
 
@@ -197,6 +247,11 @@ func (r *resolver) subnetFree(n Net, p netip.Prefix) bool {
 			return false
 		}
 	}
+	for _, h := range r.held {
+		if h.Subnet.IsValid() && h.Subnet.Overlaps(p) {
+			return false
+		}
+	}
 	for _, m := range n.Members {
 		for _, u := range r.req.Used[m.Node] {
 			if u.Prefix.Overlaps(p) {
@@ -210,11 +265,20 @@ func (r *resolver) subnetFree(n Net, p netip.Prefix) bool {
 func (r *resolver) claimPort(n Net, port uint16, hint string) {
 	if node, ok := r.portInUse(n, port); ok {
 		r.fail(n, "port %d is already in use on %s%s", port, node, hint)
+		r.held[n.Name].Port = port
 		return
 	}
 	for name, a := range r.out {
 		if name != n.Name && a.Port == port && r.shareNode(name, n.Name) {
 			r.fail(n, "port %d is also used by network %s, which shares a node with it", port, name)
+			r.held[n.Name].Port = port
+			return
+		}
+	}
+	for _, name := range r.heldBy(n) {
+		if r.held[name].Port == port && r.shareNode(name, n.Name) {
+			r.fail(n, "port %d is also used by network %s, which shares a node with it", port, name)
+			r.held[n.Name].Port = port
 			return
 		}
 	}
@@ -226,6 +290,9 @@ func (r *resolver) pickPort(n Net) {
 	taken := map[uint16]bool{}
 	for _, a := range r.out {
 		taken[a.Port] = true
+	}
+	for _, h := range r.held {
+		taken[h.Port] = true
 	}
 	for p := uint32(r.req.BasePort); p <= 65535; p++ {
 		port := uint16(p)
@@ -350,6 +417,7 @@ func (r *resolver) claimSubnet6(n Net, p netip.Prefix, hint string) {
 	}
 	if clash := r.clash6(n, p); clash != "" {
 		r.fail(n, "IPv6 subnet %s overlaps %s%s", p, clash, hint)
+		r.held[n.Name].Subnet6 = p
 		return
 	}
 	r.out[n.Name].Subnet6 = p
@@ -389,6 +457,11 @@ func (r *resolver) clash6(n Net, p netip.Prefix) string {
 	for _, name := range slices.Sorted(maps.Keys(r.out)) {
 		if a := r.out[name]; a.Subnet6.IsValid() && a.Subnet6.Overlaps(p) && r.shareNode(name, n.Name) {
 			return fmt.Sprintf("network %s (%s), which shares a node with it", name, a.Subnet6)
+		}
+	}
+	for _, name := range r.heldBy(n) {
+		if h := r.held[name].Subnet6; h.IsValid() && h.Overlaps(p) && r.shareNode(name, n.Name) {
+			return fmt.Sprintf("network %s (%s), which shares a node with it", name, h)
 		}
 	}
 	return ""
