@@ -20,7 +20,9 @@ func (c Change) String() string {
 	return [...]string{"same", "live", "restart"}[c]
 }
 
-// Compare describes what changes from old to new and how to load it.
+// Compare describes what changes from old to new and how to load it. old
+// is parsed from a config's text, so that its lines wglink doesn't write
+// count; new is what wglink writes.
 func Compare(old, new Interface) (Change, []string) {
 	var why []string
 	change := Same
@@ -43,6 +45,17 @@ func Compare(old, new Interface) (Change, []string) {
 	} else if new.Forward && old.ForwardHooks != new.ForwardHooks {
 		// The interface forwards either way; only what turns it on changes.
 		bump(Live, "forwarding set %s", map[bool]string{true: "by wg-quick", false: "outside wg-quick"}[new.ForwardHooks])
+	} else if new.Forward && new.ForwardHooks && new.HasIPv6() && !old.Forward6Hook {
+		// Both have wg-quick turn it on, and the IPv6 hook is gone from
+		// the config there: IPv6 forwarding is off from its next start
+		// on, or since then.
+		bump(Restart, "IPv6 forwarding hook back")
+	}
+
+	// wg-quick reads the rest of [Interface] only when the interface
+	// starts, and a live load leaves what it did then as it is.
+	if old.Unwritten != new.Unwritten {
+		bump(Restart, "settings in [Interface] that wglink doesn't write")
 	}
 
 	oldPeers := peerMap(old.Peers)

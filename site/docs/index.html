@@ -104,8 +104,8 @@ when you care: a host part (<code>.10</code>), a full address, a subnet or a por
 IPv6 subnet and every pair of peers a preshared key, and replace keys with
 one command.</li>
 <li><strong>Plan before you apply.</strong> Every change is previewed. Peer changes load
-live with <code>wg syncconf</code>; only address, port and MTU changes restart an
-interface.</li>
+live with <code>wg syncconf</code>; only changes to <code>[Interface]</code>, such as the
+address, port or MTU, restart an interface.</li>
 <li><strong>Drift detection.</strong> Edits made by hand on a machine show up in <code>plan</code> and
 <code>status</code>, and <code>apply</code> puts the file back.</li>
 <li><strong>Health at a glance.</strong> <code>status</code> judges every link from handshakes and pings

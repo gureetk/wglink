@@ -34,6 +34,15 @@ type Interface struct {
 	// with it set.
 	ForwardHooks bool
 	Peers        []Peer
+
+	// From a config's text, for Compare; Render takes neither. Forward6Hook:
+	// it has Forward6Hook. Unwritten: how many lines of its [Interface]
+	// section aren't ones wglink writes there, such as a PreUp, DNS or
+	// Table line, a PostUp other than the forwarding hooks, Forward6Hook
+	// without the IPv4 hook and an IPv6 address, or a line Public hid.
+	// wg-quick reads those settings only when the interface starts.
+	Forward6Hook bool
+	Unwritten    int
 }
 
 // HubLine marks a hub's config. wg-quick ignores it. Where AppArmor confines
@@ -208,7 +217,12 @@ func Parse(text []byte) (Interface, error) {
 		case line == "":
 			continue
 		case line == HiddenLine:
-			continue // not a peer's name
+			// Not a peer's name. In [Interface], a line Public hid can be
+			// any wg-quick setting.
+			if section == "interface" {
+				i.Unwritten++
+			}
+			continue
 		case strings.HasPrefix(line, "#"):
 			if section == "interface" && line == HubLine {
 				i.Forward = true
@@ -247,6 +261,12 @@ func Parse(text []byte) (Interface, error) {
 			return i, fmt.Errorf("line %d: %w", n, err)
 		}
 	}
+	// Render writes the IPv6 hook only with the IPv4 one, for an
+	// interface with an IPv6 address. (One that is missing then is for
+	// Compare.)
+	if i.Forward6Hook && !(i.ForwardHooks && i.HasIPv6()) {
+		i.Unwritten++
+	}
 	return i, sc.Err()
 }
 
@@ -265,11 +285,22 @@ func (i *Interface) set(key, val string) error {
 		i.MTU = n
 		return err
 	case "postup":
-		if val == ForwardHook {
+		switch val {
+		case ForwardHook:
 			i.Forward, i.ForwardHooks = true, true
+		case Forward6Hook:
+			i.Forward6Hook = true
+		default:
+			i.Unwritten++
 		}
+	case "privatekey":
+		// The node fills it in; the probe says whether it is there and
+		// valid (CF-22).
+	default:
+		// DNS, Table, PreUp, SaveConfig and the like, and FwMark.
+		i.Unwritten++
 	}
-	return nil // other wg-quick keys don't affect wglink
+	return nil
 }
 
 func (p *Peer) set(key, val string) error {

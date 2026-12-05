@@ -688,6 +688,18 @@ Notable changes to wglink. The format follows
   same plan line as a member that never had one. The plan now says "new
   key, as its key file is gone" and warns that the state file's key is
   being replaced and its peers need an `apply` too.
+- A line added by hand to a config's `[Interface]`, such as a `PostUp`,
+  `PreUp`, `DNS` or `Table` line, compared as "same settings": wglink
+  knew only its own lines and the IPv4 forwarding hook. `plan` wrote the
+  file back and loaded it live, which leaves what `wg-quick` did with the
+  line at the last start, such as an MTU a hook set or routes `Table = off`
+  kept out, as it is until the next restart. Such a line now needs a
+  restart ("settings in [Interface] that wglink doesn't write"); so does
+  one the node hides from wglink, as it can be any of these. The IPv6
+  forwarding hook is parsed too: in a config that has `wg-quick` turn
+  forwarding on, its absence is a restart ("IPv6 forwarding hook back"),
+  and on an interface that wglink wouldn't give it, it counts as a line
+  wglink doesn't write.
 
 ### Added
 
