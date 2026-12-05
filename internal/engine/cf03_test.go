@@ -52,7 +52,9 @@ func TestExportHashUnchanged(t *testing.T) {
 
 // TestEditsShowWithoutTheirText: a hook and a commented-out key added to
 // a config wglink wrote show as edits in plan and status, and apply puts
-// the file back, but neither line reaches the controller.
+// the file back, but neither line reaches the controller. The comment is a
+// line in [Interface] that wglink doesn't write, so apply restarts the
+// interface (CF-23).
 func TestEditsShowWithoutTheirText(t *testing.T) {
 	const tok = "c2VjcmV0IHRva2VuIGZvciB0aGUgaG9vaw"
 	l := newLab(t, "pve1", "nas", "pi")
@@ -65,7 +67,7 @@ func TestEditsShowWithoutTheirText(t *testing.T) {
 
 	_, p := l.plan(yaml, Options{})
 	m := members(p, "lab")["pve1"]
-	if !m.Drift || m.Action != Live || !strings.Contains(strings.Join(m.Reasons, ","), "edited on the node") {
+	if reasons := strings.Join(m.Reasons, ","); !m.Drift || m.Action != Restart || !strings.Contains(reasons, "edited on the node") || !strings.Contains(reasons, "settings in [Interface] that wglink doesn't write") {
 		t.Errorf("pve1 = %+v", m)
 	}
 	// Three hidden lines: the comment, the hook, and the private key, no
