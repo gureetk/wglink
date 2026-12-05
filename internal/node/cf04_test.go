@@ -126,7 +126,7 @@ func TestOneScriptAtATimeOnANode(t *testing.T) {
 				}
 				e.LockWait(0)
 				for _, c := range changers {
-					err := c.run(e.n)
+					err := within(t, 30*time.Second, c.name, func() error { return c.run(e.n) })
 					if err == nil || !strings.Contains(err.Error(), lockedMsg) {
 						t.Errorf("%s while another script changes the node: %v", c.name, err)
 					}
@@ -158,6 +158,23 @@ func TestOneScriptAtATimeOnANode(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// within runs fn and returns its error, or fails the test if fn takes
+// longer than d: a script that a node lock should have stopped at once,
+// and that went on instead, can wait for ever at a hold that the first
+// script's test releases only later (Stage 3 sign-off, suggestion 5).
+func within(t *testing.T, d time.Duration, what string, fn func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(d):
+		t.Fatalf("%s didn't end within %s while another script held the node's lock: the lock didn't keep it out", what, d)
+		return nil
 	}
 }
 
