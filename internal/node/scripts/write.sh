@@ -75,14 +75,16 @@ load() {
 			return 0
 		fi
 		if use_systemd && systemctl is-active --quiet "$unit"; then
-			systemctl restart "$unit" || unit_failed "$unit"
+			was=$(invocation "$unit")
+			systemctl restart "$unit" || unit_failed "$unit" "$was"
 			out "@loaded restart"
 			return 0
 		fi
 		wg-quick down "$WG_IFACE"
 	fi
 	if use_systemd; then
-		systemctl restart "$unit" || unit_failed "$unit"
+		was=$(invocation "$unit")
+		systemctl restart "$unit" || unit_failed "$unit" "$was"
 	else
 		keyless wg-quick up "$WG_IFACE"
 	fi
@@ -207,9 +209,27 @@ revert_dropin() {
 	out "	systemctl daemon-reload"
 }
 
-# unit_failed UNIT reports the unit's last journal lines, in which wg-quick
-# may have quoted a key, and fails.
+# invocation UNIT prints the id systemd gave the unit's latest start, or
+# nothing if it has none.
+invocation() {
+	systemctl show -p InvocationID --value "$1" 2>/dev/null || true
+}
+
+# unit_failed UNIT WAS reports the journal lines of the start of UNIT that
+# just failed, in which wg-quick may have quoted a key, and fails. WAS is
+# the unit's invocation id before that start. Only that start's lines: the
+# unit's journal also holds its earlier starts and stops, and wg-quick
+# writes there every hook it runs ("[#] HOOK"), so under a config wglink
+# didn't write they can hold its hooks' text. If the unit has no new id,
+# its start never began, and nothing of the journal is sent.
 unit_failed() {
-	journalctl -u "$1" -n 15 --no-pager 2>/dev/null | hide_keys >&2 || true
+	id=$(invocation "$1")
+	case $id in
+	'' | "$2" | *[!0-9a-f]*) ;;
+	*)
+		journalctl --no-pager -n 15 "_SYSTEMD_INVOCATION_ID=$id" + "INVOCATION_ID=$id" 2>/dev/null |
+			hide_keys >&2 || true
+		;;
+	esac
 	die "$1 failed to start"
 }

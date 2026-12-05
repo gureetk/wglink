@@ -624,8 +624,11 @@ can't hold wglink up.
   `# (wglink hid a line here that it did not write)`, so a hand edit still
   shows as one without its text. Of a config wglink didn't write, a node
   reports only that it exists and the public key of its private key, and
-  `plan` asks for `--adopt` as before. The node scripts run in the C
-  locale, so a byte that isn't UTF-8 can't make them miss a line.
+  `plan` asks for `--adopt` as before. When a unit fails to start, a node
+  sends the journal lines of that start alone, not earlier ones, where
+  `wg-quick` logged the hooks of a config wglink didn't write. The node
+  scripts run in the C locale, so a byte that isn't UTF-8 can't make them
+  miss a line.
 - **Damaged key files refused, not quoted.** `wg` quotes a key it can't read
   in its error message. Before a node puts its private key and preshared
   keys into a config, it checks each file with `wg pubkey`, which never

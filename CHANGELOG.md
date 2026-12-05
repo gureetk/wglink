@@ -77,6 +77,11 @@ Notable changes to wglink. The format follows
   wglink wrote, and of exports, are unchanged, so nothing reads as edited
   after the upgrade. `status --local` shows an interface whose config
   wglink didn't write as `wg` reports it, without addresses or peer names.
+- When a systemd unit fails to start, a node sends wglink the journal lines
+  of that start alone, found by the unit's invocation id. Before, it sent
+  the unit's last 15 lines, whatever start they came from, and `wg-quick`
+  logs each hook it runs, so with `--adopt` or after a hand edit they could
+  hold the hooks of the config the start replaced, secrets and all.
 - In a network with preshared keys, a member without `sha256sum` is a plan
   problem naming the member, and `apply` refuses until it's installed.
   Before, its probe reported no hashes, which read as "no key", so every

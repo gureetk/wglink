@@ -139,3 +139,65 @@ func TestWritePrintsThePublicForm(t *testing.T) {
 		})
 	}
 }
+
+// TestFailedStartSendsOnlyItsJournal: when the unit fails to start,
+// write.sh sends the journal lines of that start alone. wg-quick writes
+// each hook it runs to the unit's journal ("[#] HOOK"), so an earlier start
+// of a config wglink didn't write, as before --adopt replaces it, left that
+// config's hooks there, and they used to reach the controller among the
+// unit's last 15 lines (sign-off 1b, change 3). When the start never
+// began, nothing of the journal is sent.
+func TestFailedStartSendsOnlyItsJournal(t *testing.T) {
+	tok := token("hook in the admin's config")
+	hand := "[Interface]\nPrivateKey = " + secret("admin's key") + "\nAddress = 10.99.0.1/24\nListenPort = 51820\n" +
+		"PostUp = curl -s -H 'Authorization: Bearer " + tok + "' https://ddns.example.invalid/update\n"
+	for name, shell := range nodetest.Shells(t) {
+		for _, c := range []struct {
+			name   string
+			up     bool   // the admin's unit still runs, so write.sh restarts it
+			stub   string // what makes the start fail
+			ownLog bool   // whether the failed start wrote to the journal
+		}{
+			{"restart fails", true, "fail", true},
+			{"start fails", false, "fail", true},
+			{"restart never starts", true, "refuse-start", false},
+			{"start never starts", false, "refuse-start", false},
+		} {
+			t.Run(name+"/"+c.name, func(t *testing.T) {
+				nodetest.NeedStubbedIP(t, shell)
+				e := setup(t, shell, "systemd")
+				if _, _, err := e.n.EnsureKey(ctx, "wg-lab"); err != nil {
+					t.Fatal(err)
+				}
+				// The admin's own config, started by systemd: its hook
+				// is in the unit's journal.
+				e.WriteFile("wg-lab.conf", hand)
+				e.Systemctl("restart", "wg-quick@wg-lab.service")
+				if !c.up {
+					e.Systemctl("disable", "wg-quick@wg-lab.service")
+				}
+				if j, _ := os.ReadFile(filepath.Join(e.Stub, "journal")); !strings.Contains(string(j), tok) {
+					t.Fatalf("the hook isn't in the journal:\n%s", j)
+				}
+				e.WriteStub(c.stub, "")
+				_, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false), Mode: wgconf.Restart, Adopt: true})
+				if err == nil {
+					t.Fatal("Write succeeded though the unit failed")
+				}
+				msg := err.Error()
+				if strings.Contains(msg, tok) {
+					t.Errorf("the admin's hook reached the controller: %v", err)
+				}
+				if !strings.Contains(msg, "wg-quick@wg-lab.service failed to start") {
+					t.Errorf("the error doesn't say the unit failed: %v", err)
+				}
+				if got := strings.Contains(msg, "journal: handshake failed"); got != c.ownLog {
+					t.Errorf("the failed start's own journal line sent: %v, want %v: %v", got, c.ownLog, err)
+				}
+				if !c.ownLog && strings.Contains(msg, "wg-quick[1]") {
+					t.Errorf("journal lines of an earlier start sent: %v", err)
+				}
+			})
+		}
+	}
+}
