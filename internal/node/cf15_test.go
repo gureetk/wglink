@@ -113,3 +113,60 @@ func TestKeepPSKsNamesAPeerWithAKey(t *testing.T) {
 		t.Errorf("ran on the node:\n%s", log)
 	}
 }
+
+// TestWriteKeepsTheKeyWgRuns: the config's key line for the peer was edited
+// by hand. A write that keeps it (WG_PSK_KEEP) keeps the key wg runs, which
+// is the one the probe reports: of two lines the last, and the key without
+// a comment after it or spaces around it (the Stage 4 sign-off's suggestion
+// 2). Nothing here prints a key.
+func TestWriteKeepsTheKeyWgRuns(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		for _, tc := range []struct {
+			name string
+			line func(loaded, other string) string
+		}{
+			{"two lines", func(loaded, other string) string {
+				return "PresharedKey = " + other + "\nPresharedKey = " + loaded
+			}},
+			{"a trailing comment", func(loaded, _ string) string {
+				return "PresharedKey = " + loaded + " # put back by hand"
+			}},
+			{"a comment, spaces, a tab and a CR", func(loaded, _ string) string {
+				return "  presharedkey\t= " + loaded + " #x\r"
+			}},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				e := setup(t, shell, "none")
+				e.n.EnsureKey(ctx, "wg-lab")
+				loaded, _ := wgconf.GeneratePSK()
+				other, _ := wgconf.GeneratePSK()
+				stored, _ := wgconf.GeneratePSK()
+				if err := e.n.SetPSKs(ctx, "wg-lab", map[string]string{"nas": loaded}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(true)}); err != nil {
+					t.Fatal(err)
+				}
+				conf := filepath.Join(e.Dir, "wg-lab.conf")
+				c, _ := os.ReadFile(conf)
+				e.WriteFile("wg-lab.conf", strings.Replace(string(c), "PresharedKey = "+loaded+"\n", tc.line(loaded, other)+"\n", 1))
+				e.n.SetPSKs(ctx, "wg-lab", map[string]string{"nas": stored})
+
+				f, err := e.n.Probe(ctx, []string{"wg-lab"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := f.Ifaces["wg-lab"].PSKConf["nas"]; got != wgconf.PSKHash(loaded) {
+					t.Errorf("the probe reports another key for nas than the one wg runs (other: %v)", got == wgconf.PSKHash(other))
+				}
+				if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(true), KeepPSKs: []string{"nas"}}); err != nil {
+					t.Fatalf("write: %v", err)
+				}
+				c, _ = os.ReadFile(conf)
+				if !strings.Contains(string(c), "\nPresharedKey = "+loaded+"\n") || strings.Contains(string(c), other) || strings.Contains(string(c), stored) {
+					t.Errorf("the config didn't keep the key wg ran (other: %v, stored: %v)", strings.Contains(string(c), other), strings.Contains(string(c), stored))
+				}
+			})
+		}
+	}
+}

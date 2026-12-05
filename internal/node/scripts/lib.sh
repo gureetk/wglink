@@ -341,17 +341,17 @@ drop_new_psks() {
 # naming peers by the comment wglink writes right after [Peer], and only one
 # of the form public passes on, so no other comment leaves this node. The
 # keys stay on this node: the probe sends their hashes, and write.sh can
-# keep one in a config it writes (WG_PSK_KEEP).
+# keep one in a config it writes (WG_PSK_KEEP). A key line is read as wg
+# reads it: any case, a comment cut, spaces, tabs and CR removed. A peer
+# with more than one prints each; wg runs the last.
 conf_psks() {
 	LC_ALL=C awk '
 		{ after = prev; prev = $0 }
 		/^\[/ { name = ""; next }
 		after == "[Peer]" && length($0) <= 34 && $0 ~ /^# [a-z][a-z0-9-]*$/ { name = substr($0, 3); next }
-		tolower($0) ~ /^[ \t]*presharedkey[ \t]*=/ {
-			v = $0
-			sub(/^[^=]*=[ \t]*/, "", v)
-			sub(/[ \t\r]+$/, "", v)
-			if (name != "") print name, v
+		{ line = $0; sub(/#.*/, "", line); gsub(/[ \t\r]/, "", line) }
+		tolower(substr(line, 1, 13)) == "presharedkey=" {
+			if (name != "") print name, substr(line, 14)
 		}
 	' "$1"
 }

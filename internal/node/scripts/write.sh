@@ -219,11 +219,12 @@ fill() {
 
 # kept_psk PEER prints the preshared key the config here has for PEER, once
 # wg takes it as a key, and stops the write if there is none: the config
-# changed since wglink planned the write.
+# changed since wglink planned the write. Of two lines for PEER it keeps the
+# last, which is the one wg runs and the probe reports.
 kept_psk() {
 	kept=
 	if [ -f "$conf" ]; then
-		kept=$(conf_psks "$conf" | awk -v peer="$1" 'index($0, peer " ") == 1 { print substr($0, length(peer) + 2); exit }')
+		kept=$(conf_psks "$conf" | awk -v peer="$1" 'index($0, peer " ") == 1 { k = substr($0, length(peer) + 2) } END { if (k != "") print k }')
 	fi
 	[ -n "$kept" ] || die "$conf has no preshared key for $1 any more, so wglink changed nothing; plan again"
 	printf '%s\n' "$kept" | wg pubkey >/dev/null 2>&1 ||

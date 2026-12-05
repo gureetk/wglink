@@ -675,7 +675,11 @@ Notable changes to wglink. The format follows
   An `apply` of both loads or replaces it. Before, such a member that had
   no key file for the other also lost the key from its config. A key file
   damaged by hand is left alone the same way: `apply --node` used to stop
-  at it with an error, and now goes on with the key the config has.
+  at it with an error, and now goes on with the key the config has. A
+  preshared key line edited by hand is read as `wg` reads it, both where
+  the plan compares keys and where a member keeps its config's key: of two
+  lines for one peer the last, and a comment after the key, or spaces
+  around it, are not part of it.
 - `export` delivers the config before it changes anything else. It used to
   store the new preshared keys on the peers, record the export in the state
   file and save a new public key in `wglink.yaml` first, and write the
