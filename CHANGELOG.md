@@ -185,8 +185,41 @@ Notable changes to wglink. The format follows
   `/dev/stdout` itself, and `-o /dev/null` replaced `/dev/null`. Leave `-o`
   out, or give `-o -`, to write the config to stdout. Before, `-o -` wrote a
   file named `-`.
+- `ssh:` takes only what ssh takes for a user, a host and an alias: a host
+  name or address, or the name of a `Host` entry in `~/.ssh/config`, with an
+  optional `user@` before it (letters, digits, `.`, `_` and `-` in a name,
+  `+` also in a user, and `@` in a user, as in `me@example.com@host`), or
+  `ssh://[user@]host[:port]` (not with an IPv6 address, which OpenSSH 9.6
+  doesn't read there; a link-local one may carry its zone, as in
+  `root@fe80::1%eth0`). A value starting with `-` was refused before. Any
+  printable character was accepted, such as `;`, `$`, `` ` `` and `%`, which
+  OpenSSH before 9.6 let a `ProxyCommand` or `Match exec` line of an ssh
+  config that expands `%h`, `%r` or `%u` hand to a shell, so a value in
+  `wglink.yaml` could run a command from a field other than `exec:`. A value
+  that doesn't fit is refused where `wglink.yaml` is read, by `node add`
+  and in the dashboard, with the character named and the forms that work.
+  `root@host:22` was accepted and then failed to connect (ssh reads
+  `host:22` as a name); it is refused now, and `ssh://root@host:22` is the
+  way to give a port. Anything else, such as a jump host or a login with
+  other characters, goes in a `Host` entry of `~/.ssh/config`, which an
+  alias names.
+- The README says that an inventory is as trusted as a script: its `exec:`
+  prefixes run on the machine wglink runs on, with your rights, for `plan`,
+  `status` and `ui` as much as for `apply`, and its `ssh:` values are
+  expanded by your ssh config. It also documents `WGLINK_SSH_CONFIG`, the
+  file wglink hands `ssh -F` in place of `~/.ssh/config`.
 
 ### Changed
+
+- A command that takes the `wglink.yaml` in the current directory, rather
+  than the one named by `--dir` or `$WGLINK_DIR` or the one in
+  `~/.config/wglink`, says which file it uses, once, on stderr: "wglink:
+  using /path/wglink.yaml from the current directory; its exec: commands
+  run here". A project you downloaded can hold a `wglink.yaml` that
+  outranks your own, and `plan`, `status` and `ui` run its `exec:` prefixes.
+  Standard output, including `--json`, is unchanged; use `--dir` or
+  `$WGLINK_DIR` to leave the notice out. Working in `~/.config/wglink`
+  itself doesn't count as the current directory.
 
 - `status --exit-code` also exits 2 when a node can't be reached or a
   member's interface isn't up, not only when a link isn't ok. A network of

@@ -29,6 +29,28 @@ type inventory struct {
 	unlock func()
 }
 
+// find is config.Find. An inventory found in the working directory, not
+// named by --dir or $WGLINK_DIR and not the user's own in ~/.config/wglink,
+// can be one that came with a downloaded project, and its exec: commands
+// run on this machine, even for plan, status and ui. So the command says
+// which file it uses, once, on the error stream: stdout, which scripts read
+// and --json fills, stays as it was.
+func (a *app) find() (string, error) {
+	dir, src, err := config.Locate(a.dir)
+	if err != nil {
+		return "", err
+	}
+	if src == config.FromWorkingDir && !a.told {
+		a.told = true
+		path, err := filepath.Abs(filepath.Join(dir, config.FileName))
+		if err != nil {
+			path = filepath.Join(dir, config.FileName)
+		}
+		fmt.Fprintf(a.root.ErrOrStderr(), "wglink: using %s from the current directory; its exec: commands run here (--dir or $WGLINK_DIR picks another inventory)\n", sanitize.Line(path))
+	}
+	return dir, nil
+}
+
 // open finds and loads the inventory, to read it.
 func (a *app) open() (*inventory, error) { return a.openWith(edit.Parse, false) }
 
@@ -45,7 +67,7 @@ func (a *app) edit() (*inventory, error) { return a.openWith(edit.Parse, true) }
 func (a *app) editToFix() (*inventory, error) { return a.openWith(edit.ParseToFix, true) }
 
 func (a *app) openWith(parse func(string, []byte) (*config.Doc, *config.Inventory, error), lock bool) (*inventory, error) {
-	dir, err := config.Find(a.dir)
+	dir, err := a.find()
 	if err != nil {
 		return nil, err
 	}
