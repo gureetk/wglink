@@ -99,8 +99,8 @@ type StatusOptions struct {
 	NoPing   bool
 }
 
-// Status asks every member for its live WireGuard state, pings each peer
-// through the tunnel and sums up every pair.
+// Status asks every member for its live WireGuard state, pings each link
+// through the tunnel from one end and sums up every pair.
 func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, error) {
 	names := opts.Networks
 	if len(names) == 0 {
@@ -120,45 +120,92 @@ func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, erro
 
 	ifaces := map[string][]string{}
 	pings := map[string][]node.PingTarget{}
+	var spares []sparePing
 	for _, n := range nets {
 		iface := s.liveIface(n)
 		for _, m := range n.Members {
-			if s.manual(m.Name) {
-				continue
+			if !s.manual(m.Name) {
+				ifaces[m.Name] = append(ifaces[m.Name], iface)
 			}
-			ifaces[m.Name] = append(ifaces[m.Name], iface)
-			if opts.NoPing {
-				continue
-			}
-			for _, peer := range n.Members {
-				if r := s.recorded(n.Name, peer.Name); n.Linked(m.Name, peer.Name) && r != nil && r.IP.IsValid() {
-					pings[m.Name] = append(pings[m.Name], node.PingTarget{Iface: iface, Addr: r.IP})
+		}
+		if opts.NoPing {
+			continue
+		}
+		// Each link is pinged from one end. Pings from both at once
+		// make both ends start a handshake, and the two cross: WireGuard
+		// keeps one handshake per peer, so each end drops the answer to
+		// its own, both pings go unanswered and a link that works reads
+		// "down" (WireGuard tries again 5 s later). The other end pings
+		// only if the first can't: it isn't reached or has no ping.
+		for i, a := range n.Members {
+			for _, b := range n.Members[i+1:] {
+				if !n.Linked(a.Name, b.Name) {
+					continue
+				}
+				var ends []sparePing
+				for _, e := range [][2]string{{a.Name, b.Name}, {b.Name, a.Name}} {
+					if r := s.recorded(n.Name, e[1]); !s.manual(e[0]) && r != nil && r.IP.IsValid() {
+						ends = append(ends, sparePing{from: e[0], to: node.PingTarget{Iface: iface, Addr: r.IP}})
+					}
+				}
+				if len(ends) > 0 {
+					pings[ends[0].from] = append(pings[ends[0].from], ends[0].to)
+				}
+				if len(ends) > 1 {
+					ends[1].first = ends[0].from
+					spares = append(spares, ends[1])
 				}
 			}
 		}
 	}
 	var mu sync.Mutex
 	got := map[string]*node.Status{}
-	errs := s.each(ctx, keys(ifaces), func(ctx context.Context, name string) error {
-		nd, err := s.Node(name)
-		if err != nil {
-			return err
+	ask := func(pings map[string][]node.PingTarget) func(context.Context, string) error {
+		return func(ctx context.Context, name string) error {
+			nd, err := s.Node(name)
+			if err != nil {
+				return err
+			}
+			st, err := nd.Status(ctx, ifaces[name], pings[name])
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if old := got[name]; old != nil {
+				// A second round: its dumps are the newer, and the
+				// first round's pings still count.
+				for t, p := range old.Pings {
+					st.Pings[t] = p
+				}
+			}
+			got[name] = st
+			return nil
 		}
-		st, err := nd.Status(ctx, ifaces[name], pings[name])
-		if err != nil {
-			return err
+	}
+	errs := s.each(ctx, keys(ifaces), ask(pings))
+	again := map[string][]node.PingTarget{}
+	for _, sp := range spares {
+		if first := got[sp.first]; (first == nil || first.NoPing) && got[sp.from] != nil {
+			again[sp.from] = append(again[sp.from], sp.to)
 		}
-		mu.Lock()
-		got[name] = st
-		mu.Unlock()
-		return nil
-	})
+	}
+	// A node that can't be reached the second time keeps what it said
+	// the first time, and the links it was to ping go untested.
+	s.each(ctx, keys(again), ask(again))
 
 	r := &Report{Errors: errs}
 	for _, n := range nets {
 		r.Networks = append(r.Networks, s.netReport(n, got, errs))
 	}
 	return r, nil
+}
+
+// sparePing is a ping from the end of a link that pings only if the other
+// end, first, couldn't.
+type sparePing struct {
+	from, first string
+	to          node.PingTarget
 }
 
 // liveIface is the interface name last applied, which is what's running.
