@@ -78,6 +78,19 @@ Notable changes to wglink. The format follows
   holding a full Internet routing table now fails every command that probes
   it, such as `plan` and `apply`, which worked before. There is no setting
   for the limit yet.
+- Text from nodes and from the state file is shown with every character a
+  terminal acts on written out as an escape such as `\x1b` or `\u009b`:
+  control characters, including ESC, DEL and C1 controls, other invisible
+  characters such as bidirectional overrides, and bytes that aren't UTF-8.
+  That covers the errors nodes print, host, OS, interface, route and guest
+  names, Proxmox's guest statuses and errors, and network and member names
+  from the state file, in `plan`, `apply`, `status` (also with `--json`,
+  where they become `\uXXXX`, the same JSON value), `node add`, `discover`,
+  `state rebuild`, error messages and the dashboard. Before, they were
+  printed as they were, so a compromised node or a hostile guest name could
+  rewrite the plan shown above the "Apply these changes?" question, hide
+  lines or set the terminal's title. Messages keep their line breaks and are
+  cut at 16 KiB; names are kept to one line and cut at 256 bytes.
 - After a command exits or times out, wglink waits at most 5 seconds for
   its output to close. Before, something the command left running with
   the output open, such as an SSH `ProxyCommand` that outlived a killed

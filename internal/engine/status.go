@@ -12,6 +12,7 @@ import (
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/ipam"
 	"github.com/gureetk/wglink/internal/node"
+	"github.com/gureetk/wglink/internal/sanitize"
 	"github.com/gureetk/wglink/internal/state"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
@@ -404,8 +405,9 @@ func LocalStatus(ctx context.Context, nd node.Node, ping bool) ([]*IfaceReport, 
 			if r.Port == 0 {
 				r.Port = c.ListenPort
 			}
+			// Peer names are comments in the node's config.
 			for _, p := range c.Peers {
-				named[p.PublicKey] = p.Name
+				named[p.PublicKey] = sanitize.Line(p.Name)
 			}
 		}
 		for _, p := range is.Peers {

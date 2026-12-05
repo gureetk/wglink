@@ -16,6 +16,7 @@ import (
 	"github.com/gureetk/wglink/internal/engine"
 	"github.com/gureetk/wglink/internal/node"
 	"github.com/gureetk/wglink/internal/runner"
+	"github.com/gureetk/wglink/internal/sanitize"
 )
 
 // statusTimeout bounds each node's answer; a dead node shouldn't stall status.
@@ -110,10 +111,15 @@ WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
 	return cmd
 }
 
+// writeJSON prints v as JSON, with characters a terminal could act on
+// escaped, since values can come from nodes.
 func writeJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(sanitize.JSON(b), '\n'))
+	return err
 }
 
 // The JSON shapes below are wglink's stable output for scripts.

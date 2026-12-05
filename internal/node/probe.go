@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gureetk/wglink/internal/sanitize"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
@@ -125,13 +126,13 @@ func parseProbe(out []byte) (*Facts, error) {
 	for _, d := range parse(out) {
 		switch d.key {
 		case "hostname":
-			f.Hostname = d.arg
+			f.Hostname = sanitize.Line(d.arg)
 		case "uid":
 			f.UID = parseUID(d.arg)
 		case "os":
-			f.OS = d.arg
+			f.OS = sanitize.Line(d.arg)
 		case "have":
-			f.Have[d.arg] = true
+			f.Have[sanitize.Line(d.arg)] = true
 		case "service":
 			f.Systemd = d.arg == "systemd"
 		case "module":
@@ -144,10 +145,10 @@ func parseProbe(out []byte) (*Facts, error) {
 			f.Forward6Iface = true
 		case "managed":
 			iface, network, _ := strings.Cut(d.arg, " ")
-			f.Managed[iface] = network
+			f.Managed[sanitize.Line(iface)] = sanitize.Line(network)
 		case "iface":
 			cur = &Iface{PSKFile: map[string]string{}, PSKConf: map[string]string{}}
-			f.Ifaces[d.arg] = cur
+			f.Ifaces[sanitize.Line(d.arg)] = cur
 		case "conf":
 			if cur != nil {
 				cur.Conf = map[string]ConfState{"managed": ConfManaged, "unmanaged": ConfUnmanaged}[d.arg]
@@ -173,8 +174,11 @@ func parseProbe(out []byte) (*Facts, error) {
 				}
 			}
 		case "pskfile", "pskconf":
-			if peer, hash, ok := strings.Cut(d.arg, " "); cur != nil && ok {
-				map[string]map[string]string{"pskfile": cur.PSKFile, "pskconf": cur.PSKConf}[d.key][peer] = hash
+			// A preshared key's SHA-256, as sha256sum prints it. These
+			// can reach the state file, so anything else counts as no
+			// hash, as from a node without sha256sum.
+			if peer, hash, ok := strings.Cut(d.arg, " "); cur != nil && ok && isSHA256(hash) {
+				map[string]map[string]string{"pskfile": cur.PSKFile, "pskconf": cur.PSKConf}[d.key][sanitize.Line(peer)] = hash
 			}
 		case "section":
 			switch d.arg {
@@ -199,7 +203,7 @@ func parseProbe(out []byte) (*Facts, error) {
 					fields := strings.Fields(l)
 					if len(fields) == 2 {
 						if p, err := strconv.ParseUint(fields[1], 10, 16); err == nil {
-							f.WGPorts[fields[0]] = uint16(p)
+							f.WGPorts[sanitize.Line(fields[0])] = uint16(p)
 						}
 					}
 				}
@@ -269,7 +273,7 @@ func parseAddrs(raw []byte) ([]Addr, error) {
 		}
 		iface, _, _ := strings.Cut(f[1], "@")
 		if p, ok := parseAddr(f[3]); ok {
-			out = append(out, Addr{Iface: iface, Prefix: p})
+			out = append(out, Addr{Iface: sanitize.Line(iface), Prefix: p})
 		}
 	}
 	return out, nil
@@ -307,9 +311,9 @@ func parseRoutes(raw []byte) ([]Route, error) {
 		for i := 1; i+1 < len(f); i++ {
 			switch f[i] {
 			case "dev":
-				r.Dev = f[i+1]
+				r.Dev = sanitize.Line(f[i+1])
 			case "table":
-				r.Table = f[i+1]
+				r.Table = sanitize.Line(f[i+1])
 			}
 		}
 		out = append(out, r)
@@ -342,4 +346,18 @@ func parseUDP(raw []byte) ([]uint16, error) {
 		out = append(out, uint16(p))
 	}
 	return out, nil
+}
+
+// isSHA256 reports whether s is a SHA-256 as sha256sum and wgconf.PSKHash
+// print it: 64 lower-case hexadecimal digits.
+func isSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }

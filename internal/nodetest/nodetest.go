@@ -10,6 +10,7 @@ package nodetest
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -20,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gureetk/wglink/internal/runner"
 )
@@ -758,4 +761,44 @@ func Assignment(script []byte, name string) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// Hostile is text a node, or whoever edits the state file, might send for
+// wglink to show: each piece is something a terminal acts on. Tests of
+// what wglink prints use it with Inert.
+var Hostile = []struct{ Name, Text string }{
+	{"ESC CSI erase screen", "\x1b[2J\x1b[H"},
+	{"ESC CSI cursor up", "\x1b[3A"},
+	{"OSC window title", "\x1b]0;owned\x07"},
+	{"OSC 8 link", "\x1b]8;;http://example.invalid\x1b\\link\x1b]8;;\x1b\\"},
+	{"SGR conceal", "\x1b[8m"},
+	{"C1 CSI as UTF-8", "\u009b2J"},
+	{"C1 CSI as a byte", "\x9b2J"},
+	{"C1 OSC as UTF-8", "\u009d0;owned\u009c"},
+	{"DEL", "a\x7fb"},
+	{"CR overwrite", "\rEverything is up to date."},
+	{"backspace", "abc\x08\x08\x08"},
+	{"BEL", "\x07"},
+	{"NUL", "a\x00b"},
+	{"vertical tab and form feed", "\v\f"},
+	{"bidi override", "abc\u202edef"},
+	{"zero-width joiner and BOM", "a\u200db\ufeff"},
+	{"line separator", "a\u2028b"},
+	{"invalid UTF-8", "\xff\xfe\xc0\x80"},
+	{"newline that starts a line", "x\nEverything is up to date."},
+}
+
+// Inert reports the first thing in s that a terminal could act on, or ""
+// if there is none: s must be UTF-8 and hold only graphic characters, and
+// newlines and tabs if multiline is set.
+func Inert(s string, multiline bool) string {
+	if !utf8.ValidString(s) {
+		return "invalid UTF-8"
+	}
+	for _, r := range s {
+		if !unicode.IsGraphic(r) && !(multiline && (r == '\n' || r == '\t')) {
+			return fmt.Sprintf("%U", r)
+		}
+	}
+	return ""
 }

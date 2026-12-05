@@ -12,6 +12,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/atomicfile"
 	"github.com/gureetk/wglink/internal/engine"
+	"github.com/gureetk/wglink/internal/sanitize"
 	"github.com/gureetk/wglink/internal/state"
 )
 
@@ -65,24 +66,24 @@ comes from wglink.yaml.`,
 			st := style(out)
 			for _, r := range got {
 				if !r.Subnet.IsValid() {
-					fmt.Fprintf(out, "%s   %s   not set up on any member\n", st.Bold("network "+r.Name), r.Iface)
+					fmt.Fprintf(out, "%s   %s   not set up on any member\n", st.Bold("network "+sanitize.Line(r.Name)), sanitize.Line(r.Iface))
 				} else {
-					fmt.Fprintf(out, "%s   %s   %s   udp/%d\n", st.Bold("network "+r.Name), r.Iface, engine.Subnets(r.Subnet, r.Subnet6), r.Port)
+					fmt.Fprintf(out, "%s   %s   %s   udp/%d\n", st.Bold("network "+sanitize.Line(r.Name)), sanitize.Line(r.Iface), engine.Subnets(r.Subnet, r.Subnet6), r.Port)
 					tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 					for _, m := range r.Members {
 						addr := "-"
 						if m.Addr.IsValid() {
 							addr = m.Addr.String()
 						}
-						fmt.Fprintf(tw, "  %s\t%s\t%s\n", m.Node, addr, m.From)
+						fmt.Fprintf(tw, "  %s\t%s\t%s\n", sanitize.Line(m.Node), addr, sanitize.Line(m.From))
 					}
 					tw.Flush()
 				}
 				for _, n := range r.Notes {
-					fmt.Fprintf(out, "  %s %s\n", st.Yellow("note:"), n)
+					fmt.Fprintf(out, "  %s %s\n", st.Yellow("note:"), sanitize.Text(n))
 				}
 				for _, p := range r.Problems {
-					fmt.Fprintf(out, "  %s %s\n", st.Red("problem:"), p)
+					fmt.Fprintf(out, "  %s %s\n", st.Red("problem:"), sanitize.Text(p))
 				}
 				fmt.Fprintln(out)
 			}

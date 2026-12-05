@@ -627,6 +627,16 @@ can't hold wglink up.
   32 MiB of its output and 1 MiB of its messages per command, or keep a
   command running past its timeout by holding its output open; see "How it
   works".
+- **Nothing a terminal acts on.** Text that comes from a node or the state
+  file, such as error messages, host, interface and guest names, is shown
+  with every character a terminal would act on written out instead:
+  escape sequences, other control characters, invisible characters such as
+  bidirectional overrides, and bytes that aren't UTF-8 appear as `\x1b`,
+  `\u202e` and so on, in the terminal, in `status --json` and in the
+  dashboard. A node can't rewrite the plan above the "Apply these changes?"
+  question or hide part of it. Messages keep their line breaks; names are
+  kept to one line. A message over 16 KiB, or a name over 256 bytes, is cut
+  short and ends with `[...]`.
 - **Your SSH setup, unchanged.** wglink uses your SSH client in batch mode
   with your keys, agent and known hosts, and only ever runs `sudo -n`.
 - **Hands off foreign configs.** wglink marks the files it writes and won't

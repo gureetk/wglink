@@ -10,6 +10,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/edit"
+	"github.com/gureetk/wglink/internal/sanitize"
 	"github.com/gureetk/wglink/internal/state"
 )
 
@@ -54,12 +55,18 @@ func (i *inventory) needNetwork(name string) error {
 	return nil
 }
 
-// table prints aligned columns.
+// table prints aligned columns. Cells can come from nodes, such as a
+// guest's name, so each is shown through sanitize.Line, which also keeps
+// a tab in one from adding a column.
 func table(w io.Writer, header string, rows [][]string) {
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 	fmt.Fprintln(tw, strings.ReplaceAll(header, " ", "\t"))
 	for _, r := range rows {
-		fmt.Fprintln(tw, strings.Join(r, "\t"))
+		cells := make([]string, len(r))
+		for i, c := range r {
+			cells[i] = sanitize.Line(c)
+		}
+		fmt.Fprintln(tw, strings.Join(cells, "\t"))
 	}
 	tw.Flush()
 }
