@@ -207,6 +207,10 @@ Added media, home-assistant. Next, put them in a network: wglink net join NETWOR
 Left out win11 201 (QEMU guest agent is not running); add it by hand, for example with --ssh.
 ```
 
+A guest is named after itself. If a node already has that name, the VM ID
+goes after it (`web-101`), and if that is taken too, a number from 2 on
+(`web-101-2`). `--add` never replaces a node that is already there.
+
 Peers dial each node at its **endpoint**. For SSH nodes the endpoint is the
 host that SSH connects to (as `ssh -G` resolves it), so most nodes need
 nothing more. Other nodes need `--endpoint ADDRESS`. A machine behind NAT that
