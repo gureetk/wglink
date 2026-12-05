@@ -114,10 +114,12 @@ func (l *lab) rerun(yaml string) ([]string, error) {
 func TestRemovalWhoseAnswerIsLost(t *testing.T) {
 	for _, tc := range []struct {
 		name, then, iface string
-		reason            string
+		reason, summary   string
 	}{
-		{"network deleted", base + "  lab: {members: [pve1, nas]}\n", "wg-old", "network removed from wglink.yaml"},
-		{"member left", base + "  lab: {members: [pve1, nas]}\n  old: {members: [pve1]}\n", "wg-old", "no longer a member of old"},
+		{"network deleted", base + "  lab: {members: [pve1, nas]}\n", "wg-old", "network removed from wglink.yaml",
+			"0 to create, 0 to change live, 0 to restart, 1 to remove. 1 to forget in the state file only."},
+		{"member left", base + "  lab: {members: [pve1, nas]}\n  old: {members: [pve1]}\n", "wg-old", "no longer a member of old",
+			"0 to create, 1 to change live, 0 to restart, 0 to remove. 1 to forget in the state file only."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := newLab(t, "pve1", "nas")
@@ -147,8 +149,8 @@ func TestRemovalWhoseAnswerIsLost(t *testing.T) {
 			if line := "- nas " + tc.iface + "   " + tc.reason + "; its config is no longer on nas (forget only)"; !strings.Contains(out, line) {
 				t.Errorf("plan doesn't say %q:\n%s", line, out)
 			}
-			if !strings.Contains(out, "1 to forget in the state file only.") {
-				t.Errorf("summary:\n%s", out)
+			if got := Summary(p); got != tc.summary {
+				t.Errorf("summary %q, want %q", got, tc.summary)
 			}
 			log, err := l.rerun(tc.then)
 			if err != nil {
