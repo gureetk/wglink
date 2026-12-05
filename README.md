@@ -542,8 +542,8 @@ read the state file, it asks before it saves; `--yes` saves without asking.
 Run it again once the node is back, to record that member from its own
 config. The file rebuild replaces is kept beside the new one under a name
 with the time in it, in UTC, such as
-`wglink.state.json.20261205T143012Z.bak`. No rebuild writes over an earlier
-copy; delete the ones you no longer need.
+`wglink.state.json.20261205T143012Z.bak`, and with the file's permissions.
+No rebuild writes over an earlier copy; delete the ones you no longer need.
 
 Rebuild can't tell this inventory's interface from another inventory's for
 a network of the same name: both configs carry the same marker (see "More

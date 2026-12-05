@@ -190,8 +190,9 @@ Notable changes to wglink. The format follows
   says "the state file" for a member that kept its record.
 - `state rebuild` keeps the file it replaces as
   `wglink.state.json.TIME.bak`, with the time in UTC, such as
-  `wglink.state.json.20261205T143012Z.bak`, and no longer as
-  `wglink.state.json.bak`. It keeps none if the new file says the same.
+  `wglink.state.json.20261205T143012Z.bak`, with the file's permissions,
+  and no longer as `wglink.state.json.bak`. It keeps none if the new file
+  says the same.
 - The error for a state file wglink can't read now says to correct it or
   run `wglink state rebuild`, without moving the file aside first.
 - `apply` removes an interface only if this inventory's `wglink.state.json`

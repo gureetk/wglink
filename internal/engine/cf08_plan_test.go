@@ -156,9 +156,17 @@ func TestRebuildKeepsTheOldFileUnderADatedName(t *testing.T) {
 
 	const stale1, stale2 = `{"version": 1, "networks": {}}`, `{"version": 1,  "networks": {}}`
 	os.WriteFile(path, []byte(stale1), 0o600)
+	// A state file only its owner can read: so is the copy.
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if name := rebuild(); name != firstBackup {
 		t.Fatalf("the copy is named %q, want %q", name, firstBackup)
 	}
+	if fi, err := os.Stat(filepath.Join(l.dir, firstBackup)); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the copy of a 0600 state file: %v, %v", fi.Mode(), err)
+	}
+	os.Chmod(path, 0o644)
 	// In the same second: another name, and the first copy stays.
 	os.WriteFile(path, []byte(stale2), 0o644)
 	if name := rebuild(); name != secondBackup {

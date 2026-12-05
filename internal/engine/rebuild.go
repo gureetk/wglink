@@ -191,13 +191,18 @@ func (s *Session) SaveRebuild(ctx context.Context, rp *RebuildPlan) (backup stri
 	if err != nil {
 		return "", err
 	}
-	old, err := os.ReadFile(filepath.Join(s.Dir, state.FileName))
+	path := filepath.Join(s.Dir, state.FileName)
+	old, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return "", err
 	case string(old) != string(next) || len(rp.manual) > 0:
-		if backup, err = state.Backup(s.Dir, old, s.now()); err != nil {
+		perm := fs.FileMode(0o644)
+		if fi, err := os.Stat(path); err == nil {
+			perm = fi.Mode().Perm()
+		}
+		if backup, err = state.Backup(s.Dir, old, perm, s.now()); err != nil {
 			return "", fmt.Errorf("couldn't keep a copy of %s, so rebuild saved nothing: %w", state.FileName, err)
 		}
 	}

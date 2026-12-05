@@ -106,7 +106,7 @@ func TestBackup(t *testing.T) {
 	want := []string{"wglink.state.json.20261205T143012Z.bak", "wglink.state.json.20261205T143012Z.2.bak", "wglink.state.json.20261205T143012Z.3.bak"}
 	for i, name := range want {
 		content := []byte(fmt.Sprintf("content %d\x00\n", i))
-		got, err := Backup(dir, content, at)
+		got, err := Backup(dir, content, 0o644, at)
 		if err != nil || got != name {
 			t.Fatalf("Backup %d = %q, %v; want %q", i+1, got, err, name)
 		}
@@ -120,24 +120,30 @@ func TestBackup(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(dir, want[0])); err != nil || fi.Mode().Perm() != 0o644 {
 		t.Errorf("the copy's mode: %v, %v", fi.Mode(), err)
 	}
+	// The copy of a file only its owner can read is the same.
+	if got, err := Backup(dir, []byte("private"), 0o600, at.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	} else if fi, err := os.Stat(filepath.Join(dir, got)); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the copy of a 0600 file: %v, %v", fi.Mode(), err)
+	}
 	// A name that is taken by anything, a dangling link included, is left.
 	later := at.Add(time.Second)
 	taken := filepath.Join(dir, "wglink.state.json.20261205T143013Z.bak")
 	if err := os.Symlink(filepath.Join(dir, "elsewhere"), taken); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Backup(dir, []byte("x"), later); err != nil || got != "wglink.state.json.20261205T143013Z.2.bak" {
+	if got, err := Backup(dir, []byte("x"), 0o644, later); err != nil || got != "wglink.state.json.20261205T143013Z.2.bak" {
 		t.Errorf("Backup beside a link = %q, %v", got, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "elsewhere")); err == nil {
 		t.Error("Backup wrote through a link")
 	}
 	// An empty file is a file: its copy is empty.
-	if got, err := Backup(dir, nil, at.Add(time.Hour)); err != nil || got != "wglink.state.json.20261205T153012Z.bak" {
+	if got, err := Backup(dir, nil, 0o644, at.Add(time.Hour)); err != nil || got != "wglink.state.json.20261205T153012Z.bak" {
 		t.Errorf("Backup of an empty file = %q, %v", got, err)
 	}
 
-	if got, err := Backup(filepath.Join(dir, "missing"), []byte("x"), at); err == nil || got != "" {
+	if got, err := Backup(filepath.Join(dir, "missing"), []byte("x"), 0o644, at); err == nil || got != "" {
 		t.Errorf("Backup into a directory that isn't there = %q, %v", got, err)
 	}
 	full := t.TempDir()
@@ -150,7 +156,7 @@ func TestBackup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, err := Backup(full, []byte("x"), at); err == nil || got != "" || !strings.Contains(err.Error(), "too many backups named wglink.state.json.20261205T143012Z*.bak") {
+	if got, err := Backup(full, []byte("x"), 0o644, at); err == nil || got != "" || !strings.Contains(err.Error(), "too many backups named wglink.state.json.20261205T143012Z*.bak") {
 		t.Errorf("Backup with every name taken = %q, %v", got, err)
 	}
 	if names, _ := os.ReadDir(full); len(names) != 1000 {

@@ -313,17 +313,18 @@ func (st *State) Encode() ([]byte, error) {
 
 // Backup keeps data, the content of a state file about to be replaced,
 // in a new file beside it whose name has the time in it, such as
-// wglink.state.json.20261205T143012Z.bak, and returns that name. It never
-// writes over a file: if the name is taken, as by a backup made in the
-// same second, it adds a number.
-func Backup(dir string, data []byte, now time.Time) (string, error) {
+// wglink.state.json.20261205T143012Z.bak, and returns that name. The copy
+// gets perm, the mode of the file it copies, so that it is no easier to
+// read. It never writes over a file: if the name is taken, as by a backup
+// made in the same second, it adds a number.
+func Backup(dir string, data []byte, perm fs.FileMode, now time.Time) (string, error) {
 	stem := FileName + "." + now.UTC().Format("20060102T150405Z")
 	for n := 1; n <= 1000; n++ {
 		name := stem + ".bak"
 		if n > 1 {
 			name = fmt.Sprintf("%s.%d.bak", stem, n)
 		}
-		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
