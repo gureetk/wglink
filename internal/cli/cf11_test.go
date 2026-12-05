@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gureetk/wglink/internal/node"
 	"github.com/gureetk/wglink/internal/nodetest"
 )
 
@@ -175,6 +177,69 @@ func TestStateNamesAreSanitised(t *testing.T) {
 			out = shown(t, dir, "plan")
 			mustBeInert(t, "plan with a bad state file", out)
 			oneLine(t, "plan with a bad state file", h.Text, out)
+		})
+	}
+}
+
+// TestPrintersAreSanitised: the CLI's own printers sanitise what they are
+// given, whatever has or hasn't been sanitised before: the error a
+// command ends with, table cells, and JSON.
+func TestPrintersAreSanitised(t *testing.T) {
+	for _, h := range nodetest.Hostile {
+		t.Run(h.Name, func(t *testing.T) {
+			x := "MARK " + h.Text
+			var b bytes.Buffer
+			printError(&b, errors.New(x))
+			mustBeInert(t, "printError", b.String())
+			b.Reset()
+			table(&b, "NAME STATE", [][]string{{x, x}})
+			mustBeInert(t, "table", b.String())
+			oneLine(t, "table", h.Text, b.String())
+			b.Reset()
+			if err := writeJSON(&b, map[string]string{x: x}); err != nil {
+				t.Fatal(err)
+			}
+			mustBeInert(t, "writeJSON", b.String())
+			var back map[string]string
+			if err := json.Unmarshal(b.Bytes(), &back); err != nil || len(back) != 1 {
+				t.Errorf("writeJSON's output doesn't read back: %v\n%s", err, b.String())
+			}
+		})
+	}
+}
+
+// TestLocalStatusIsSanitised: a peer's name in a config on the machine
+// itself, edited by hand or by whoever controls it, reaches status --local
+// and its JSON through the sanitiser.
+func TestLocalStatusIsSanitised(t *testing.T) {
+	for _, h := range nodetest.Hostile {
+		if strings.ContainsAny(h.Text, "\n\x00") {
+			continue // can't be in a config line
+		}
+		t.Run(h.Name, func(t *testing.T) {
+			dir, fakes := fakeLab(t)
+			wg(t, dir, "connect", "pve1", "nas", "--name", "lab")
+			wg(t, dir, "apply", "--yes")
+			f := fakes["pve1"]
+			conf := filepath.Join(f.Dir, "wg-lab.conf")
+			b, err := os.ReadFile(conf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.WriteFile("wg-lab.conf", strings.Replace(string(b), "[Peer]\n# nas\n", "[Peer]\n# MARK "+h.Text+"\n", 1))
+			saved := localNode
+			t.Cleanup(func() { localNode = saved })
+			localNode = node.Node{Runner: f.Runner(), Dir: f.Dir}
+			mustBeInert(t, "status --local", shown(t, dir, "status", "--local", "--no-ping"))
+			out := shown(t, dir, "status", "--local", "--no-ping", "--json")
+			mustBeInert(t, "status --local --json", out)
+			var got localOut
+			if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Interfaces) != 1 || len(got.Interfaces[0].Peers) != 1 {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if name := got.Interfaces[0].Peers[0].Name; nodetest.Inert(name, false) != "" || !strings.HasPrefix(name, "MARK") {
+				t.Errorf("the JSON gives the peer's name as %q", name)
+			}
 		})
 	}
 }
