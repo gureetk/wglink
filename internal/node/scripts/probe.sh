@@ -26,9 +26,14 @@ main() {
 	fi
 	out "@section udp"
 	cat /proc/net/udp /proc/net/udp6 2>/dev/null | raw || true
-	if have wg; then
+	# Which of those ports WireGuard interfaces hold. If wg can't list its
+	# interfaces, as under Ubuntu 26.04's AppArmor profile where
+	# /run/wireguard exists, the section is left out: that says the ports
+	# are unknown. An empty section would say that none is WireGuard's, and
+	# wglink's own port would look like someone else's.
+	if have wg && ports=$(wg show all listen-port 2>/dev/null); then
 		out "@section wgports"
-		wg show all listen-port 2>/dev/null | raw || true
+		if [ -n "$ports" ]; then out "$ports" | raw; fi
 	fi
 	for f in "$WG_DIR"/*.conf; do
 		if [ -f "$f" ] && is_managed "$f"; then

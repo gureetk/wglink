@@ -33,7 +33,12 @@ type Facts struct {
 	Routes        []Route
 	UDPPorts      []uint16
 	WGPorts       map[string]uint16 // listen port per WireGuard interface
-	Managed       map[string]string // interface -> network, for configs wglink wrote
+	// WGPortsKnown: wg listed its interfaces' ports, so WGPorts is all of
+	// them. Without wg, or where wg can't list its interfaces, WGPorts is
+	// empty and says nothing: any port in UDPPorts can be a WireGuard
+	// interface's, wglink's own included.
+	WGPortsKnown bool
+	Managed      map[string]string // interface -> network, for configs wglink wrote
 	// OtherLinks names the configs in Managed whose name is that of a link
 	// that isn't a WireGuard interface: Remove deletes such a config and
 	// leaves the link as it is.
@@ -242,6 +247,7 @@ func parseProbe(out []byte) (*Facts, error) {
 				if err != nil {
 					return nil, fmt.Errorf("WireGuard ports: %w", err)
 				}
+				f.WGPortsKnown = true
 				for _, l := range ls {
 					fields := strings.Fields(l)
 					if len(fields) == 2 {

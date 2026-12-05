@@ -71,7 +71,12 @@
 <li><strong>Probe.</strong> For <code>plan</code>, wglink connects to every node in parallel and runs
 a read-only script that reports addresses, routes, UDP ports in use,
 WireGuard interfaces, and the configs wglink wrote there, with keys and
-any line wglink didn't write left out (see &quot;Security&quot;).</li>
+any line wglink didn't write left out (see &quot;Security&quot;). If <code>wg</code> can't
+list its interfaces on a node, <code>plan</code> reports that as a problem and
+names the command to check there: wglink then can't tell which UDP ports
+on the node are WireGuard's, its own included. That happens on Ubuntu
+26.04 while a <code>/run/wireguard</code> directory exists, which AppArmor's
+profile for <code>wg</code> may not read.</li>
 <li><strong>Resolve.</strong> Pinned values come first, then values recorded from earlier
 runs, then new picks that avoid everything the nodes reported.</li>
 <li><strong>Diff.</strong> wglink renders each member's <code>wg-quick</code> config and compares it

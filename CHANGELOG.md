@@ -296,6 +296,17 @@ Notable changes to wglink. The format follows
   network's subnet, isn't recorded, and the next `apply` gives that member
   another. Its problems are shown even when no member's config could be
   used.
+- `plan` no longer reports "port 51820 is already in use" for the port of
+  wglink's own interface on a node where `wg` can't list its interfaces, as
+  on Ubuntu 26.04 while a `/run/wireguard` directory exists. The probe
+  dropped the error of `wg show all listen-port` and reported no WireGuard
+  ports, so every UDP port on the node counted as someone else's, and the
+  hint to pin another port would have moved the network on every member for
+  nothing. The plan now names the failed command on that node as a problem,
+  or as a warning for a node that `--node` leaves out, and leaves the node's
+  ports out of the check until `wg` lists its interfaces again. The same
+  goes for a node whose `wg` is gone: the plan says to install
+  wireguard-tools, without a port clash next to it.
 - Hubs start on Ubuntu 26.04. AppArmor confines wg-quick there, and the
   `PostUp` hook that turned on a hub's forwarding can't write to
   `/proc/sys`, so wg-quick deleted the interface again: when `apply`

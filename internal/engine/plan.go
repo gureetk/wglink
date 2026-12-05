@@ -261,6 +261,7 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 
 	s.askOldNames(ctx, p)
 	s.sortConfigs(p)
+	s.checkWGPorts(p)
 
 	// Endpoints for members of networks being planned.
 	members := map[string]bool{}
@@ -528,6 +529,27 @@ func (s *Session) sortConfigs(p *Plan) {
 	}
 }
 
+// checkWGPorts reports the nodes where wg couldn't list its interfaces'
+// ports, as under Ubuntu 26.04's AppArmor profile where /run/wireguard
+// exists. Which UDP ports there are wglink's own is then unknown, and used
+// leaves the node's ports out of the plan. Taking them all for someone
+// else's, as wglink did, made a port wglink's own interface holds "already
+// in use", which sent the reader after a clash that wasn't there.
+func (s *Session) checkWGPorts(p *Plan) {
+	for _, name := range keys(p.facts) {
+		// Without wg, checkNodes says what to install.
+		if f := p.facts[name]; f.WGPortsKnown || !f.Have["wg"] {
+			continue
+		}
+		const msg = "%s: couldn't tell which UDP ports there belong to WireGuard interfaces, because \"wg show all listen-port\" failed, so wglink can't tell which ports are free there; check that command on %s"
+		if p.inNodeScope(name) {
+			p.problem(msg, name, name)
+		} else {
+			p.warn(msg, name, name)
+		}
+	}
+}
+
 // ipamRequest gathers every network, what was recorded and what each probed node already uses.
 func (s *Session) ipamRequest(p *Plan) ipam.Request {
 	req := ipam.Request{
@@ -588,6 +610,10 @@ func (s *Session) ownIfaces() map[string]map[string]bool {
 // interfaces named in own (see Plan.own). A config with wglink's marker
 // doesn't make an interface this inventory's: what another inventory set up
 // on the node is in use like anything else there.
+//
+// It lists no ports for a node where wg couldn't say which ports are its
+// interfaces' (Facts.WGPortsKnown): one of them can be an own interface's,
+// and "unknown" must not read as "in use". checkWGPorts reports such a node.
 func used(f *node.Facts, own map[string]bool) ([]ipam.Use, []uint16) {
 	skip := func(iface string) bool { return own[iface] }
 	var out []ipam.Use
@@ -608,6 +634,9 @@ func used(f *node.Facts, own map[string]bool) ([]ipam.Use, []uint16) {
 			what += " in table " + r.Table
 		}
 		out = append(out, ipam.Use{Prefix: r.Prefix, What: what})
+	}
+	if !f.WGPortsKnown {
+		return out, nil
 	}
 	ownPorts := map[uint16]bool{}
 	for iface, port := range f.WGPorts {

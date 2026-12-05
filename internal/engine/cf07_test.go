@@ -956,6 +956,7 @@ func TestOtherInventorysAddressesAreInUse(t *testing.T) {
 		WGPorts:  map[string]uint16{"wg-lab": 51820, "wg-home": 51821, "wg-old": 51822},
 		Managed:  map[string]string{"wg-lab": "lab", "wg-home": "home", "wg-old": "old"},
 	}
+	f.WGPortsKnown = true
 	if _, ports := used(f, map[string]bool{"wg-home": true}); fmt.Sprint(ports) != "[53 51820 51822]" {
 		t.Errorf("ports in use = %v", ports)
 	}
