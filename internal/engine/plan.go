@@ -85,6 +85,9 @@ type Removal struct {
 	Iface   string
 	Reason  string
 	Gone    bool // the node left wglink.yaml; only state can be cleaned up
+	// Renamed: the node stays a member of the network under the network's
+	// new interface name, so it keeps its recorded address.
+	Renamed bool
 }
 
 // Changes counts planned actions.
@@ -774,17 +777,17 @@ func (s *Session) planRemovals(p *Plan, scoped []string) {
 				continue
 			}
 			n, ok := s.Inv.Networks[network]
-			reason := "network removed from wglink.yaml"
+			reason, renamed := "network removed from wglink.yaml", false
 			if ok {
 				if _, member := n.Member(nodeName); member && n.IfaceName() == iface {
 					continue
 				}
 				reason = "no longer a member of " + network
 				if _, member := n.Member(nodeName); member {
-					reason = "interface renamed to " + n.IfaceName()
+					reason, renamed = "interface renamed to "+n.IfaceName(), true
 				}
 			}
-			p.Removals = append(p.Removals, &Removal{Node: nodeName, Network: network, Iface: iface, Reason: reason})
+			p.Removals = append(p.Removals, &Removal{Node: nodeName, Network: network, Iface: iface, Reason: reason, Renamed: renamed})
 		}
 	}
 	sort.SliceStable(p.Removals, func(i, j int) bool {

@@ -463,9 +463,14 @@ versions did.
 
 ### Renaming an interface
 
-Change the network's `iface` in `wglink.yaml` and apply. On each member,
-`apply` removes the old interface with its config and key, then creates the
-new one with a new key; the plan lists both.
+Run `wglink net set NETWORK --iface NEWNAME`, or change the network's
+`iface` in `wglink.yaml`, and apply. On each member, `apply` removes the old
+interface with its config, its key and its preshared keys, then creates the
+new one with a new key; the plan lists both. Members keep their addresses,
+and the network keeps its subnets and port. Because the keys are new, a
+manual node in the network needs a new export; the plan says so. If the
+`apply` stops partway, run it again: a member whose old interface is gone
+gets the new one at the same address.
 
 Older versions took any name `wg-quick` takes. wglink now refuses an `iface`
 with a dot, `+` or `=`, one that starts with `-` or `_`, and `all`, `default`
@@ -477,10 +482,7 @@ removes interfaces by the names it used to take, and names their systemd
 units in full, so removing an old `wg9.service` leaves an unrelated
 `wg-quick@wg9` alone. A name that starts with `-` is the exception: wglink
 won't pass one to any tool, so take that interface down and delete its files
-by hand, then run `wglink state rebuild --net NETWORK`. Until a fix for
-renames lands, wglink forgets each member's recorded address when it removes
-the old interface, so if that `apply` stops partway, the next one may give
-members new addresses.
+by hand, then run `wglink state rebuild --net NETWORK`.
 
 ## Status
 

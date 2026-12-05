@@ -123,8 +123,7 @@ Notable changes to wglink. The format follows
   `wglink.yaml`, with an error that names the network and the rule. Rename it by editing `wglink.yaml`; see
   "Renaming an interface" in the README. wglink still probes and removes
   interfaces by the names it used to take, so `apply` cleans up the old
-  one. Until a fix for renames lands, if the `apply` that renames stops
-  partway, members may get new addresses on the next one.
+  one.
 - Scripts on nodes name systemd units in full, such as
   `wg-quick@wg0.service` and `wglink-revert-wg0.service`, so systemd takes
   the whole interface name as the instance. For the names wglink creates
@@ -135,6 +134,16 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- An `apply` that renames an interface and stops after removing the old
+  one, for example because a node can't be reached or the new interface
+  fails to start, no longer gives members new addresses on the next run.
+  Removing the old interface made wglink forget each member's recorded
+  address, so the next `apply` numbered the automatic members afresh, from
+  the start of the subnet in the order `wglink.yaml` lists them: gaps left
+  by members that had left closed, and members could swap addresses.
+  Now a rename forgets only what belonged to the old interface, the
+  member's public key and the hash of its config; the member keeps its
+  address, and the network its subnets and port.
 - A line over 64 KiB in a node's report, such as its routes or `wg`'s dump,
   ended that part of the report without a word, so what followed was lost
   and, for example, addresses in use could go unseen when picking a subnet.
