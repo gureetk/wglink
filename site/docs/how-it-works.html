@@ -114,7 +114,12 @@ either <code>apply</code> reports the change as kept and it is, or it reports th
 the timer undid it and the previous config is back.</p>
 <p>The timer puts back what was there before the change: the config, the
 interface up or down, its unit enabled or not, and a hub's drop-in. An
-interface the change created is taken down and its config deleted. Until
+interface the change created is taken down and its config deleted. One
+thing it can't put back: a running interface without a config in
+<code>/etc/wireguard</code> that <code>--adopt</code> replaced. The timer takes wglink's
+interface down, and the earlier one doesn't come back. <code>plan</code> warns
+before such a change, and <code>apply</code> says what the timer does when it can't
+confirm one. Until
 a change is confirmed, the node keeps what going back takes, including
 the preshared key files the new config stopped using. While a change
 waits, <code>plan</code> says so, and plans to write that member again even if its
