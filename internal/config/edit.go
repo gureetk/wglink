@@ -281,14 +281,23 @@ func (d *Doc) RemoveMember(network, node string) bool {
 
 // Save validates the document and writes it to path atomically.
 func (d *Doc) Save(path string) error {
+	_, err := d.Write(path)
+	return err
+}
+
+// Write is Save, and also returns the content it wrote.
+func (d *Doc) Write(path string) ([]byte, error) {
 	if _, err := d.Inventory(); err != nil {
-		return err
+		return nil, err
 	}
 	data, err := d.Bytes()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return atomicfile.Write(path, data, 0o644)
+	if err := atomicfile.Write(path, data, 0o644); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // Template returns the content of a new wglink.yaml.
