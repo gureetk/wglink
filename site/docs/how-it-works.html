@@ -87,7 +87,10 @@ now overlaps an address that appeared on a member, is a plan problem
 for that network, or a warning when <code>--net</code> leaves it out, and the
 other networks are planned and can be applied with <code>--net</code>. What the
 broken network pins or has recorded, its subnets and its port, stays
-taken, so no other network is given them in the meantime.</p>
+taken, so no other network is given them in the meantime. An interface
+wglink set up that this run doesn't remove, as one of a network deleted
+from <code>wglink.yaml</code> while <code>--net</code> names another, keeps running, so its
+port and addresses count as in use too.</p>
 </li>
 <li>
 <p><strong>Diff.</strong> wglink renders each member's <code>wg-quick</code> config and compares it

@@ -163,6 +163,11 @@ func (a AddrSpec) String() string {
 
 // In returns the pinned address inside subnet, an IPv4 subnet. It fails
 // for AddrAuto.
+//
+// A host part replaces the last octets of the subnet's address: .10 in
+// 10.99.0.0/24 is 10.99.0.10, and in 10.99.0.64/26 it is 10.99.0.10 too,
+// which is outside that subnet, not its 10th address (D7). The errors name
+// the subnet's usable addresses.
 func (a AddrSpec) In(subnet netip.Prefix) (netip.Addr, error) {
 	if !subnet.Addr().Is4() {
 		return netip.Addr{}, fmt.Errorf("subnet %s isn't IPv4", subnet)
@@ -178,11 +183,14 @@ func (a AddrSpec) In(subnet netip.Prefix) (netip.Addr, error) {
 	default:
 		return netip.Addr{}, fmt.Errorf("address is automatic")
 	}
-	if !subnet.Contains(addr) {
-		return netip.Addr{}, fmt.Errorf("%s (from %s) is outside subnet %s", addr, a, subnet)
-	}
-	if addr == subnet.Addr() || addr == lastAddr(subnet) {
-		return netip.Addr{}, fmt.Errorf("%s is the network or broadcast address of %s", addr, subnet)
+	usable := fmt.Sprintf("whose usable addresses are %s to %s", subnet.Masked().Addr().Next(), lastAddr(subnet).Prev())
+	switch {
+	case !subnet.Contains(addr) && a.Kind == AddrHost:
+		return netip.Addr{}, fmt.Errorf("%s (from %s) is outside subnet %s, %s; a host part is the address's last octets, not a count from the start of the subnet", addr, a, subnet, usable)
+	case !subnet.Contains(addr):
+		return netip.Addr{}, fmt.Errorf("%s is outside subnet %s, %s", addr, subnet, usable)
+	case addr == subnet.Addr() || addr == lastAddr(subnet):
+		return netip.Addr{}, fmt.Errorf("%s is the network or broadcast address of %s, %s", addr, subnet, usable)
 	}
 	return addr, nil
 }

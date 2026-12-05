@@ -447,7 +447,7 @@ networks:
   lab:
     members:
       pve1: auto
-      nas: ".10" # pinned: host 10 of the subnet
+      nas: ".10" # pinned: last octet 10, so 10.99.0.10 in 10.99.0.0/24
       ct101: auto
   laptop-nas:
     members: [laptop, nas]
@@ -468,9 +468,13 @@ are optional:
 Each network becomes one WireGuard interface on each member (`wg-lab` here)
 with every other member as a peer. A node can be in several networks. A
 network's members are a list of node names, or a map from each name to its
-address: `auto`, a host part such as `".10"`, or a full address. A member
-that routes subnets is written `nas: {ip: ".10", routes: [192.168.50.0/24]}`,
-where `ip` can be left out.
+address: `auto`, a host part such as `".10"`, or a full address. A host
+part replaces the last octets of the subnet's address: `.10` is `10.99.0.10`
+in `10.99.0.0/24`, and `.1.10` is `10.99.1.10` in `10.99.0.0/16`. It is not
+a count from the start of the subnet: in `10.99.0.64/26`, `.74` is
+`10.99.0.74`, and `.10` is outside the subnet, which the error says along
+with the subnet's usable addresses. A member that routes subnets is written
+`nas: {ip: ".10", routes: [192.168.50.0/24]}`, where `ip` can be left out.
 
 Network settings, all optional:
 
@@ -776,7 +780,10 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    for that network, or a warning when `--net` leaves it out, and the
    other networks are planned and can be applied with `--net`. What the
    broken network pins or has recorded, its subnets and its port, stays
-   taken, so no other network is given them in the meantime.
+   taken, so no other network is given them in the meantime. An interface
+   wglink set up that this run doesn't remove, as one of a network deleted
+   from `wglink.yaml` while `--net` names another, keeps running, so its
+   port and addresses count as in use too.
 3. **Diff.** wglink renders each member's `wg-quick` config and compares it
    with what's on the node. Peer changes can load live. Address, port and MTU
    changes need a restart. A config whose hash no longer matches the last

@@ -58,7 +58,9 @@ type Plan struct {
 	recorded map[string]map[string]string
 	// own holds, for each probed node, the interface names that are this
 	// inventory's there, or that this plan removes or replaces, so that
-	// their addresses, routes and ports don't count as someone else's.
+	// their addresses, routes and ports don't count as someone else's. A
+	// recorded config that stays after this plan, as one --net leaves out,
+	// isn't in it (Session.frees).
 	own map[string]map[string]bool
 	// others holds, for each probed node, the configs with wglink's marker
 	// that are neither recorded nor under a name wglink.yaml gives the node.
@@ -298,11 +300,12 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 			}
 		}
 	}
-	for name, err := range s.each(ctx, keys(members), func(ctx context.Context, name string) error {
+	endpointErrs := s.each(ctx, keys(members), func(ctx context.Context, name string) error {
 		_, err := s.Endpoint(ctx, name)
 		return err
-	}) {
-		p.problem("%s: endpoint: %v", name, err)
+	})
+	for _, name := range keys(endpointErrs) {
+		p.problem("%s: endpoint: %v", name, endpointErrs[name])
 	}
 
 	// Each network is resolved on its own: one that can't be, as when its
@@ -554,8 +557,10 @@ func (s *Session) sortConfigs(p *Plan) {
 		for iface := range wanted[nodeName] {
 			own[iface] = true
 		}
-		for iface := range p.recorded[nodeName] {
-			own[iface] = true
+		for iface, network := range p.recorded[nodeName] {
+			if s.frees(p, nodeName, network) {
+				own[iface] = true
+			}
 		}
 		p.own[nodeName] = own
 		for _, iface := range keys(f.Managed) {
@@ -578,6 +583,23 @@ func (s *Session) sortConfigs(p *Plan) {
 				nodeName, iface, markerOf(f.Managed[iface]), way)
 		}
 	}
+}
+
+// frees reports whether a config this inventory's state file records on a
+// node for network, under a name wglink.yaml doesn't give the node there,
+// holds nothing another network may not have: the network still has the
+// node, and only renamed its interface, so what it holds is the network's
+// own; or this plan removes it (see planRemovals). Otherwise, as for a
+// network deleted from wglink.yaml when --net or --node leaves its removal
+// out of this run, its interface keeps running, and its port and addresses
+// are in use like anything else on the node.
+func (s *Session) frees(p *Plan, nodeName, network string) bool {
+	if n, ok := s.Inv.Networks[network]; ok {
+		if _, member := n.Member(nodeName); member {
+			return true
+		}
+	}
+	return p.inNodeScope(nodeName) && p.inNetScope(network)
 }
 
 // checkWGPorts reports the nodes where wg couldn't list its interfaces'

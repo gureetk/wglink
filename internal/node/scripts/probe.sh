@@ -22,7 +22,10 @@ main() {
 		out "@section addr"
 		ip -o addr show 2>/dev/null | raw || true
 		out "@section route"
-		{ ip -o -4 route show table all && ip -o -6 route show table all; } 2>/dev/null | raw || true
+		# Each family on its own: a dump that fails doesn't take the
+		# other family's routes with it.
+		ip -o -4 route show table all 2>/dev/null | raw || true
+		ip -o -6 route show table all 2>/dev/null | raw || true
 	fi
 	out "@section udp"
 	cat /proc/net/udp /proc/net/udp6 2>/dev/null | raw || true

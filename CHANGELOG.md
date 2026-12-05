@@ -583,6 +583,27 @@ Notable changes to wglink. The format follows
   as `IPv6 not chosen yet` until then, since each plan would draw another;
   members of a network that gets IPv6 list "IPv6 addresses from a subnet
   chosen at apply", and `apply` logs the subnet it picked.
+- README called a host-part pin such as `.10` "host 10 of the subnet". It
+  is the address's last octets, as wglink has always read it: in a subnet
+  that doesn't start on an octet boundary, such as `10.99.0.64/26`, `.74` is
+  `10.99.0.74` and `.10` is outside the subnet. README now says so, and the
+  error for a pin outside its subnet, or on its network or broadcast
+  address, names the subnet's usable addresses.
+- A node's IPv6 routes were read only after its IPv4 routes were, so on a
+  node where `ip -4 route` failed, `plan` saw no IPv6 route either, and
+  couldn't tell an IPv6 subnet that overlapped one. Each family is read on
+  its own now.
+- Three lists in a plan came in the order of a map, so the same plan read
+  differently from one run to the next: the endpoint problems of several
+  nodes, the networks a pinned or recorded subnet overlaps, and the network
+  named when a port is taken by more than one. They are in name order now.
+- An interface left from a network deleted from `wglink.yaml`, or from a
+  network a node left, counted as free while it still ran, whenever `--net`
+  or `--node` left its removal out of the run: `apply --net new` could give
+  `new` the old interface's port or subnet, and `new` then couldn't start
+  beside it. Such an interface now counts as in use until a run removes
+  it. One that a network still has under its old name, after
+  `net set --iface`, still holds that network's own port and subnet.
 - An `apply` that was cut off can be run again to the end state it would
   have reached:
   - A removal whose answer was lost, with the interface already gone from
