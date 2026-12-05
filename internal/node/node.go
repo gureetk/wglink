@@ -234,9 +234,28 @@ type Write struct {
 	// Revert, if set, has systemd undo the change after this long unless
 	// Confirm runs first.
 	Revert time.Duration
+	// Have, if set, is the config the caller planned this write from: the
+	// one Probe found on the node, in the public form Iface.Config has it
+	// in. The node then writes only if it still holds that config, and
+	// otherwise changes nothing. A Live write needs it. Loading a config
+	// live sets peers and keys and nothing else, so Live is right only
+	// over the config it was worked out from, and a node can hold another
+	// by the time the write comes: its timer may have undone a change in
+	// between.
+	Have []byte
 }
 
-// Write installs and loads a config, and returns its public form as now on disk.
+// ArmedError is why a Write with Revert failed after the node had set its
+// timer: whatever the write changed by then, the node undoes when the
+// timer runs out.
+type ArmedError struct{ Err error }
+
+func (e *ArmedError) Error() string { return e.Err.Error() }
+func (e *ArmedError) Unwrap() error { return e.Err }
+
+// Write installs and loads a config, and returns its public form as now on
+// disk. If it fails with the revert timer already set, the error is an
+// *ArmedError.
 func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 	if err := checkNewIface(w.Iface); err != nil {
 		return nil, err
@@ -261,11 +280,23 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 	if w.Adopt {
 		adopt = "1"
 	}
+	// Have is the node's own text on its way back to it. Only what the
+	// scripts' public function prints goes: lines wglink writes, and the
+	// line that stands for any other.
+	if !bytes.Equal(wgconf.Public(w.Have), w.Have) {
+		return nil, fmt.Errorf("config for %s: the config the node reported isn't in the form wglink's scripts send one in, so wglink can't tell the node to check for it", w.Iface)
+	}
 	out, err := n.run(ctx, "write", map[string]string{
 		"WG_IFACE": w.Iface, "WG_CONFIG": string(w.Config), "WG_MODE": mode, "WG_ADOPT": adopt,
-		"WG_REVERT": strconv.Itoa(int(w.Revert.Seconds())), "WG_FORWARD": forward,
+		"WG_REVERT": strconv.Itoa(int(w.Revert.Seconds())), "WG_FORWARD": forward, "WG_HAVE": string(w.Have),
 	})
 	if err != nil {
+		// The script says so as soon as its timer is set.
+		for _, d := range parse(out) {
+			if d.key == "revert" {
+				return nil, &ArmedError{Err: err}
+			}
+		}
 		return nil, err
 	}
 	for _, d := range parse(out) {
@@ -308,8 +339,10 @@ func checkConfig(text []byte) (wgconf.Interface, error) {
 	return i, nil
 }
 
-// Confirm keeps a change made by Write with Revert set. It fails if the
-// timer has already undone the change.
+// Confirm keeps a change made by Write with Revert set: the node then
+// keeps the config the change replaced as IFACE.conf.prev and deletes the
+// preshared key files the new config stopped using. It fails if the timer
+// has already undone the change, or is undoing it.
 func (n Node) Confirm(ctx context.Context, iface string) error {
 	if err := checkNewIface(iface); err != nil {
 		return err

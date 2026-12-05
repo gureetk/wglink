@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/ipam"
@@ -300,7 +301,8 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 }
 
 // checkRevert warns about SSH nodes that will change but can't undo a
-// change that cuts wglink off from them.
+// change that cuts wglink off from them, and about the one change that a
+// node's timer can't undo.
 func (s *Session) checkRevert(p *Plan) {
 	if p.opts.NoRevert {
 		return
@@ -312,7 +314,19 @@ func (s *Session) checkRevert(p *Plan) {
 			case Keep, Skip, Export:
 				continue
 			}
-			if _, confirm := s.confirmer(mp.Node); !confirm || warned[mp.Node] || s.canRevert(p, mp.Node) {
+			if _, confirm := s.confirmer(mp.Node); !confirm {
+				continue
+			}
+			if s.canRevert(p, mp.Node) {
+				// Said with and without --adopt: it is what --adopt means
+				// here, and the plan is where its user decides.
+				if replacesRunning(p.facts[mp.Node].Ifaces[np.Iface]) {
+					p.warn("%s: --adopt replaces the %s that is running there, and that can't be undone: if the change cuts wglink off from %s, its timer takes wglink's %s down again, and the one that ran before doesn't come back, since wglink has no config to start it from",
+						mp.Node, np.Iface, mp.Node, np.Iface)
+				}
+				continue
+			}
+			if warned[mp.Node] {
 				continue
 			}
 			warned[mp.Node] = true
@@ -725,6 +739,9 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 			continue
 		case !p.inNodeScope(m.Name):
 			mp.Action, mp.Reasons = Skip, []string{"not selected"}
+			if i := f.Ifaces[np.Iface]; i != nil {
+				p.warnPending(m.Name, np.Iface, i.Pending, s.RevertAfter)
+			}
 			continue
 		}
 		mp.NewKey = p.keys[n.Name][m.Name] == ""
@@ -788,6 +805,17 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 				}
 				mp.Reasons = append([]string{"take over a config this inventory has no record of"}, mp.Reasons...)
 			}
+		}
+		if iface.Pending != node.NotPending {
+			// An earlier apply wrote the config that is there and couldn't
+			// confirm it. Even if nothing differs, it isn't "up to date":
+			// the node may be about to undo it. Writing it again, with a
+			// new timer and a confirmation, settles it.
+			p.warnPending(m.Name, np.Iface, iface.Pending, s.RevertAfter)
+			if mp.Action == Keep {
+				mp.Action = Live
+			}
+			mp.Reasons = append([]string{"settle a change that wasn't confirmed"}, mp.Reasons...)
 		}
 		var why []string
 		switch {
@@ -868,9 +896,26 @@ func (s *Session) planManual(ctx context.Context, p *Plan, n *config.Network, mp
 	}
 }
 
+// warnPending says what becomes of a change to iface on nodeName that an
+// earlier apply made and couldn't confirm. after is how long a node waits
+// for the confirmation.
+func (p *Plan) warnPending(nodeName, iface string, pending node.Pending, after time.Duration) {
+	switch pending {
+	case node.PendingArmed:
+		p.warn("%s: an earlier apply changed %s there and couldn't confirm it; %s undoes that change when its timer runs out, %s after that apply at the latest, unless an apply settles it first",
+			nodeName, iface, nodeName, after)
+	case node.PendingStale:
+		p.warn("%s: an earlier apply changed %s there and couldn't confirm it, and the timer that would have undone the change is gone, as after %s restarted; the change stays, unconfirmed, until an apply settles it",
+			nodeName, iface, nodeName)
+	}
+}
+
 // compare classifies an existing managed config against the desired one.
 func (s *Session) compare(mp *MemberPlan, iface *node.Iface, want wgconf.Interface, sn *state.Network) {
-	if sn != nil {
+	// A config that differs from the last one recorded was edited on the
+	// node, unless it is what an apply wrote and couldn't confirm: the
+	// state file records a config only once it is confirmed.
+	if sn != nil && iface.Pending == node.NotPending {
 		if sm := sn.Members[mp.Node]; sm != nil && sm.Applied != "" && sm.Applied != wgconf.Hash(iface.Config) {
 			mp.Drift = true
 		}

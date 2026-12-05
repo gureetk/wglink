@@ -68,7 +68,8 @@
 <main class="article">
 <h1>How it works</h1>
 <ol>
-<li><strong>Probe.</strong> For <code>plan</code>, wglink connects to every node in parallel and runs
+<li>
+<p><strong>Probe.</strong> For <code>plan</code>, wglink connects to every node in parallel and runs
 a read-only script that reports addresses, routes, UDP ports in use,
 WireGuard interfaces, and the configs wglink wrote there, with keys and
 any line wglink didn't write left out (see &quot;Security&quot;). If <code>wg</code> can't
@@ -76,20 +77,32 @@ list its interfaces on a node, <code>plan</code> reports that as a problem and
 names the command to check there: wglink then can't tell which UDP ports
 on the node are WireGuard's, its own included. That happens on Ubuntu
 26.04 while a <code>/run/wireguard</code> directory exists, which AppArmor's
-profile for <code>wg</code> may not read.</li>
-<li><strong>Resolve.</strong> Pinned values come first, then values recorded from earlier
-runs, then new picks that avoid everything the nodes reported.</li>
-<li><strong>Diff.</strong> wglink renders each member's <code>wg-quick</code> config and compares it
+profile for <code>wg</code> may not read.</p>
+</li>
+<li>
+<p><strong>Resolve.</strong> Pinned values come first, then values recorded from earlier
+runs, then new picks that avoid everything the nodes reported.</p>
+</li>
+<li>
+<p><strong>Diff.</strong> wglink renders each member's <code>wg-quick</code> config and compares it
 with what's on the node. Peer changes can load live. Address, port and MTU
 changes need a restart. A config whose hash no longer matches the last
-apply was edited by hand.</li>
-<li><strong>Apply.</strong> First, missing keys are created on their nodes with
+apply was edited by hand.</p>
+</li>
+<li>
+<p><strong>Apply.</strong> First, missing keys are created on their nodes with
 <code>wg genkey</code>. Only public keys come back. Then each config is sent without
 its private key, and the node inserts the key as it writes the file. The
 change is loaded with <code>wg syncconf</code> or by restarting <code>wg-quick</code>, through
 systemd's <code>wg-quick@IFACE</code> where it's available, so tunnels come back
-after a reboot.</li>
-<li><strong>Confirm.</strong> Before changing an SSH node, wglink arms a systemd timer
+after a reboot. <code>wg syncconf</code> loads peers and keys only, so a node takes
+a live change only over the config the plan compared it with. If the
+node holds another one by then, because someone edited it or the node
+undid an earlier change in the meantime (step 5), the node changes
+nothing, <code>apply</code> stops, and the next <code>plan</code> starts from what is there.</p>
+</li>
+<li>
+<p><strong>Confirm.</strong> Before changing an SSH node, wglink arms a systemd timer
 there that puts the previous config back. After the change, it opens a
 new SSH connection and cancels the timer. If the change cut off the route
 wglink uses, the new connection fails, and a minute later the node undoes
@@ -98,7 +111,29 @@ arrives just as the timer runs out can't cross it: the node keeps one
 file per unconfirmed change, the confirmation and the timer each rename
 it before they act, and only the one whose rename works goes on. So
 either <code>apply</code> reports the change as kept and it is, or it reports that
-the timer undid it and the previous config is back.</li>
+the timer undid it and the previous config is back.</p>
+<p>The timer puts back what was there before the change: the config, the
+interface up or down, its unit enabled or not, and a hub's drop-in. An
+interface the change created is taken down and its config deleted. One
+thing it can't put back: a running interface without a config in
+<code>/etc/wireguard</code> that <code>--adopt</code> replaced. The timer takes wglink's
+interface down, and the earlier one doesn't come back. <code>plan</code> warns
+before such a change, and <code>apply</code> says what the timer does when it can't
+confirm one. Until
+a change is confirmed, the node keeps what going back takes, including
+the preshared key files the new config stopped using. While a change
+waits, <code>plan</code> says so, and plans to write that member again even if its
+config already matches: an <code>apply</code> inside the minute sets the timer
+anew and confirms, which settles the change. If the timer runs out
+before that <code>apply</code> gets to write, the node is back on the old config
+and refuses the write; plan again. If that one can't be
+confirmed either, the timer still goes back to the last config that was
+confirmed, however many tries lie in between. The timer doesn't outlive
+a restart of the node: a change that waited then stays, and <code>plan</code> says
+that it is unconfirmed until an <code>apply</code> settles it. If a write fails
+after the timer is set, as when the new config doesn't load, <code>apply</code>
+says that the node undoes the change.</p>
+</li>
 </ol>
 <p>The scripts are embedded in the binary and fed to <code>sh -s</code> over stdin. They
 are tested under dash, bash and busybox. Only a few <code>WG_*</code> variables change

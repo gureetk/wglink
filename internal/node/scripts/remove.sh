@@ -24,7 +24,18 @@ main() {
 		esac
 	fi
 	if use_systemd; then
+		# A change to the interface may still wait for its confirmation.
+		# Its timer goes; if it has run out already, its script is putting
+		# a config back and starting the interface at this moment, and a
+		# removal next to that could leave either behind.
 		systemctl stop "$WG_REVERT_UNIT.timer" 2>/dev/null || true
+		undoing="this node is undoing an earlier change to $WG_IFACE that wasn't confirmed, so wglink removed nothing; apply again in a moment"
+		if fired "$WG_REVERT_UNIT.service"; then die "$undoing"; fi
+		# The script acts only if it can rename the pending file, so
+		# renaming it first keeps a script that systemd started unseen
+		# from doing anything.
+		pending="$WG_DIR/.$WG_IFACE.pending"
+		if [ -e "$pending" ] && ! mv -f -- "$pending" "$WG_DIR/.$WG_IFACE.rearming" 2>/dev/null; then die "$undoing"; fi
 		if [ -n "$kept" ]; then
 			# Not stopped: stopping the unit runs "wg-quick down".
 			systemctl disable --quiet "$WG_UNIT" 2>/dev/null || true
@@ -41,7 +52,8 @@ main() {
 	fi
 	psk_peers "$WG_IFACE" | while read -r peer; do rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"; done
 	rm -f -- "$conf" "$conf.prev" "$conf.new" "$conf.revert" "$WG_DIR/$WG_IFACE.key" \
-		"$WG_DIR/.$WG_IFACE.revert" "$WG_DIR/.$WG_IFACE.pending" "$WG_DIR/.$WG_IFACE.confirming" "$WG_DIR/.$WG_IFACE.reverting"
+		"$WG_DIR/.$WG_IFACE.pending" "$WG_DIR/.$WG_IFACE.rearming" "$WG_DIR/.$WG_IFACE.revert" \
+		"$WG_DIR/.$WG_IFACE.confirming" "$WG_DIR/.$WG_IFACE.reverting"
 	set_dropin ''
 	if [ -n "$kept" ]; then out "@kept"; fi
 	out "@removed"

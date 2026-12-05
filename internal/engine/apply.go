@@ -163,17 +163,22 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 		return err
 	}
 	mode := wgconf.Restart
+	var have []byte
 	if mp.Action == Live {
 		// The plan used placeholders for new keys; check again with the real ones.
 		if iface := p.facts[mp.Node].Ifaces[np.Iface]; iface != nil {
-			if have, err := wgconf.Parse(iface.Config); err == nil {
-				if change, _ := wgconf.Compare(have, want); change != wgconf.Restart {
-					mode = wgconf.Live
+			if had, err := wgconf.Parse(iface.Config); err == nil {
+				if change, _ := wgconf.Compare(had, want); change != wgconf.Restart {
+					// Live is right only over the config the plan saw.
+					// The node may hold another by now, as when its timer
+					// undid a change in the meantime, so it gets the one
+					// the plan saw and refuses the write over any other.
+					mode, have = wgconf.Live, iface.Config
 				}
 			}
 		}
 	}
-	w := node.Write{Iface: np.Iface, Config: text, Mode: mode, Adopt: p.opts.Adopt}
+	w := node.Write{Iface: np.Iface, Config: text, Mode: mode, Have: have, Adopt: p.opts.Adopt}
 	fresh, confirm := s.confirmer(mp.Node)
 	confirm = confirm && !p.opts.NoRevert && s.canRevert(p, mp.Node)
 	if confirm {
@@ -185,16 +190,25 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 		return err
 	})
 	if err != nil {
+		// A write can fail with the node's timer already set, as when the
+		// new config doesn't load. The timer then undoes what was written.
+		var armed *node.ArmedError
+		if errors.As(err, &armed) {
+			return fmt.Errorf("writing %s on %s: %w; %s had set its timer by then, and undoes the change within %s", np.Iface, mp.Node, err, mp.Node, s.RevertAfter)
+		}
 		return fmt.Errorf("writing %s on %s: %w", np.Iface, mp.Node, err)
 	}
 	if wgconf.Hash(got) != wgconf.Hash(text) {
+		if confirm {
+			return fmt.Errorf("%s on %s doesn't match what was sent, so wglink didn't confirm the change, and %s undoes it within %s; check the file by hand if it happens again", np.Iface, mp.Node, mp.Node, s.RevertAfter)
+		}
 		return fmt.Errorf("%s on %s doesn't match what was sent; check the file by hand", np.Iface, mp.Node)
 	}
 	if confirm {
 		// A new connection proves the change didn't cut wglink off.
 		check := node.Node{Runner: fresh, Dir: nd.Dir, Service: nd.Service}
 		if err := s.timed(ctx, func(ctx context.Context) error { return check.Confirm(ctx, np.Iface) }); err != nil {
-			return fmt.Errorf("couldn't confirm the change to %s on %s, so %s puts the previous config back within %s: %w", np.Iface, mp.Node, mp.Node, s.RevertAfter, err)
+			return fmt.Errorf("couldn't confirm the change to %s on %s, so %s: %w", np.Iface, mp.Node, s.undoes(p, np, mp), err)
 		}
 	}
 	verb := map[Action]string{Create: "created", Live: "updated live", Restart: "restarted", Start: "started"}[mp.Action]
@@ -203,6 +217,40 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 	}
 	logf("%s: %s %s", mp.Node, verb, np.Iface)
 	return nil
+}
+
+// undoes says what mp's node does, once its timer runs out, about a change
+// to np's interface that wglink couldn't confirm. That depends on what the
+// change replaced, which the plan saw: the timer can put a config back,
+// but for a change that made the interface's config it can only take the
+// interface down again.
+func (s *Session) undoes(p *Plan, np *NetPlan, mp *MemberPlan) string {
+	var was *node.Iface
+	if f := p.facts[mp.Node]; f != nil {
+		was = f.Ifaces[np.Iface]
+	}
+	switch {
+	case was != nil && was.Pending != node.NotPending:
+		// The node goes by the first change that wasn't confirmed, which
+		// an earlier apply made.
+		return fmt.Sprintf("%s goes back within %s to what it had before the first change that wasn't confirmed: the config from then, or no %s if that change set it up",
+			mp.Node, s.RevertAfter, np.Iface)
+	case replacesRunning(was):
+		return fmt.Sprintf("%s takes wglink's %s down within %s and deletes its config; the %s that ran there before, which --adopt replaced, doesn't come back, since wglink has no config to start it from",
+			mp.Node, np.Iface, s.RevertAfter, np.Iface)
+	case was == nil || was.Conf == node.ConfNone:
+		return fmt.Sprintf("%s takes %s down again within %s and deletes its config", mp.Node, np.Iface, s.RevertAfter)
+	}
+	return fmt.Sprintf("%s puts the previous config back within %s", mp.Node, s.RevertAfter)
+}
+
+// replacesRunning reports whether a write to an interface the plan found
+// as was replaces a WireGuard interface that runs without a config in the
+// node's directory, as --adopt allows. A node's timer can't undo that: it
+// takes wglink's interface down, and has nothing to start the earlier one
+// from.
+func replacesRunning(was *node.Iface) bool {
+	return was != nil && was.Conf == node.ConfNone && was.Up && was.Link == node.LinkWireGuard
 }
 
 // stillPresent reports whether a former member of a network still has its

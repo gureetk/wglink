@@ -41,7 +41,7 @@ func TestSSHSystemd(t *testing.T) {
 		if out, _ := l.tryRoot("systemctl", "is-active", "wglink-revert-"+iface+".timer"); strings.TrimSpace(out) == "active" {
 			t.Error("the undo timer is still armed after apply")
 		}
-		for _, f := range []string{"." + iface + ".revert", iface + ".conf.revert"} {
+		for _, f := range []string{"." + iface + ".revert", iface + ".conf.revert", "." + iface + ".pending", "." + iface + ".rearming", "." + iface + ".confirming"} {
 			if _, err := l.tryRoot("test", "-e", "/etc/wireguard/"+f); err == nil {
 				t.Errorf("%s was left behind", f)
 			}
@@ -140,6 +140,127 @@ func TestSSHSystemd(t *testing.T) {
 		if plan := l.wglink("plan"); !strings.Contains(plan, "Everything is up to date.") {
 			t.Errorf("plan:\n%s", plan)
 		}
+	})
+
+	// CF-05: a confirmation that failed, and wglink is back inside the
+	// minute. The host holds the new config, so comparing configs finds
+	// nothing to do; before, plan said "up to date", and the timer went on
+	// to undo a change that apply had meanwhile recorded as applied.
+	t.Run("a change that waits is settled by the next apply", func(t *testing.T) {
+		l := l.in(t)
+		l.wglink("net", "set", "sys", "--keepalive", "40")
+		l.wglink("plan")
+		sshd.stopListening(l)
+		out, err := l.tryWglink("apply", "--yes")
+		if err == nil || !strings.Contains(out, "couldn't confirm the change to "+iface+" on host") {
+			t.Fatalf("apply without a way back in: %v\n%s", err, out)
+		}
+		sshd.start(l)
+		if got := keepalive(t); !strings.HasSuffix(got, "\t40") {
+			t.Fatalf("the change wasn't made: keepalive %q", got)
+		}
+		if out, _ := l.tryRoot("systemctl", "is-active", "wglink-revert-"+iface+".timer"); strings.TrimSpace(out) != "active" {
+			t.Fatalf("the undo timer is %s after the failed confirmation", out)
+		}
+		plan := l.wglink("plan")
+		for _, want := range []string{
+			"settle a change that wasn't confirmed",
+			"host: an earlier apply changed " + iface + " there and couldn't confirm it; host undoes that change when its timer runs out",
+		} {
+			if !strings.Contains(plan, want) {
+				t.Errorf("plan inside the minute lacks %q:\n%s", want, plan)
+			}
+		}
+		if strings.Contains(plan, "Everything is up to date.") || strings.Contains(plan, "edited on the node") {
+			t.Errorf("plan inside the minute:\n%s", plan)
+		}
+		// This apply confirms, and checks that no timer is left.
+		apply(t, "host: updated live "+iface)
+		if got := keepalive(t); !strings.HasSuffix(got, "\t40") {
+			t.Errorf("keepalive after the apply: %q", got)
+		}
+		if prev := l.nodeFile("host", iface+".conf.prev"); !strings.Contains(prev, "PersistentKeepalive = 35") {
+			t.Errorf(".prev is not the config before the change:\n%s", prev)
+		}
+		if plan := l.wglink("plan"); !strings.Contains(plan, "Everything is up to date.") || strings.Contains(plan, "couldn't confirm") {
+			t.Errorf("plan after the apply:\n%s", plan)
+		}
+		l.pingAll([]string{"alpha", "host"}, addrs)
+	})
+
+	// CF-05: the host's timer runs out between a plan and that plan's
+	// write to the host, as when an apply's prompt is left open past the
+	// minute. The plan found the unconfirmed config, with its new MTU, and
+	// planned a live write to settle it; by the time of the write the host
+	// is back on the old config and the old MTU. Before, wglink wrote the
+	// new config over the restored one and loaded it with "wg syncconf",
+	// which sets no MTU, and the next plan said everything was up to date.
+	t.Run("the timer runs out between plan and apply", func(t *testing.T) {
+		l := l.in(t)
+		mtu := func() string {
+			out, _ := l.on("host", "cat", "/sys/class/net/"+iface+"/mtu")
+			return strings.TrimSpace(out)
+		}
+		auto := mtu()
+		l.wglink("net", "set", "sys", "--mtu", "1380")
+		l.wglink("plan")
+		sshd.stopListening(l)
+		out, err := l.tryWglink("apply", "--yes")
+		if err == nil || !strings.Contains(out, "couldn't confirm the change to "+iface+" on host") {
+			t.Fatalf("apply without a way back in: %v\n%s", err, out)
+		}
+		sshd.start(l)
+		if auto == "1380" || mtu() != "1380" {
+			t.Fatalf("the change wasn't made: MTU %s, and %s before", mtu(), auto)
+		}
+		// Inside the minute, an apply with a live change on top. Its plan
+		// finds the host on the new config. alpha is written first, and
+		// takes until the host's timer has run out.
+		l.wglink("net", "set", "sys", "--keepalive", "45")
+		waiting, release := l.slowWrites("alpha")
+		wait := l.startWglink("apply", "--yes")
+		waiting()
+		for start := time.Now(); ; time.Sleep(2 * time.Second) {
+			_, err := l.tryRoot("test", "-e", "/etc/wireguard/."+iface+".revert")
+			if err != nil && mtu() == auto {
+				break
+			}
+			if time.Since(start) > 100*time.Second {
+				journal, _ := l.tryRoot("journalctl", "-u", "wglink-revert-"+iface, "--no-pager", "-n", "20")
+				t.Fatalf("the change wasn't undone: MTU %s\n%s", mtu(), journal)
+			}
+		}
+		release()
+		out, err = wait()
+		for _, want := range []string{
+			"settle a change that wasn't confirmed",
+			"alpha: updated live " + iface,
+			"writing " + iface + " on host",
+			iface + ".conf changed on this node after wglink planned this change",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the apply after the timer ran out lacks %q:\n%s", want, out)
+			}
+		}
+		if err == nil {
+			t.Errorf("the apply after the timer ran out didn't fail:\n%s", out)
+		}
+		// The host is on the config the timer put back, file and link.
+		if conf := l.nodeFile("host", iface+".conf"); strings.Contains(conf, "MTU") || strings.Contains(conf, "PersistentKeepalive = 45") || mtu() != auto {
+			t.Errorf("the host after the refused write: link MTU %s, want %s; config:\n%s", mtu(), auto, keyLine.ReplaceAllString(conf, "(a key)"))
+		}
+		// Planned from what is there now, the change is a restart.
+		if plan := l.wglink("plan"); !strings.Contains(plan, "(restart)") || strings.Contains(plan, "couldn't confirm") {
+			t.Errorf("plan after the refused write:\n%s", plan)
+		}
+		apply(t, "host: restarted "+iface)
+		if got := keepalive(t); mtu() != "1380" || !strings.HasSuffix(got, "\t45") {
+			t.Errorf("after the next apply: MTU %s, keepalive %q", mtu(), got)
+		}
+		if plan := l.wglink("plan"); !strings.Contains(plan, "Everything is up to date.") {
+			t.Errorf("plan at the end:\n%s", plan)
+		}
+		l.pingAll([]string{"alpha", "host"}, addrs)
 	})
 
 	t.Run("removing the network removes the unit", func(t *testing.T) {

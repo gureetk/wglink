@@ -1,8 +1,19 @@
 # shellcheck shell=sh
-# Writes WG_CONFIG with this node's secrets filled in, keeps the old file as
-# .prev, then loads it: live with wg syncconf, or by (re)starting. With
-# WG_REVERT seconds, a timer undoes the change unless confirm.sh runs first.
-# Preshared key files the new config doesn't use are deleted.
+# Writes WG_CONFIG with this node's secrets filled in, then loads it: live
+# with wg syncconf, or by (re)starting. With WG_REVERT seconds, a timer
+# undoes the change unless confirm.sh runs first.
+#
+# What a change replaces is kept until the change is settled. Without a
+# timer that is at once: the old file becomes IFACE.conf.prev, and preshared
+# key files the new config doesn't use are deleted. With a timer the old
+# file waits as IFACE.conf.revert, and the key files stay, until confirm.sh
+# settles the change the same way, or the timer puts the old file back. A
+# change that still waits when the next write comes keeps what it kept: the
+# last confirmed config, not the unconfirmed one, is what the timer puts
+# back, and with it how the interface and its unit were before.
+#
+# With WG_HAVE, the write is made only if the config here is still that
+# one: the config wglink planned the write from. See check_have.
 #
 # A hub's interface forwards, for the address families in WG_FORWARD. This
 # script turns that on once the interface is up, and under systemd a
@@ -16,6 +27,9 @@ main() {
 	conf="$WG_DIR/$WG_IFACE.conf"
 	key="$WG_DIR/$WG_IFACE.key"
 	strip="$WG_DIR/.$WG_IFACE.strip"
+	script="$WG_DIR/.$WG_IFACE.revert"
+	pending="$WG_DIR/.$WG_IFACE.pending"
+	mine="$WG_DIR/.$WG_IFACE.rearming"
 	trap 'rm -f -- "$conf.new" "$strip" "$strip.raw"' EXIT
 	have wg-quick || die "wg-quick is not installed; install wireguard-tools"
 	have wg || die "wg is not installed; install wireguard-tools"
@@ -25,21 +39,97 @@ main() {
 	if [ -f "$conf" ] && ! is_managed "$conf" && [ "$WG_ADOPT" != 1 ]; then
 		die "$conf was not written by wglink; use --adopt to replace it"
 	fi
+	if [ "$WG_REVERT" -gt 0 ] && { ! use_systemd || ! have systemd-run; }; then
+		die "undoing a change needs systemd; apply with --no-revert to go ahead without it"
+	fi
+	waiting=
+	# Before anything changes here, a timer included; and again once no
+	# timer's script can put another config in place any more.
+	check_have
 	fill >"$conf.new"
-	if [ "$WG_REVERT" -gt 0 ]; then arm_revert; fi
-	if [ -f "$conf" ]; then cp -p -- "$conf" "$conf.prev"; fi
+	take_pending
+	check_have
+	unused=$(unused_psks)
+	if [ "$WG_REVERT" -gt 0 ]; then
+		arm_revert
+	elif [ -n "$waiting" ]; then
+		# No timer this time, so this write settles the earlier change
+		# too: the config that one replaced is the previous one.
+		if [ -f "$conf.revert" ]; then mv -f -- "$conf.revert" "$conf.prev"; fi
+		rm -f -- "$script" "$mine"
+	elif [ -f "$conf" ]; then
+		cp -p -- "$conf" "$conf.prev"
+	fi
 	mv -f -- "$conf.new" "$conf"
 	if use_systemd; then set_dropin "$(dropin_text)"; fi
 	load
 	forward
-	# The config holds the preshared keys it uses; drop files for any others.
-	psk_peers "$WG_IFACE" | while read -r peer; do
-		if ! printf '%s\n' "$WG_CONFIG" | grep -qxF "PresharedKey = @$peer"; then
-			rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"
-		fi
-	done
+	# The config holds the preshared keys it uses. Files for any others go
+	# now, or with a timer once the change is confirmed: the config the
+	# timer would put back may use them.
+	if [ "$WG_REVERT" -eq 0 ]; then
+		for peer in $unused; do rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"; done
+	fi
 	out "@section config"
 	public "$conf" | raw
+}
+
+# unused_psks prints the peers that have a preshared key file which
+# WG_CONFIG doesn't use.
+unused_psks() {
+	psk_peers "$WG_IFACE" | while read -r peer; do
+		if ! printf '%s\n' "$WG_CONFIG" | grep -qxF "PresharedKey = @$peer"; then out "$peer"; fi
+	done
+}
+
+# take_pending looks for an earlier change to WG_IFACE that was neither
+# confirmed nor undone. If there is one, it stops that change's timer and
+# renames its pending file, as confirm.sh and the timer's script do before
+# they act, so the timer's script can't run across this write; then it sets
+# "waiting". If the timer has already run out, its script is undoing the
+# change, and this write stops before it changes anything.
+#
+# .IFACE.rearming is the pending file while a write holds it. One left by a
+# write that was killed counts as a pending file.
+take_pending() {
+	reverting="$WG_DIR/.$WG_IFACE.reverting"
+	confirming="$WG_DIR/.$WG_IFACE.confirming"
+	if [ ! -e "$pending" ] && [ ! -e "$mine" ] && [ ! -e "$reverting" ] && [ ! -e "$confirming" ]; then return 0; fi
+	undoing="this node is undoing an earlier change to $WG_IFACE that wasn't confirmed, so wglink changed nothing; plan again in a moment"
+	if use_systemd; then
+		systemctl stop "$WG_REVERT_UNIT.timer" 2>/dev/null || true
+		if fired "$WG_REVERT_UNIT.service"; then die "$undoing"; fi
+	fi
+	# What a timer's script or a confirmation left that was cut off.
+	rm -f -- "$reverting" "$confirming"
+	if [ ! -e "$pending" ] && [ ! -e "$mine" ]; then return 0; fi
+	if ! mv -f -- "$pending" "$mine" 2>/dev/null && [ ! -e "$mine" ]; then die "$undoing"; fi
+	# Without its script nothing can undo that change any more.
+	if [ -f "$script" ]; then waiting=1; else rm -f -- "$mine"; fi
+}
+
+# check_have stops this write if the config on this node is no longer the
+# one wglink planned the write from: WG_HAVE, that config in the public form
+# the probe sent it in. With WG_HAVE empty nothing is checked.
+#
+# A live write comes with one. "wg syncconf" loads peers and keys and
+# nothing else, so a live write is right only over a config that differs
+# from the new one in nothing else, and wglink worked that out from the
+# config its plan saw. Loaded over another config, the new file would say
+# one address or MTU and the interface keep another, and the next plan,
+# which compares files, would find nothing to do. The node's own timer
+# makes that case: it runs out between the plan and this write, and puts
+# back the config from before a change that wasn't confirmed.
+check_have() {
+	if [ -z "$WG_HAVE" ]; then return 0; fi
+	# The "." keeps the newlines at the end, which $() drops.
+	if [ -f "$conf" ] && [ "$(public "$conf" && echo .)" = "$WG_HAVE." ]; then return 0; fi
+	changed="$conf changed on this node after wglink planned this change, as when the node undoes a change that wasn't confirmed"
+	if [ -n "$waiting" ]; then
+		# take_pending has stopped that change's timer by now.
+		die "$changed, so wglink didn't write the new config; an earlier change to $WG_IFACE that wasn't confirmed stays there, and its timer is stopped; plan again"
+	fi
+	die "$changed, so wglink changed nothing; plan again"
 }
 
 # check_link refuses, before anything on this node changes, a link named
@@ -95,7 +185,7 @@ load() {
 		fi
 		if use_systemd && systemctl is-active --quiet "$unit"; then
 			was=$(invocation "$unit")
-			systemctl restart "$unit" || unit_failed "$unit" "$was"
+			restart "$unit" || unit_failed "$unit" "$was"
 			out "@loaded restart"
 			return 0
 		fi
@@ -103,11 +193,22 @@ load() {
 	fi
 	if use_systemd; then
 		was=$(invocation "$unit")
-		systemctl restart "$unit" || unit_failed "$unit" "$was"
+		restart "$unit" || unit_failed "$unit" "$was"
 	else
 		keyless wg-quick up "$WG_IFACE"
 	fi
 	out "@loaded start"
+}
+
+# restart UNIT restarts it, first clearing systemd's count of its recent
+# starts. systemd refuses to start a unit more than a few times in a short
+# while (by default 5 times in 10 seconds), and a restart it refuses has
+# already stopped the unit, so the interface would stay down. The limit is
+# there for units that fail and start over and over; wglink starts this one
+# once per change, because it was asked to.
+restart() {
+	systemctl reset-failed "$1" 2>/dev/null || true
+	systemctl restart "$1"
 }
 
 # forward_file FAMILY prints the file that turns on forwarding for WG_IFACE
@@ -174,41 +275,48 @@ zero_unset() {
 # .IFACE.pending marks the change as neither confirmed nor undone yet.
 # confirm.sh and the timer's script each rename it before they act, and
 # only the one whose rename works acts: a file can be renamed away once.
+#
+# If an earlier change still waits ("waiting"), its backup and its script
+# stay as they are: they hold the last confirmed config and how the
+# interface was then, which is what an unconfirmed change must go back to,
+# however many writes it takes. Only the timer starts over.
+#
+# The pending file lists the peers whose preshared key files this change
+# stops using; confirm.sh deletes those files.
 arm_revert() {
-	if ! use_systemd || ! have systemd-run; then
-		die "undoing a change needs systemd; apply with --no-revert to go ahead without it"
-	fi
 	timer=$WG_REVERT_UNIT
-	script="$WG_DIR/.$WG_IFACE.revert"
-	pending="$WG_DIR/.$WG_IFACE.pending"
-	systemctl stop "$timer.timer" 2>/dev/null || true
-	systemctl reset-failed "$timer.timer" "$timer.service" 2>/dev/null || true
-	rm -f -- "$pending" "$WG_DIR/.$WG_IFACE.confirming" "$WG_DIR/.$WG_IFACE.reverting"
-	if [ -f "$conf" ]; then
-		cp -p -- "$conf" "$conf.revert"
-		revert_script restore >"$script"
-	else
-		rm -f -- "$conf.revert"
-		revert_script remove >"$script"
+	if [ -z "$waiting" ]; then
+		systemctl stop "$timer.timer" 2>/dev/null || true
+		if [ -f "$conf" ]; then
+			cp -p -- "$conf" "$conf.revert"
+			revert_script restore >"$script"
+		else
+			rm -f -- "$conf.revert"
+			revert_script remove >"$script"
+		fi
 	fi
-	: >"$pending"
+	systemctl reset-failed "$timer.timer" "$timer.service" 2>/dev/null || true
+	out "$unused" >"$mine"
+	mv -f -- "$mine" "$pending"
 	# Named in full: systemd-run names the timer after the service.
 	if ! systemd-run --quiet --collect --unit="$timer.service" --on-active="${WG_REVERT}s" \
 		--timer-property=AccuracySec=1s /bin/sh "$script"; then
-		rm -f -- "$pending" "$script" "$conf.revert"
+		# A change that was already waiting keeps waiting, without a timer.
+		if [ -z "$waiting" ]; then rm -f -- "$pending" "$script" "$conf.revert"; fi
 		die "couldn't set the timer that undoes this change; apply with --no-revert to go ahead without it"
 	fi
 	out "@revert ${WG_REVERT}s"
 }
 
-# revert_script MODE prints what the timer runs: for "restore", put the
-# config kept as IFACE.conf.revert back and load it; for "remove", take
-# down the interface this change creates and delete its config. Interface
-# and unit names need no escaping: wglink writes only names of letters,
-# digits, "-" and "_". File names get "--" all the same, since they are
-# relative here.
+# revert_script MODE prints what the timer runs. For "restore": put the
+# config kept as IFACE.conf.revert back, and the interface and its unit as
+# they are now, before the change: up or down, enabled or not. For
+# "remove": take down the interface this change creates and delete its
+# config. Either way wglink's drop-in for the unit goes back to what it is
+# now. Interface and unit names need no escaping: wglink writes only names
+# of letters, digits, "-" and "_". File names get "--" all the same, since
+# they are relative here.
 revert_script() {
-	undo=$(revert_dropin)
 	cat <<EOF
 #!/bin/sh
 # Written by wglink: undoes a change to $WG_IFACE that wasn't confirmed.
@@ -219,12 +327,22 @@ mv -f -- '.$WG_IFACE.pending' '.$WG_IFACE.reverting' 2>/dev/null || exit 0
 EOF
 	case $1 in
 	restore)
-		cat <<EOF
-# The change replaced a config. Put that config back and load it.
-mv -f -- '$WG_IFACE.conf.revert' '$WG_IFACE.conf' || exit 1
-EOF
-		if [ -n "$undo" ]; then out "$undo"; fi
-		out "systemctl restart '$WG_UNIT'"
+		was=down
+		enabled="not enabled"
+		if is_up "$WG_IFACE"; then was=up; fi
+		if systemctl is-enabled --quiet "$WG_UNIT" 2>/dev/null; then enabled=enabled; fi
+		out "# The change replaced a config. Put that config back, with $WG_IFACE $was"
+		out "# and its unit $enabled, as they were."
+		out "[ -f '$WG_IFACE.conf.revert' ] || exit 1"
+		if [ "$was" = down ]; then out "systemctl stop '$WG_UNIT'"; fi
+		out "mv -f -- '$WG_IFACE.conf.revert' '$WG_IFACE.conf' || exit 1"
+		revert_dropin
+		if [ "$was" = up ]; then
+			# See restart: a refused start would leave the interface down.
+			out "systemctl reset-failed '$WG_UNIT' 2>/dev/null"
+			out "systemctl restart '$WG_UNIT'"
+		fi
+		if [ "$enabled" != enabled ]; then out "systemctl disable '$WG_UNIT'"; fi
 		;;
 	remove)
 		cat <<EOF
@@ -232,29 +350,31 @@ EOF
 systemctl disable --now '$WG_UNIT'
 rm -f -- '$WG_IFACE.conf'
 EOF
-		if [ -n "$undo" ]; then out "$undo"; fi
+		revert_dropin
 		;;
 	esac
 	out "rm -f -- '.$WG_IFACE.reverting' \"\$0\""
 }
 
 # revert_dropin prints the revert script's lines that put the drop-in back
-# as it is now, if this write changes it.
+# as it is now, whatever the writes before the timer runs out make of it.
 revert_dropin() {
 	file=$(dropin)
 	old=
 	if [ -f "$file" ]; then old=$(cat -- "$file"); fi
-	if [ "$old" = "$(dropin_text)" ]; then return 0; fi
 	if [ -n "$old" ]; then
 		out "mkdir -p -- '${file%/*}'"
 		out "cat >'$file' <<'WGLINK_EOF'"
 		out "$old"
 		out "WGLINK_EOF"
+		out "systemctl daemon-reload"
 	else
-		out "rm -f -- '$file'"
-		out "rmdir -- '${file%/*}' 2>/dev/null"
+		out "if [ -e '$file' ]; then"
+		out "	rm -f -- '$file'"
+		out "	rmdir -- '${file%/*}' 2>/dev/null"
+		out "	systemctl daemon-reload"
+		out "fi"
 	fi
-	out "systemctl daemon-reload"
 }
 
 # invocation UNIT prints the id systemd gave the unit's latest start, or

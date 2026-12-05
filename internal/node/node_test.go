@@ -142,7 +142,7 @@ func testHub(t *testing.T, shell []string) {
 			changes.WriteString(call)
 		}
 	}
-	if log := changes.String(); !strings.Contains(log, "systemctl daemon-reload\nsystemctl enable --quiet wg-quick@wg-lab.service\nsystemctl restart wg-quick@wg-lab.service\n") {
+	if log := changes.String(); !strings.Contains(log, "systemctl daemon-reload\nsystemctl enable --quiet wg-quick@wg-lab.service\nsystemctl reset-failed wg-quick@wg-lab.service\nsystemctl restart wg-quick@wg-lab.service\n") {
 		t.Errorf("systemd didn't load the drop-in before the restart:\n%s", log)
 	}
 	if strings.Contains(conf(), "PostUp") {
