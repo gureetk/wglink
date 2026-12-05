@@ -94,6 +94,11 @@ type Iface struct {
 	ConfPub, LivePub string
 	// LiveKeyless: the running interface has no private key at all.
 	LiveKeyless bool
+	// ConfPort is the listen port the config file names, of a config
+	// wglink wrote or not; 0 if it names none. wireguard-go on a host
+	// without IPv6 reports port 0 for a running interface, and the plan
+	// takes this one then.
+	ConfPort uint16
 	// BadKeys names where the node sent something that isn't a valid
 	// public key: "key file", "config" or "running interface". Probe leaves
 	// those keys empty; the plan refuses to go on.
@@ -202,6 +207,11 @@ func parseProbe(out []byte) (*Facts, error) {
 		case "confpub":
 			if cur != nil {
 				cur.setKey(&cur.ConfPub, "config", d.arg)
+			}
+		case "confport":
+			// A port number of at most five digits, or none.
+			if p, err := strconv.ParseUint(d.arg, 10, 16); cur != nil && err == nil && len(d.arg) <= 5 && p >= 1 {
+				cur.ConfPort = uint16(p)
 			}
 		case "livepub":
 			// wg prints "(none)" for an interface without a private key.

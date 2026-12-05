@@ -59,7 +59,8 @@ probe_iface() {
 	conf="$WG_DIR/$1.conf"
 	managed=
 	out "@iface $1"
-	# Of a config wglink didn't write, only that it exists leaves this node.
+	# Of a config wglink didn't write, only that it exists and its listen
+	# port leave this node.
 	if [ -f "$conf" ] && is_managed "$conf"; then
 		managed=1
 		out "@conf managed"
@@ -67,6 +68,11 @@ probe_iface() {
 		public "$conf" | raw
 	elif [ -f "$conf" ]; then
 		out "@conf unmanaged"
+	fi
+	# wireguard-go on a host without IPv6 reports listen port 0, so the
+	# plan takes the config's, also from a line public hides.
+	if [ -f "$conf" ] && port=$(conf_port "$conf") && [ -n "$port" ]; then
+		out "@confport $port"
 	fi
 	if [ -s "$WG_DIR/$1.key" ] && have wg; then
 		out "@pub $(wg pubkey <"$WG_DIR/$1.key")"
@@ -117,6 +123,23 @@ conf_psks() {
 			if (name != "") print name, v
 		}
 	' "$1"
+}
+
+# conf_port prints the listen port a config gives its interface, as wg
+# reads it: in [Interface], the last ListenPort line, with spaces, tabs and
+# anything from "#" on taken out and the key in any case. Only a number
+# from 1 to 65535 is printed, never other text of the line.
+conf_port() {
+	LC_ALL=C tr '\000' '\001' <"$1" | LC_ALL=C awk '
+		{ line = $0; sub(/#.*/, "", line); gsub(/[ \t\r]/, "", line) }
+		line ~ /^\[/ { section = tolower(line); next }
+		section == "[interface]" && tolower(substr(line, 1, 11)) == "listenport=" {
+			v = substr(line, 12)
+			port = ""
+			if (v ~ /^[0-9]+$/ && length(v) <= 5 && v + 0 >= 1 && v + 0 <= 65535) port = v + 0
+		}
+		END { if (port != "") print port }
+	'
 }
 
 # conf_key prints the private key in a config, which stays on this node.
