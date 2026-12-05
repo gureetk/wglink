@@ -356,3 +356,49 @@ func (l *lab) recordedKey(name string) string {
 	}
 	return st.Networks["lab"].Members[name].PubKey
 }
+
+// A member that joins in the apply that renames gets its address only when
+// its config is written. If that apply stops after the removals, the next
+// plan gives it the same address again, since the others kept theirs: the
+// plan's addresses needn't be recorded before nodes are touched.
+func TestRenameWithNewMember(t *testing.T) {
+	l := newLab(t, "pve1", "nas", "pi", "ct1")
+	l.apply(renameFirst, Options{})
+	l.apply(renameBefore, Options{})
+	// pve1 comes last, so it takes the gap at .1 only if the others keep
+	// their addresses.
+	joined := strings.Replace(renameAfter, "ct1: .20}", "ct1: .20, pve1: auto}", 1)
+
+	_, p := l.plan(joined, Options{})
+	want := map[string]netip.Addr{
+		"pve1": netip.MustParseAddr("10.99.0.1"),
+		"nas":  netip.MustParseAddr("10.99.0.2"),
+		"pi":   netip.MustParseAddr("10.99.0.3"),
+		"ct1":  netip.MustParseAddr("10.99.0.20"),
+	}
+	check := func(when string, got map[string]netip.Addr) {
+		t.Helper()
+		for name, ip := range want {
+			if got[name] != ip {
+				t.Errorf("%s: %s has %v, want %s", when, name, got[name], ip)
+			}
+		}
+	}
+	check("the plan", addrs(p))
+
+	s := l.faultySession(joined, "nas", keyScript)
+	if p, err := s.Plan(ctx, Options{}); err != nil {
+		t.Fatal(err)
+	} else if err := s.Apply(ctx, p, func(string, ...any) {}); err == nil {
+		t.Fatal("the rename apply didn't fail")
+	}
+	_, p = l.plan(joined, Options{})
+	check("the re-run's plan", addrs(p))
+	l.apply(joined, Options{})
+	st, _ := state.Load(l.dir)
+	got := map[string]netip.Addr{}
+	for name, m := range st.Networks["lab"].Members {
+		got[name] = m.IP
+	}
+	check("after the re-run", got)
+}
