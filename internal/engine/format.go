@@ -243,13 +243,11 @@ func StatusSummary(r *Report) string {
 	return s
 }
 
-// AllOK reports whether every link is ok, every node could be reached, and
-// every member wglink asks about is up: a network of one member has no
-// link to judge, but its node can be unreachable or its interface down.
+// AllOK reports whether every link is ok and every member wglink asks
+// about is up, which a member whose node couldn't be reached isn't: a
+// network of one member has no link to judge, but its node can be
+// unreachable or its interface down.
 func (r *Report) AllOK() bool {
-	if len(r.Errors) > 0 {
-		return false
-	}
 	for _, n := range r.Networks {
 		for _, m := range n.Members {
 			if m.State != MemberUp && m.State != MemberManual {

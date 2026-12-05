@@ -498,7 +498,9 @@ func LocalStatus(ctx context.Context, nd node.Node, ping bool) (*LocalReport, er
 			pr.Handshake = handshakeAge(st.Now, p.Handshake)
 			pr.RX, pr.TX = p.RX, p.TX
 			// A name wglink wouldn't ask about by name isn't pinged
-			// through either.
+			// through either. status.sh skips such names, so this is a
+			// second guard: without it, a ping through one would stop
+			// the whole report ("invalid ping target").
 			if ping && pr.Addr.IsValid() && node.Removable(name) {
 				targets = append(targets, node.PingTarget{Iface: name, Addr: pr.Addr})
 				if !slices.Contains(through, name) {
