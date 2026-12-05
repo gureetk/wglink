@@ -105,9 +105,11 @@ type RebuiltMember struct {
 //
 // The network's subnet and port come from the members' configs. If those
 // disagree, the state file's value decides if one of them has it, then the
-// value wglink.yaml pins, then the value most configs have. If none of
-// these settles it, or no member's config could be read, the network's
-// record stays exactly as the state file has it.
+// value wglink.yaml pins, then the value most configs have. One config
+// alone doesn't replace the state file's value, unless it is the config of
+// every member there is. If none of these settles it, or no member's
+// config could be read, the network's record stays exactly as the state
+// file has it.
 //
 // Members that are in the state file's record of a network and no longer
 // in wglink.yaml keep their record: apply removes them by it.
@@ -328,27 +330,46 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 		}
 	}
 	pin := "pin the right one in wglink.yaml (\"wglink net set " + n.Name + " %s\") and run \"wglink state rebuild\" again"
-	subnet, ok := settle(subnets, old.Subnet, n.Subnet.Prefix)
+	// all: every member's own config was read, so the configs are the
+	// whole network's word, and one of them can stand for it.
+	all := len(own) == len(n.Members)
+	// outweighed notes a value the state file records that rebuild kept,
+	// though no config it read has it: one config alone doesn't outweigh
+	// the record.
+	outweighed := func(what string, recorded any, members string, flag string) {
+		r.Notes = append(r.Notes, fmt.Sprintf("the state file has the %s %v; of the configs rebuild read, %s, and one config alone doesn't outweigh the state file, so rebuild kept %v. If the state file is the one that is out of date, %s",
+			what, recorded, members, recorded, fmt.Sprintf(pin, flag)))
+	}
+	subnet, ok := settle(subnets, old.Subnet, n.Subnet.Prefix, all)
 	if !ok {
 		r.Problems = append(r.Problems, fmt.Sprintf("the members' configs disagree about the subnet (%s), and neither the state file nor wglink.yaml says which is the network's, so rebuild left the network's record as it was; %s",
 			votes(subnets), fmt.Sprintf(pin, "--subnet SUBNET")))
 		return keep()
 	}
-	port, ok := settle(ports, old.Port, uint16(n.Port))
+	if len(subnets[subnet]) == 0 {
+		outweighed("subnet", subnet, votes(subnets), "--subnet SUBNET")
+	}
+	port, ok := settle(ports, old.Port, uint16(n.Port), all)
 	if !ok {
 		r.Problems = append(r.Problems, fmt.Sprintf("the members' configs disagree about the port (%s), and neither the state file nor wglink.yaml says which is the network's, so rebuild left the network's record as it was; %s",
 			votes(ports), fmt.Sprintf(pin, "--port PORT")))
 		return keep()
 	}
+	if len(ports[port]) == 0 {
+		outweighed("port", port, votes(ports), "--port PORT")
+	}
 	var subnet6 netip.Prefix
 	if len(subnets6) > 0 {
-		if subnet6, ok = settle(subnets6, old.Subnet6, n.IPv6.Subnet); !ok {
+		switch subnet6, ok = settle(subnets6, old.Subnet6, n.IPv6.Subnet, all); {
+		case !ok:
 			subnet6 = old.Subnet6
 			what := "none"
 			if subnet6.IsValid() {
 				what = "the state file's " + subnet6.String()
 			}
 			r.Notes = append(r.Notes, fmt.Sprintf("the members' configs disagree about the IPv6 subnet (%s); rebuild recorded %s, and plan will change the members that differ", votes(subnets6), what))
+		case len(subnets6[subnet6]) == 0:
+			outweighed("IPv6 subnet", subnet6, votes(subnets6), "--ipv6=SUBNET")
 		}
 	}
 	sn := &state.Network{Iface: iface, Subnet: subnet, Subnet6: subnet6, Port: port, Members: map[string]*state.Member{}}
@@ -535,18 +556,15 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 const staleHint = "If the state file is the one that is out of date, move it aside and run \"wglink state rebuild\" again"
 
 // settle picks a network's value (its subnet or its port) from the ones
-// its members' configs have, given as the members by value. If they all
-// have the same, that is it. If not, the value the state file records
-// decides, if some config has it; then the value wglink.yaml pins, if some
-// config has it; then the value more configs have than any other. It
-// reports false if none of these settles it.
-func settle[T comparable](members map[T][]string, recorded, pinned T) (T, bool) {
+// its members' configs have, given as the members by value. The value the
+// state file records decides, if some config has it; then the value
+// wglink.yaml pins, if some config has it; then the value more configs have
+// than any other. A value the state file records gives way to one no
+// config has only if at least two configs have that, or all is true (every
+// member's config was read): one config alone doesn't outweigh the record,
+// which then stays. It reports false if none of this settles it.
+func settle[T comparable](members map[T][]string, recorded, pinned T, all bool) (T, bool) {
 	var zero T
-	if len(members) == 1 {
-		for v := range members {
-			return v, true
-		}
-	}
 	for _, v := range []T{recorded, pinned} {
 		if v != zero && len(members[v]) > 0 {
 			return v, true
@@ -561,7 +579,13 @@ func settle[T comparable](members map[T][]string, recorded, pinned T) (T, bool) 
 			tied = true
 		}
 	}
-	return best, most > 0 && !tied
+	switch {
+	case recorded != zero && most < 2 && !all:
+		return recorded, true
+	case most == 0 || tied:
+		return zero, false
+	}
+	return best, true
 }
 
 // votes lists which members have which value, in member name order:

@@ -521,10 +521,15 @@ damaged or out of date. It goes member by member:
 A network's subnet and port are the ones its members' configs agree on. If
 they disagree, as after one config was edited by hand, the value the state
 file records decides, then the one `wglink.yaml` pins, then the one most
-configs have. Rebuild lists the members that differ, and `plan` shows the
-change that brings them back. If none of these settles it, or no member's
-config could be read, the network's record stays as it is, and rebuild
-says what to pin. A config whose addresses wglink couldn't have written,
+configs have. One config alone doesn't replace what the state file
+records, as when the other members' nodes are down, unless it is the
+network's only member; rebuild says so and keeps the state file's value.
+Rebuild lists the members that differ, and `plan` shows the change that
+brings them back. If none of these settles it, or no member's config could
+be read, the network's record stays as it is, and rebuild says what to
+pin. If it is the state file that is out of date, pin the subnet or port
+the configs have (`wglink net set NETWORK --subnet SUBNET`) and rebuild
+again. A config whose addresses wglink couldn't have written,
 such as one without an IPv4 address, isn't used, and rebuild says why.
 What else the state file records stays: networks you leave out with
 `--net`, networks no longer in `wglink.yaml` and members that left a

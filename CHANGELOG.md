@@ -536,9 +536,11 @@ Notable changes to wglink. The format follows
   - A network's subnet and port are the ones its members' configs agree
     on; if they disagree, the state file's value decides, then the one
     `wglink.yaml` pins, then the one most configs have, and if that settles
-    nothing the network's record stays as it is. Before, the first member
-    with a usable config decided, so one edited config renumbered the
-    others at the next `apply`.
+    nothing the network's record stays as it is. One config alone, as with
+    the other members' nodes down, doesn't replace the state file's value
+    unless it is the network's only member. Before, the first member with a
+    usable config decided, so one edited config renumbered the others at
+    the next `apply`.
   - Members that left a network keep their records, by which `apply`
     removes their interfaces. Before, rebuild dropped them.
   - A manual node's record stays, with the hashes of the preshared keys

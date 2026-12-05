@@ -251,10 +251,15 @@ is one node's word, with nothing to check it against.</li>
 <p>A network's subnet and port are the ones its members' configs agree on. If
 they disagree, as after one config was edited by hand, the value the state
 file records decides, then the one <code>wglink.yaml</code> pins, then the one most
-configs have. Rebuild lists the members that differ, and <code>plan</code> shows the
-change that brings them back. If none of these settles it, or no member's
-config could be read, the network's record stays as it is, and rebuild
-says what to pin. A config whose addresses wglink couldn't have written,
+configs have. One config alone doesn't replace what the state file
+records, as when the other members' nodes are down, unless it is the
+network's only member; rebuild says so and keeps the state file's value.
+Rebuild lists the members that differ, and <code>plan</code> shows the change that
+brings them back. If none of these settles it, or no member's config could
+be read, the network's record stays as it is, and rebuild says what to
+pin. If it is the state file that is out of date, pin the subnet or port
+the configs have (<code>wglink net set NETWORK --subnet SUBNET</code>) and rebuild
+again. A config whose addresses wglink couldn't have written,
 such as one without an IPv4 address, isn't used, and rebuild says why.
 What else the state file records stays: networks you leave out with
 <code>--net</code>, networks no longer in <code>wglink.yaml</code> and members that left a

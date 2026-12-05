@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -470,5 +471,82 @@ func TestRebuildAfterANameWglinkCantUse(t *testing.T) {
 	}
 	if now, _ := os.ReadFile(path); string(now) != renamed {
 		t.Errorf("rebuild changed the record of a network whose rename apply hasn't done:\n%s", now)
+	}
+}
+
+// TestRebuildOneConfigAloneKeepsTheSubnet: with the other members' nodes
+// down, one config is all rebuild reads. If it was edited, it alone
+// doesn't replace the subnet, port or IPv6 subnet the state file records,
+// and rebuild says so and how to settle it the other way. Before, that
+// one config decided them, and the next apply renumbered every member.
+// In a network of one member, that member's config is the network's word.
+func TestRebuildOneConfigAloneKeepsTheSubnet(t *testing.T) {
+	l := newLab(t, "pve1", "nas", "pi")
+	yaml := base + "  lab: {ipv6: auto, members: [pve1, nas, pi]}\n"
+	l.apply(yaml, Options{})
+	before := l.loadState().Networks["lab"]
+	conf := l.conf("pve1", "wg-lab")
+	edited := regexp.MustCompile(`(?m)^Address = .*$`).ReplaceAllString(conf, "Address = 10.98.0.1/24, fd98::1/64")
+	edited = regexp.MustCompile(`(?m)^ListenPort = .*$`).ReplaceAllString(edited, "ListenPort = 51999")
+	l.fakes["pve1"].WriteFile("wg-lab.conf", edited)
+	l.fakes["nas"].Fail(noRoute)
+	l.fakes["pi"].Fail(noRoute)
+
+	got, err := l.session(yaml).Rebuild(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := `If the state file is the one that is out of date, pin the right one in wglink.yaml ("wglink net set lab %s") and run "wglink state rebuild" again`
+	for _, want := range []string{
+		"note: the state file has the subnet 10.99.0.0/24; of the configs rebuild read, pve1 has 10.98.0.0/24, and one config alone doesn't outweigh the state file, so rebuild kept 10.99.0.0/24. " + fmt.Sprintf(pin, "--subnet SUBNET"),
+		"note: the state file has the port 51820; of the configs rebuild read, pve1 has 51999, and one config alone doesn't outweigh the state file, so rebuild kept 51820. " + fmt.Sprintf(pin, "--port PORT"),
+		"note: the state file has the IPv6 subnet " + before.Subnet6.String() + "; of the configs rebuild read, pve1 has fd98::/64, and one config alone doesn't outweigh the state file, so rebuild kept " + before.Subnet6.String() + ". " + fmt.Sprintf(pin, "--ipv6=SUBNET"),
+		"note: pve1's address 10.98.0.1 is outside subnet 10.99.0.0/24; rebuild recorded " + before.Members["pve1"].IP.String() + " for it, from the state file",
+	} {
+		if !strings.Contains(saysAll(got[0]), want) {
+			t.Errorf("rebuild says:\n%s\nwant %q", saysAll(got[0]), want)
+		}
+	}
+	after := l.loadState().Networks["lab"]
+	if after.Subnet != before.Subnet || after.Port != before.Port || after.Subnet6 != before.Subnet6 {
+		t.Fatalf("rebuild recorded %s %s udp/%d, want the state file's %s %s udp/%d", after.Subnet, after.Subnet6, after.Port, before.Subnet, before.Subnet6, before.Port)
+	}
+	for name, m := range before.Members {
+		if got := after.Members[name]; got == nil || got.IP != m.IP {
+			t.Errorf("%s's record is %+v, want the address %s", name, got, m.IP)
+		}
+	}
+	// Once the others answer, plan puts pve1 back and leaves them alone.
+	l.reachable("nas")
+	l.reachable("pi")
+	_, p := l.plan(yaml, Options{})
+	for name, m := range members(p, "lab") {
+		if (m.Action == Keep) == (name == "pve1") || m.Addr != before.Members[name].IP {
+			t.Errorf("plan after rebuild: %s %v at %s\n%s", name, m.Action, m.Addr, render(p))
+		}
+	}
+
+	// Pinned in wglink.yaml, the edited config's subnet is taken.
+	pinned := base + "  lab: {ipv6: fd98::/64, subnet: 10.98.0.0/24, port: 51999, members: [pve1, nas, pi]}\n"
+	l.fakes["nas"].Fail(noRoute)
+	l.fakes["pi"].Fail(noRoute)
+	if got, err = l.session(pinned).Rebuild(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if after := l.loadState().Networks["lab"]; after.Subnet.String() != "10.98.0.0/24" || after.Port != 51999 || after.Subnet6.String() != "fd98::/64" || strings.Contains(saysAll(got[0]), "outweigh") {
+		t.Errorf("rebuild with the subnet pinned recorded %s %s udp/%d, and says:\n%s", after.Subnet, after.Subnet6, after.Port, saysAll(got[0]))
+	}
+
+	// A network of one member: its config is all there is.
+	one := base + "  lab: {members: [pve1]}\n"
+	m := newLab(t, "pve1")
+	m.apply(one, Options{})
+	conf = m.conf("pve1", "wg-lab")
+	m.fakes["pve1"].WriteFile("wg-lab.conf", regexp.MustCompile(`(?m)^Address = .*$`).ReplaceAllString(conf, "Address = 10.98.0.1/24"))
+	if got, err = m.session(one).Rebuild(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if after := m.loadState().Networks["lab"]; after.Subnet.String() != "10.98.0.0/24" || after.Members["pve1"].IP.String() != "10.98.0.1" || strings.Contains(saysAll(got[0]), "outweigh") {
+		t.Errorf("rebuild of a one-member network recorded %+v %+v, and says:\n%s", after, after.Members["pve1"], saysAll(got[0]))
 	}
 }
