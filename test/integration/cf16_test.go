@@ -21,6 +21,11 @@ import (
 // PR). Nodes with the kernel module don't start wireguard-go, so there
 // this only checks that an apply leaves no file on its way behind.
 //
+// CI's runners have the module, so no CI job runs the wireguard-go side:
+// only a run on a machine without the module shows the hang, or the file
+// that wireguard-go kept. There the test fails if it finds no
+// wireguard-go to look at.
+//
 // The write now collects wg-quick's output in a file and deletes it
 // afterwards. wireguard-go kept that file as its output and wrote its log
 // there for as long as the interface was up (Stage 2 sign-off: about 20 MiB
