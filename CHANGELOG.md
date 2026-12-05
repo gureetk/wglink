@@ -583,6 +583,12 @@ Notable changes to wglink. The format follows
   as `IPv6 not chosen yet` until then, since each plan would draw another;
   members of a network that gets IPv6 list "IPv6 addresses from a subnet
   chosen at apply", and `apply` logs the subnet it picked.
+- README called a host-part pin such as `.10` "host 10 of the subnet". It
+  is the address's last octets, as wglink has always read it: in a subnet
+  that doesn't start on an octet boundary, such as `10.99.0.64/26`, `.74` is
+  `10.99.0.74` and `.10` is outside the subnet. README now says so, and the
+  error for a pin outside its subnet, or on its network or broadcast
+  address, names the subnet's usable addresses.
 - An `apply` that was cut off can be run again to the end state it would
   have reached:
   - A removal whose answer was lost, with the interface already gone from

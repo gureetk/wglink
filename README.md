@@ -447,7 +447,7 @@ networks:
   lab:
     members:
       pve1: auto
-      nas: ".10" # pinned: host 10 of the subnet
+      nas: ".10" # pinned: last octet 10, so 10.99.0.10 in 10.99.0.0/24
       ct101: auto
   laptop-nas:
     members: [laptop, nas]
@@ -468,9 +468,13 @@ are optional:
 Each network becomes one WireGuard interface on each member (`wg-lab` here)
 with every other member as a peer. A node can be in several networks. A
 network's members are a list of node names, or a map from each name to its
-address: `auto`, a host part such as `".10"`, or a full address. A member
-that routes subnets is written `nas: {ip: ".10", routes: [192.168.50.0/24]}`,
-where `ip` can be left out.
+address: `auto`, a host part such as `".10"`, or a full address. A host
+part replaces the last octets of the subnet's address: `.10` is `10.99.0.10`
+in `10.99.0.0/24`, and `.1.10` is `10.99.1.10` in `10.99.0.0/16`. It is not
+a count from the start of the subnet: in `10.99.0.64/26`, `.74` is
+`10.99.0.74`, and `.10` is outside the subnet, which the error says along
+with the subnet's usable addresses. A member that routes subnets is written
+`nas: {ip: ".10", routes: [192.168.50.0/24]}`, where `ip` can be left out.
 
 Network settings, all optional:
 

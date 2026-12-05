@@ -97,7 +97,7 @@ networks:
   lab:
     members:
       pve1: auto
-      nas: &quot;.10&quot; # pinned: host 10 of the subnet
+      nas: &quot;.10&quot; # pinned: last octet 10, so 10.99.0.10 in 10.99.0.0/24
       ct101: auto
   laptop-nas:
     members: [laptop, nas]
@@ -140,9 +140,13 @@ are optional:</p>
 <p>Each network becomes one WireGuard interface on each member (<code>wg-lab</code> here)
 with every other member as a peer. A node can be in several networks. A
 network's members are a list of node names, or a map from each name to its
-address: <code>auto</code>, a host part such as <code>&quot;.10&quot;</code>, or a full address. A member
-that routes subnets is written <code>nas: {ip: &quot;.10&quot;, routes: [192.168.50.0/24]}</code>,
-where <code>ip</code> can be left out.</p>
+address: <code>auto</code>, a host part such as <code>&quot;.10&quot;</code>, or a full address. A host
+part replaces the last octets of the subnet's address: <code>.10</code> is <code>10.99.0.10</code>
+in <code>10.99.0.0/24</code>, and <code>.1.10</code> is <code>10.99.1.10</code> in <code>10.99.0.0/16</code>. It is not
+a count from the start of the subnet: in <code>10.99.0.64/26</code>, <code>.74</code> is
+<code>10.99.0.74</code>, and <code>.10</code> is outside the subnet, which the error says along
+with the subnet's usable addresses. A member that routes subnets is written
+<code>nas: {ip: &quot;.10&quot;, routes: [192.168.50.0/24]}</code>, where <code>ip</code> can be left out.</p>
 <p>Network settings, all optional:</p>
 <table>
 <thead>

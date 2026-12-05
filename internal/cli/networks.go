@@ -573,7 +573,7 @@ func (a *app) newIPCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "ip NETWORK NODE ADDRESS",
 		Short: "Pin a member's address, or set it back to auto",
-		Example: `  wglink ip lab nas .10            # host part in the network's subnet
+		Example: `  wglink ip lab nas .10            # last octet 10 in the network's subnet
   wglink ip lab nas 10.99.0.10     # full address
   wglink ip lab nas auto           # let wglink pick again`,
 		GroupID: "inventory",
