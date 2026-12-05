@@ -18,15 +18,32 @@ type Status struct {
 	Now    time.Time // the node's clock, which handshake times follow
 	Ifaces map[string]*IfaceStatus
 	Pings  map[PingTarget]Ping
+	// NoPing: the node has no ping, so the pings asked for weren't tried.
+	NoPing bool
+	// ListFailed: wg couldn't list the node's WireGuard interfaces, so a
+	// status of every interface holds only those wglink wrote configs for.
+	ListFailed bool
 }
 
 // IfaceStatus is one interface as wg show reports it.
 type IfaceStatus struct {
-	Up         bool
+	Up         bool // a link of that name is up, and isn't known to be other than WireGuard
 	PublicKey  string
 	ListenPort uint16
 	Peers      []PeerStatus
 	Config     []byte // public form of the config file; nil if there is none
+	// Other: a link of that name is up, but wg doesn't list it among its
+	// interfaces, so it isn't WireGuard. Up is false.
+	Other bool
+	// Unread: the link is up, but wg couldn't show it, so nothing about
+	// its peers is known.
+	Unread bool
+	// Skipped: a name wglink doesn't read, such as one with "*" or a
+	// leading "-", which only a status of every interface can hold.
+	// Nothing about it was read.
+	Skipped bool
+	// Pending: a change an apply made and couldn't confirm.
+	Pending Pending
 }
 
 // PeerStatus is one peer line from wg show dump.
@@ -91,17 +108,39 @@ func parseStatus(out []byte) (*Status, error) {
 		case "iface":
 			name, state, _ := strings.Cut(d.arg, " ")
 			name = sanitize.Line(name)
-			st := &IfaceStatus{Up: state == "up"}
-			if st.Up {
+			st := &IfaceStatus{}
+			switch state {
+			case "up":
+				st.Up = true
 				if err := st.parseDump(d.raw); err != nil {
 					return nil, fmt.Errorf("%s: %w", name, err)
 				}
+			case "unread":
+				st.Up, st.Unread = true, true
+			case "other":
+				st.Other = true
+			case "skipped":
+				st.Skipped = true
 			}
 			s.Ifaces[name] = st
 		case "config":
 			if st := s.Ifaces[sanitize.Line(d.arg)]; st != nil {
 				st.Config = d.raw
 			}
+		case "pending":
+			name, state, _ := strings.Cut(d.arg, " ")
+			if st := s.Ifaces[sanitize.Line(name)]; st != nil {
+				switch state {
+				case "armed":
+					st.Pending = PendingArmed
+				case "stale":
+					st.Pending = PendingStale
+				}
+			}
+		case "noping":
+			s.NoPing = true
+		case "wglist":
+			s.ListFailed = true
 		case "ping":
 			// IFACE ADDR ok RTT, or IFACE ADDR fail
 			f := strings.Fields(d.arg)

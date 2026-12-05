@@ -147,10 +147,11 @@ func TestLocalStatusOfAnUnmanagedConfig(t *testing.T) {
 		"peerkeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\t(none)\t203.0.113.5:51820\t10.8.0.0/24,10.8.0.1/32\t0\t10\t20\t25\n")
 	f.WriteFile("wg0.conf", "[Interface]\nAddress = 10.8.0.2/24\n\n[Peer]\n# laptop\nPublicKey = peerkeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n")
 	nd, _ := l.session(labNet).Node("pve1")
-	ifaces, err := LocalStatus(ctx, nd, false)
+	lr, err := LocalStatus(ctx, nd, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ifaces := lr.Ifaces
 	if len(ifaces) != 2 || ifaces[1].Name != "wg0" {
 		t.Fatalf("interfaces = %+v", ifaces)
 	}

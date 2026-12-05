@@ -35,13 +35,15 @@ func (a *app) newStatusCmd() *cobra.Command {
 		Short: "Show whether each tunnel is up and passing traffic",
 		Long: `Ask every member for its live WireGuard state and show each pair's link.
 A link is ok after a handshake in the last 3 minutes or a ping reply through
-the tunnel. wglink pings each peer's tunnel address unless --no-ping is set.
+the tunnel. wglink pings each link from one end unless --no-ping is set; a
+node without ping tests nothing, and status says so. Each member's line
+also says when a change an apply made there waits for its confirmation.
 
 With --local, or when no wglink.yaml is found, status shows this machine's
 WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
 		Example: `  wglink status
   wglink status --net lab --json
-  wglink status --exit-code     # for scripts: 2 unless every link is ok
+  wglink status --exit-code     # for scripts: 2 unless all is ok
   sudo wglink status --local    # on a node, without wglink.yaml`,
 		GroupID: "run",
 		Args:    cobra.NoArgs,
@@ -81,7 +83,7 @@ WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), statusTimeout)
 			defer cancel()
-			ifaces, err := engine.LocalStatus(ctx, localNode, !f.noPing)
+			lr, err := engine.LocalStatus(ctx, localNode, !f.noPing)
 			if err != nil {
 				if os.Geteuid() != 0 && strings.Contains(err.Error(), "sudo") {
 					return fmt.Errorf("%w\nhint: reading WireGuard state needs root; try: sudo wglink status --local", err)
@@ -89,13 +91,13 @@ WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
 				return err
 			}
 			if f.json {
-				if err := writeJSON(out, localJSON(ifaces)); err != nil {
+				if err := writeJSON(out, localJSON(lr)); err != nil {
 					return err
 				}
 			} else {
-				engine.WriteLocalStatus(out, ifaces, style(out))
+				engine.WriteLocalStatus(out, lr, style(out))
 			}
-			if f.mustOK && !engine.LocalOK(ifaces) {
+			if f.mustOK && !engine.LocalOK(lr) {
 				return &exitCode{2}
 			}
 			return nil
@@ -105,7 +107,7 @@ WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
 	fl.StringSliceVar(&f.nets, "net", nil, "only these networks (repeatable)")
 	fl.BoolVar(&f.noPing, "no-ping", false, "judge links by handshakes alone")
 	fl.BoolVar(&f.json, "json", false, "print JSON")
-	fl.BoolVar(&f.mustOK, "exit-code", false, "exit with status 2 unless every link is ok")
+	fl.BoolVar(&f.mustOK, "exit-code", false, "exit with status 2 unless every link is ok, every node was reached and every member is up")
 	fl.BoolVar(&f.local, "local", false, "show this machine's interfaces instead of wglink.yaml's networks")
 	cmd.MarkFlagsMutuallyExclusive("net", "local")
 	return cmd
@@ -145,6 +147,9 @@ type memberOut struct {
 	Address6 string `json:"address6,omitempty"`
 	State    string `json:"state"`
 	Drift    bool   `json:"drift"`
+	// "armed" or "stale" while a change waits for its confirmation.
+	Pending string `json:"pending,omitempty"`
+	Note    string `json:"note,omitempty"`
 }
 
 type healthOut struct {
@@ -166,6 +171,9 @@ type linkOut struct {
 
 type localOut struct {
 	Interfaces []ifaceOut `json:"interfaces"`
+	// wg couldn't list the interfaces; only those wglink wrote configs for
+	// are in the list.
+	ListFailed bool `json:"list_failed,omitempty"`
 }
 
 type ifaceOut struct {
@@ -175,6 +183,8 @@ type ifaceOut struct {
 	Addresses []string  `json:"addresses,omitempty"`
 	Port      uint16    `json:"port,omitempty"`
 	Peers     []peerOut `json:"peers"`
+	Pending   string    `json:"pending,omitempty"`
+	Note      string    `json:"note,omitempty"`
 }
 
 type peerOut struct {
@@ -196,7 +206,7 @@ func reportJSON(r *engine.Report) statusOut {
 			no.Subnet = n.Subnet.String()
 		}
 		for _, m := range n.Members {
-			mo := memberOut{Node: m.Node, State: string(m.State), Drift: m.Drift}
+			mo := memberOut{Node: m.Node, State: string(m.State), Drift: m.Drift, Pending: pendingJSON(m.Pending), Note: m.Note}
 			if m.Addr.IsValid() {
 				mo.Address = m.Addr.String()
 				if m.Addr6.IsValid() {
@@ -219,10 +229,10 @@ func reportJSON(r *engine.Report) statusOut {
 	return out
 }
 
-func localJSON(ifaces []*engine.IfaceReport) localOut {
-	out := localOut{Interfaces: []ifaceOut{}}
-	for _, r := range ifaces {
-		o := ifaceOut{Name: r.Name, Network: r.Network, Up: r.Up, Port: r.Port, Peers: []peerOut{}}
+func localJSON(lr *engine.LocalReport) localOut {
+	out := localOut{Interfaces: []ifaceOut{}, ListFailed: lr.ListFailed}
+	for _, r := range lr.Ifaces {
+		o := ifaceOut{Name: r.Name, Network: r.Network, Up: r.Up, Port: r.Port, Peers: []peerOut{}, Pending: pendingJSON(r.Pending), Note: r.Note}
 		for _, a := range r.Addresses {
 			o.Addresses = append(o.Addresses, a.String())
 		}
@@ -236,6 +246,16 @@ func localJSON(ifaces []*engine.IfaceReport) localOut {
 		out.Interfaces = append(out.Interfaces, o)
 	}
 	return out
+}
+
+func pendingJSON(p node.Pending) string {
+	switch p {
+	case node.PendingArmed:
+		return "armed"
+	case node.PendingStale:
+		return "stale"
+	}
+	return ""
 }
 
 func healthJSON(h engine.Health) healthOut {

@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Status · wglink docs</title>
-<meta name="description" content="wglink status asks every member for its live WireGuard state and pings each peer through the tunnel. Each pair gets one of these states.">
+<meta name="description" content="wglink status asks every member for its live WireGuard state and pings each link through the tunnel. Each pair gets one of these states.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -68,7 +68,7 @@
 <main class="article">
 <h1>Status</h1>
 <p><code>wglink status</code> asks every member for its live WireGuard state and pings each
-peer through the tunnel. Each pair gets one of these states:</p>
+link through the tunnel. Each pair gets one of these states:</p>
 <table>
 <thead>
 <tr>
@@ -83,7 +83,7 @@ peer through the tunnel. Each pair gets one of these states:</p>
 </tr>
 <tr>
 <td><code>idle</code></td>
-<td>No recent handshake, and <code>--no-ping</code> was given, so it wasn't tested.</td>
+<td>No recent handshake, and nothing tested the link: <code>--no-ping</code> was given, or neither end has <code>ping</code> (the note says &quot;not tested: no ping on ...&quot;).</td>
 </tr>
 <tr>
 <td><code>down</code></td>
@@ -91,27 +91,45 @@ peer through the tunnel. Each pair gets one of these states:</p>
 </tr>
 <tr>
 <td><code>missing</code></td>
-<td>An end isn't applied yet, or its interface is down.</td>
+<td>An end isn't applied yet, or its interface is down or isn't WireGuard.</td>
 </tr>
 <tr>
 <td><code>unknown</code></td>
-<td>Neither end could be reached.</td>
+<td>Neither end could be reached, or <code>wg</code> could show neither.</td>
 </tr>
 </tbody>
 </table>
 <p>One reachable end is enough to judge a link. Handshake ages are measured with
 the clock of the node that saw them, so clock differences between machines
-don't skew the result.</p>
+don't skew the result. Each node pings before it reads its handshakes, so a
+handshake that a ping brings about counts, also where the peer drops ICMP.
+A link is pinged from one end, and from the other only if the first can't be
+reached or has no <code>ping</code>: pings from both ends at once start two handshakes
+that cross, and WireGuard drops both.</p>
+<p>Each member's line says <code>up</code>, <code>down</code>, <code>unreachable</code>, <code>not applied yet</code> or
+<code>manual</code>, and what else is known: a link under the network's interface
+name that isn't WireGuard (<code>down</code>, and its links <code>missing</code>), an interface
+that <code>wg</code> can't show (its links are judged from the other end), a hand
+edit since the last apply, and a change an apply couldn't confirm, which
+the node's timer undoes unless an apply settles it first (step 5 of
+<a href="how-it-works.html">How it works</a>).</p>
 <p>For scripts and monitoring:</p>
-<pre><code class="language-sh">wglink status --exit-code     # exits 2 unless every link is ok
+<pre><code class="language-sh">wglink status --exit-code     # exits 2 unless every link is ok, every node
+                              # was reached and every member is up
 wglink status --json          # stable JSON: states, handshake ages, round trips, bytes
 wglink status --net lab       # only some networks
 </code></pre>
+<p>In the JSON, a member's <code>pending</code> is <code>armed</code> or <code>stale</code> while a change waits
+for its confirmation, and its <code>note</code> says what else is known.</p>
 <p>On a node, <code>sudo wglink status --local</code> shows that machine's WireGuard
 interfaces without needing the inventory. Peers are named from the comments
 wglink writes in its configs; an interface whose config wglink didn't write
-is shown as <code>wg</code> reports it, without addresses or peer names. It also runs
-when no <code>wglink.yaml</code> is found.</p>
+is shown as <code>wg</code> reports it, without addresses or peer names. An interface
+whose name wglink doesn't read (one with characters other than letters,
+digits and <code>_=+.-</code>, or a leading <code>-</code>) is listed as not read. Where <code>wg</code>
+can't list the interfaces, as under Ubuntu 26.04's AppArmor profile with a
+<code>/run/wireguard</code>, only those wglink wrote configs for are shown, and status
+says so. It also runs when no <code>wglink.yaml</code> is found.</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="commands.html"><span>Previous</span>Commands</a>

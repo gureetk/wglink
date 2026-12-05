@@ -106,8 +106,9 @@ too. Every node needs:
   `wireguard-go`. Where wglink runs `wg-quick` itself (a node without
   systemd), it runs it without `LOG_LEVEL`, so a `wireguard-go` started
   there writes no log.
-- Optionally `ping` (for `status`) and systemd (so tunnels come back after a
-  reboot).
+- Optionally `ping` (for `status`; without it, a node's links are judged by
+  handshakes alone, and `status` says they weren't tested) and systemd (so
+  tunnels come back after a reboot).
 - For a network with preshared keys, `sha256sum` (from coreutils or
   busybox) on each member wglink runs scripts on.
 
@@ -751,33 +752,53 @@ any tool, so take that interface down and delete its files by hand, then run
 ## Status
 
 `wglink status` asks every member for its live WireGuard state and pings each
-peer through the tunnel. Each pair gets one of these states:
+link through the tunnel. Each pair gets one of these states:
 
 | State | Meaning |
 | --- | --- |
 | `ok` | A handshake in the last 3 minutes, or a ping reply through the tunnel. |
-| `idle` | No recent handshake, and `--no-ping` was given, so it wasn't tested. |
+| `idle` | No recent handshake, and nothing tested the link: `--no-ping` was given, or neither end has `ping` (the note says "not tested: no ping on ..."). |
 | `down` | Both ends are up, but nothing gets through. |
-| `missing` | An end isn't applied yet, or its interface is down. |
-| `unknown` | Neither end could be reached. |
+| `missing` | An end isn't applied yet, or its interface is down or isn't WireGuard. |
+| `unknown` | Neither end could be reached, or `wg` could show neither. |
 
 One reachable end is enough to judge a link. Handshake ages are measured with
 the clock of the node that saw them, so clock differences between machines
-don't skew the result.
+don't skew the result. Each node pings before it reads its handshakes, so a
+handshake that a ping brings about counts, also where the peer drops ICMP.
+A link is pinged from one end, and from the other only if the first can't be
+reached or has no `ping`: pings from both ends at once start two handshakes
+that cross, and WireGuard drops both.
+
+Each member's line says `up`, `down`, `unreachable`, `not applied yet` or
+`manual`, and what else is known: a link under the network's interface
+name that isn't WireGuard (`down`, and its links `missing`), an interface
+that `wg` can't show (its links are judged from the other end), a hand
+edit since the last apply, and a change an apply couldn't confirm, which
+the node's timer undoes unless an apply settles it first (step 5 of
+[How it works](#how-it-works)).
 
 For scripts and monitoring:
 
 ```sh
-wglink status --exit-code     # exits 2 unless every link is ok
+wglink status --exit-code     # exits 2 unless every link is ok, every node
+                              # was reached and every member is up
 wglink status --json          # stable JSON: states, handshake ages, round trips, bytes
 wglink status --net lab       # only some networks
 ```
 
+In the JSON, a member's `pending` is `armed` or `stale` while a change waits
+for its confirmation, and its `note` says what else is known.
+
 On a node, `sudo wglink status --local` shows that machine's WireGuard
 interfaces without needing the inventory. Peers are named from the comments
 wglink writes in its configs; an interface whose config wglink didn't write
-is shown as `wg` reports it, without addresses or peer names. It also runs
-when no `wglink.yaml` is found.
+is shown as `wg` reports it, without addresses or peer names. An interface
+whose name wglink doesn't read (one with characters other than letters,
+digits and `_=+.-`, or a leading `-`) is listed as not read. Where `wg`
+can't list the interfaces, as under Ubuntu 26.04's AppArmor profile with a
+`/run/wireguard`, only those wglink wrote configs for are shown, and status
+says so. It also runs when no `wglink.yaml` is found.
 
 ## Dashboard
 
@@ -886,7 +907,7 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    confirm one. Until
    a change is confirmed, the node keeps what going back takes, including
    the preshared key files the new config stopped using. While a change
-   waits, `plan` says so, and plans to write that member again even if its
+   waits, `plan` and `status` say so, and `plan` writes that member again even if its
    config already matches: an `apply` inside the minute sets the timer
    anew and confirms, which settles the change. If the timer runs out
    before that `apply` gets to write, the node is back on the old config

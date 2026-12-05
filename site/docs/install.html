@@ -98,8 +98,9 @@ too. Every node needs:</p>
 <code>wireguard-go</code>. Where wglink runs <code>wg-quick</code> itself (a node without
 systemd), it runs it without <code>LOG_LEVEL</code>, so a <code>wireguard-go</code> started
 there writes no log.</li>
-<li>Optionally <code>ping</code> (for <code>status</code>) and systemd (so tunnels come back after a
-reboot).</li>
+<li>Optionally <code>ping</code> (for <code>status</code>; without it, a node's links are judged by
+handshakes alone, and <code>status</code> says they weren't tested) and systemd (so
+tunnels come back after a reboot).</li>
 <li>For a network with preshared keys, <code>sha256sum</code> (from coreutils or
 busybox) on each member wglink runs scripts on.</li>
 </ul>

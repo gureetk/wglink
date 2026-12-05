@@ -258,6 +258,22 @@ fired() {
 		grep -Eqx 'ActiveState=(active|activating|deactivating|reloading)|Job=.+'
 }
 
+# pending_state NAME prints how a change that write.sh made to interface
+# NAME, and that was neither confirmed nor undone since, stands: "armed"
+# while its timer runs or the timer's script is at work, "stale" if
+# neither is, as after a reboot, so that nothing will undo it. It prints
+# nothing if no change waits, and for a name wglink writes no configs for.
+pending_state() {
+	case $1 in *[!a-zA-Z0-9_-]*) return 0 ;; esac
+	if [ -e "$WG_DIR/.$1.pending" ] || [ -e "$WG_DIR/.$1.rearming" ] || [ -e "$WG_DIR/.$1.reverting" ]; then
+		if use_systemd && { systemctl is-active --quiet "wglink-revert-$1.timer" 2>/dev/null || fired "wglink-revert-$1.service"; }; then
+			out armed
+		else
+			out stale
+		fi
+	fi
+}
+
 # check_key FILE WHAT refuses a key file wg can't read, naming the file
 # but not what is in it. wg quotes a key it can't read when it reads a
 # config ("Key is not the correct length or format: `KEY'"), so a damaged

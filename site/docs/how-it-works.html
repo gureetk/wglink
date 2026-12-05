@@ -149,7 +149,7 @@ before such a change, and <code>apply</code> says what the timer does when it ca
 confirm one. Until
 a change is confirmed, the node keeps what going back takes, including
 the preshared key files the new config stopped using. While a change
-waits, <code>plan</code> says so, and plans to write that member again even if its
+waits, <code>plan</code> and <code>status</code> say so, and <code>plan</code> writes that member again even if its
 config already matches: an <code>apply</code> inside the minute sets the timer
 anew and confirms, which settles the change. If the timer runs out
 before that <code>apply</code> gets to write, the node is back on the old config
