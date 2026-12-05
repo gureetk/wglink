@@ -18,11 +18,16 @@ type (
 		inv    *config.Inventory
 		err    error
 	}
+	// addedMsg and connectedMsg are what saving a form came to. They carry
+	// the form that was saved: by the time they arrive the user may have
+	// closed it, and opened another or gone on to something else.
 	addedMsg struct {
+		form *form
 		name string
 		err  error
 	}
 	connectedMsg struct {
+		form *form
 		name string
 		err  error
 	}
@@ -119,7 +124,7 @@ func (m Model) submitNode() (tea.Model, tea.Cmd) {
 		n.Manual, n.PubKey = true, f.text("pubkey")
 	}
 	be := m.be
-	return m, func() tea.Msg { return addedMsg{name, be.AddNode(name, n)} }
+	return m, func() tea.Msg { return addedMsg{f, name, be.AddNode(name, n)} }
 }
 
 // connectForm asks which nodes to join, in a new network or one there is.
@@ -179,7 +184,7 @@ func (m Model) submitConnect() (tea.Model, tea.Cmd) {
 	be := m.be
 	return m, func() tea.Msg {
 		name, err := be.Connect(c)
-		return connectedMsg{name, err}
+		return connectedMsg{f, name, err}
 	}
 }
 

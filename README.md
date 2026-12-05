@@ -829,7 +829,19 @@ says so. It also runs when no `wglink.yaml` is found.
 `wglink ui` opens a dashboard in the terminal with every network and the
 health of its links, checked again every 10 seconds (`--every` changes
 that). Pick a network with the arrow keys, press `p` to see its plan, and
-`a` to apply it after a confirmation, the same as `wglink apply`.
+`a` to apply it after a confirmation, the same as `wglink apply`. A check
+of the nodes gives each node 30 seconds to answer, as `wglink status` does,
+so a node that is down doesn't hold the dashboard up for longer.
+
+`ctrl+c` while an apply runs stops it, as it does `wglink apply`: the step
+that is running is cut off, what was done is recorded, and a node puts back
+a change it couldn't confirm. The dashboard shows what the apply did and
+says it was stopped; plan again to see what is left, and apply goes on from
+there. A second `ctrl+c` leaves the dashboard at once. Other keys do
+nothing while an apply runs. If a form's save is still on its way when you
+close the form with `esc`, its result no longer changes the screen: a
+failure is dropped with the form, and a change that went through is
+mentioned on the dashboard.
 
 You can build networks there too. `n` adds a node, reached over SSH, as a
 Proxmox container or VM, or as a phone. `c` connects nodes: check the ones

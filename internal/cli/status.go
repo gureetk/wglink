@@ -19,9 +19,6 @@ import (
 	"github.com/gureetk/wglink/internal/sanitize"
 )
 
-// statusTimeout bounds each node's answer; a dead node shouldn't stall status.
-const statusTimeout = 30 * time.Second
-
 // localNode is this machine, for status --local. Tests swap in a fake.
 var localNode = node.Node{Runner: runner.Local{Sudo: true}}
 
@@ -62,7 +59,7 @@ WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
 					if err != nil {
 						return err
 					}
-					s.Timeout = statusTimeout
+					s.Timeout = engine.StatusTimeout
 					r, err := s.Status(cmd.Context(), engine.StatusOptions{Networks: f.nets, NoPing: f.noPing})
 					if err != nil {
 						return err
@@ -81,7 +78,7 @@ WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
 				}
 			}
 
-			ctx, cancel := context.WithTimeout(cmd.Context(), statusTimeout)
+			ctx, cancel := context.WithTimeout(cmd.Context(), engine.StatusTimeout)
 			defer cancel()
 			lr, err := engine.LocalStatus(ctx, localNode, !f.noPing)
 			if err != nil {

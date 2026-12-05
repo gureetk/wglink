@@ -44,20 +44,27 @@ type Planned struct {
 // plan is on screen, and stops if the inventory or the state file changed
 // since the plan was made. AddNode and Connect hold the lock from before
 // they read wglink.yaml until they have written it.
-func Engine(dir string) Backend { return engineBackend(dir) }
+func Engine(dir string) Backend { return engineBackend{dir: dir, statusTimeout: engine.StatusTimeout} }
 
-type engineBackend string
+type engineBackend struct {
+	dir string
+	// statusTimeout bounds each node's answer to a status check, as in
+	// "wglink status"; a dead node would otherwise hold up each check for
+	// the two minutes a plan or an apply may wait.
+	statusTimeout time.Duration
+}
 
-func (dir engineBackend) Status(ctx context.Context) (*engine.Report, error) {
-	s, err := engine.Open(string(dir))
+func (be engineBackend) Status(ctx context.Context) (*engine.Report, error) {
+	s, err := engine.Open(be.dir)
 	if err != nil {
 		return nil, err
 	}
+	s.Timeout = be.statusTimeout
 	return s.Status(ctx, engine.StatusOptions{})
 }
 
-func (dir engineBackend) Plan(ctx context.Context, network string) (*Planned, error) {
-	s, err := engine.Open(string(dir))
+func (be engineBackend) Plan(ctx context.Context, network string) (*Planned, error) {
+	s, err := engine.Open(be.dir)
 	if err != nil {
 		return nil, err
 	}
@@ -68,19 +75,19 @@ func (dir engineBackend) Plan(ctx context.Context, network string) (*Planned, er
 	return &Planned{Plan: p, Apply: func(ctx context.Context, logf engine.Logf) error { return s.Apply(ctx, p, logf) }}, nil
 }
 
-func (dir engineBackend) Inventory() (*config.Inventory, error) {
-	_, _, inv, err := edit.Load(string(dir))
+func (be engineBackend) Inventory() (*config.Inventory, error) {
+	_, _, inv, err := edit.Load(be.dir)
 	return inv, err
 }
 
-func (dir engineBackend) AddNode(name string, n edit.Node) error {
-	return edit.Change(string(dir), func(doc *config.Doc, inv *config.Inventory) error {
+func (be engineBackend) AddNode(name string, n edit.Node) error {
+	return edit.Change(be.dir, func(doc *config.Doc, inv *config.Inventory) error {
 		return edit.AddNode(doc, inv, name, n)
 	})
 }
 
-func (dir engineBackend) Connect(c edit.Connection) (name string, err error) {
-	err = edit.Change(string(dir), func(doc *config.Doc, inv *config.Inventory) error {
+func (be engineBackend) Connect(c edit.Connection) (name string, err error) {
+	err = edit.Change(be.dir, func(doc *config.Doc, inv *config.Inventory) error {
 		name, err = edit.Connect(doc, inv, c)
 		return err
 	})
@@ -120,10 +127,13 @@ type Model struct {
 	network string // the one being planned or applied
 	plan    *Planned
 	failed  bool
-	form    *form
-	note    string // a line for the dashboard, until the next key
-	vp      viewport.Model
-	spin    spinner.Model
+	// cancel ends the apply that is running; stopping says ctrl+c did.
+	cancel   context.CancelFunc
+	stopping bool
+	form     *form
+	note     string // a line for the dashboard, until the next key
+	vp       viewport.Model
+	spin     spinner.Model
 }
 
 type (
@@ -214,11 +224,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case applyMsg:
 		log := msg.log
-		if msg.err != nil {
+		switch {
+		case msg.err != nil && m.stopping:
+			log = append(log, "", "Apply stopped by ctrl+c: "+msg.err.Error(),
+				"What it did is recorded; plan again to see what is left, and apply picks up from there.")
+		case msg.err != nil:
 			log = append(log, "", "Apply failed: "+msg.err.Error())
-		} else {
+		default:
 			log = append(log, "", "Done.")
 		}
+		m.cancel, m.stopping = nil, false
 		return m.finish(log, msg.err != nil), nil
 	case formMsg:
 		if msg.err != nil {
@@ -233,6 +248,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.form.start()
 	case addedMsg:
+		if msg.form != m.form || m.form == nil {
+			return m.late("Added node "+msg.name+".", msg.err), nil
+		}
 		if msg.err != nil {
 			m.form.err = sanitize.Text(msg.err.Error())
 			return m, nil
@@ -241,6 +259,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.note = "Added node " + msg.name + ". Press c to connect it to others."
 		return m, nil
 	case connectedMsg:
+		if msg.form != m.form || m.form == nil {
+			return m.late("Connected the nodes in "+msg.name+".", msg.err), nil
+		}
 		if msg.err != nil {
 			m.form.err = sanitize.Text(msg.err.Error())
 			return m, nil
@@ -264,6 +285,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// late handles what saving a form came to when that form is no longer the
+// one open: Esc closed it while the save ran, and the user may have gone on
+// to another form, a plan or an apply. An error has no form to show it on,
+// and the user gave up on the form, so it is dropped. A change that did go
+// through is said on the dashboard, if that is where the user is, and never
+// moves them off the screen they are on.
+func (m Model) late(saved string, err error) Model {
+	if err == nil && m.screen == dashboard {
+		m.note = saved
+	}
+	return m
+}
+
 // finish shows lines of output until a key is pressed. They hold errors
 // and names from nodes, so they are shown through sanitize.Text.
 func (m Model) finish(lines []string, failed bool) Model {
@@ -277,7 +311,21 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
 	switch m.screen {
 	case applying:
-		return m, nil // let it finish; the nodes undo changes they can't confirm
+		// Ctrl-C stops the apply as it does "wglink apply": its context ends,
+		// and what the nodes were doing is cut off. That is safe by the
+		// design of apply: what is done is recorded, a node undoes a change
+		// it can't confirm, and running apply again goes on from there.
+		// The dashboard waits for apply to return, which it does within
+		// seconds; a second ctrl+c leaves at once, as SIGTERM would.
+		if k != "ctrl+c" {
+			return m, nil
+		}
+		if m.stopping || m.cancel == nil {
+			return m, tea.Quit
+		}
+		m.stopping = true
+		m.cancel()
+		return m, nil
 	case planning:
 		if k == "ctrl+c" {
 			return m, tea.Quit
@@ -330,8 +378,11 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		switch k {
 		case "y":
 			m.screen = applying
-			p, ctx := m.plan, m.ctx
+			ctx, cancel := context.WithCancel(m.ctx)
+			m.cancel, m.stopping = cancel, false
+			p := m.plan
 			return m, func() tea.Msg {
+				defer cancel()
 				var log []string
 				err := p.Apply(ctx, func(format string, args ...any) { log = append(log, fmt.Sprintf(format, args...)) })
 				return applyMsg{log, err}
@@ -404,7 +455,11 @@ func (m Model) View() tea.View {
 	case confirming:
 		body, help = m.vp.View(), bold.Render("Apply these changes to "+sanitize.Line(m.network)+"? y/n")
 	case applying:
-		body, help = m.spin.View()+" Applying "+sanitize.Line(m.network)+"…", "Changes run to the end; nodes undo any they can't confirm."
+		if m.stopping {
+			body, help = m.spin.View()+" Stopping "+sanitize.Line(m.network)+"…", "Waiting for the step that is running to end. ctrl+c again quits at once."
+			break
+		}
+		body, help = m.spin.View()+" Applying "+sanitize.Line(m.network)+"…", "ctrl+c stops it; nodes undo any change they can't confirm."
 	case done:
 		body, help = m.vp.View(), "any key: back to the dashboard"
 	case addingNode, connecting:
