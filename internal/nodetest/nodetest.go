@@ -81,6 +81,13 @@ pubkey)
 	printf '%s\n' "$in" | head -n 1 | tr -d ' \t\r' | sed 's/^priv/pub0/' ;;
 syncconf) stub-wg-read "$3" >&2 || exit 1; cp "$3" "$STUB/synced.$2" ;;
 show)
+	# With $STUB/cant-list, wg can't list interfaces, as where AppArmor
+	# denies it its userspace socket directory (Ubuntu 26.04 with a
+	# /run/wireguard); it can still show one it is asked for by name.
+	if [ -e "$STUB/cant-list" ] && { [ "$2" = all ] || [ "$2" = interfaces ]; }; then
+		echo "Unable to list interfaces: Permission denied" >&2
+		exit 1
+	fi
 	if [ "$2" = all ] && [ "$3" = listen-port ]; then cat "$STUB/listen" 2>/dev/null; exit 0; fi
 	if [ "$2" = interfaces ]; then
 		# Links that SetLink made some other kind aren't WireGuard's.
@@ -127,6 +134,11 @@ esac
 [ -n "$STUB_QUIET" ] || echo "wg-quick $*" >> "$STUB/log"
 case $1 in
 up)
+	# A link of that name, of any kind, is in the way.
+	if [ -e "$STUB/up/$2" ]; then
+		echo "wg-quick: ` + "\\`" + `$2' already exists" >&2
+		exit 1
+	fi
 	# wg setconf reads the config before the hooks run.
 	stub-wg-read "$STUB_WGDIR/$2.conf" >&2 || exit 1
 	sed -n 's/^P[a-z]*Up = /[#] /p' "$STUB_WGDIR/$2.conf" >&2
@@ -196,7 +208,9 @@ restart|start)
 		echo "$id journal: handshake failed" >> "$STUB/journal"
 		exit 1
 	fi ;;
-disable) rm -f "$STUB/active/$unit"; STUB_QUIET=1 wg-quick down "$iface" ;;
+disable)
+	# Only --now stops the unit, which runs wg-quick down.
+	case " $* " in *" --now "*) rm -f "$STUB/active/$unit"; STUB_QUIET=1 wg-quick down "$iface" ;; esac ;;
 stop) shift; for u; do rm -f "$STUB/timers/$u"; done ;;
 esac
 `,
@@ -553,6 +567,18 @@ func (f *Fake) Hide(tools ...string) {
 		}
 	}
 	f.SetEnv("PATH", f.bin+":"+dir)
+}
+
+// Uninstall takes tools away from the fake altogether, their stubs too, as
+// on a node where wg-quick or wg was never installed. Call it before Exec.
+func (f *Fake) Uninstall(tools ...string) {
+	f.t.Helper()
+	for _, tool := range tools {
+		if err := os.Remove(filepath.Join(f.bin, tool)); err != nil && !os.IsNotExist(err) {
+			f.t.Fatal(err)
+		}
+	}
+	f.Hide(tools...)
 }
 
 // Exec writes a wrapper that runs wglink's scripts as if on this fake and

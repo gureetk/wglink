@@ -76,7 +76,7 @@ func TestScriptsNeedTheirLastLine(t *testing.T) {
 			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false)}); err != nil {
 				t.Fatal(err)
 			}
-		}, func(n Node) error { return n.Remove(ctx, "wg-lab") }},
+		}, func(n Node) error { _, err := n.Remove(ctx, "wg-lab"); return err }},
 		{"Probe", "@end", 1, nil, func(n Node) error { _, err := n.Probe(ctx, []string{"wg-lab"}); return err }},
 		{"Status", "@end", 1, nil, func(n Node) error { _, err := n.Status(ctx, []string{"wg-lab"}, nil); return err }},
 		{"Discover, first run", "@end", 1, pve, func(n Node) error { _, _, err := n.Discover(ctx); return err }},

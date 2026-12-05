@@ -66,7 +66,32 @@ use_systemd() {
 # Interface names reach wg, wg-quick and ip where none of them reads
 # options (after "show", "up", "dev" and so on), and none of them takes
 # "--" there. Other tools get "--" before operands.
+
+# is_up NAME: a link named NAME exists, of any kind and in any state.
 is_up() { ip link show dev "$1" >/dev/null 2>&1; }
+
+# link_kind NAME says what wg makes of the link NAME: "wireguard" if wg
+# lists it among its interfaces, "other" if wg lists them without it, and
+# "unknown" if wg is missing or can't list them. wg's list is what tells:
+# it holds kernel interfaces and userspace ones, such as wireguard-go's,
+# which ip calls "tun" like any other tun device, and wg-quick goes by it
+# too. The name is matched as text, as wg-quick matches it.
+link_kind() {
+	if ! have wg || ! wgs=$(wg show interfaces 2>/dev/null); then
+		out unknown
+		return 0
+	fi
+	case " $(printf '%s\n' "$wgs" | tr '\n\t' '  ') " in
+	*" $1 "*) out wireguard ;;
+	*) out other ;;
+	esac
+}
+
+# is_wg NAME: NAME is a WireGuard interface, for certain. wglink takes
+# down, deletes or loads a config into a link only if this holds, whatever
+# the files in WG_DIR say: a name in wglink.yaml can be that of the
+# machine's own network link, such as eth0.
+is_wg() { [ "$(link_kind "$1")" = wireguard ]; }
 
 # reserved NAME: wg show reads "all" and "interfaces" as keywords, not as
 # interface names, and Linux keeps "all" and "default" for its sysctls,

@@ -137,6 +137,12 @@ Notable changes to wglink. The format follows
 
 ### Changed
 
+- An interface of wglink's whose config was deleted from `/etc/wireguard`
+  while it kept running now needs `--adopt` to be written again, since
+  nothing on the node says any more that it is wglink's; one that is down is
+  made again as before.
+- `--adopt` also replaces a running WireGuard interface that has no config
+  from wglink, not only a config wglink didn't write.
 - A member address in `wglink.state.json` outside its network's recorded
   subnet, or at the subnet's network or broadcast address, is dropped when
   wglink reads the file, and `plan` warns about it, naming the network and
@@ -172,6 +178,43 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- wglink no longer takes over or deletes what it didn't set up on a node.
+  The marker protected config files only:
+  - A WireGuard interface that ran without a config in `/etc/wireguard`, as
+    one set up by systemd-networkd, NetworkManager or `wg-quick up` with a
+    config elsewhere does, was planned as a new interface, with no warning,
+    and `apply` took it down and started wglink's own in its place, without
+    `--adopt`. It is now a plan problem that names the node and the
+    interface; `--adopt` replaces it, and the plan then says so.
+  - An `iface` that was the name of a link that isn't WireGuard, such as
+    `eth0`, `tun0` or a bridge, was planned as a new interface too. `apply`
+    installed its config and enabled `wg-quick@IFACE` before `wg-quick`
+    refused the link, and on a node without the timer that undoes a change
+    the config stayed. Once the name was corrected, removing the "renamed"
+    interface ran `ip link del` on the link: for `eth0`, the node's way to
+    the network. Such a name is now a plan problem that `--adopt` doesn't
+    lift. Where a node still has such a config from an older wglink,
+    removing it deletes wglink's files and leaves the link, and `plan` and
+    `apply` say so.
+  - The node's scripts check again before they change anything: a write
+    refuses a link that isn't a WireGuard interface, and a WireGuard
+    interface that has no config there unless told to adopt it, before it
+    installs a file or enables a unit; removing refuses a name that has no
+    config wglink wrote, and takes down and deletes only a link that `wg`
+    lists as a WireGuard interface. Before, removing with no config there
+    stopped the unit, deleted the link and deleted `IFACE.key`.
+
+  "Is it WireGuard" goes by the interfaces `wg show interfaces` lists, which
+  covers kernel and userspace (wireguard-go) interfaces alike. Where `wg`
+  can't list them, a running interface is a plan problem and wglink changes
+  nothing for it.
+- When picking subnets and ports, wglink left out everything on a link named
+  like any network's interface, on every node. It now leaves a name out only
+  on the members of that network, so another link of that name on a node
+  outside the network counts as in use, like any other.
+- A probe that says anything but "managed" or "unmanaged" of a config
+  fails. Before, any other answer read as "no config", for which wglink
+  plans a new interface.
 - An `apply` that renames an interface and stops after removing the old
   one, for example because a node can't be reached or the new interface
   fails to start, no longer gives members new addresses on the next run.

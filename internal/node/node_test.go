@@ -190,7 +190,7 @@ func testHub(t *testing.T, shell []string) {
 	if e.DropIn("wg-lab") == "" {
 		t.Error("confirming removed the drop-in")
 	}
-	if err := e.n.Remove(ctx, "wg-lab"); err != nil {
+	if _, err := e.n.Remove(ctx, "wg-lab"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) || !strings.HasSuffix(e.Log(), "systemctl daemon-reload\n") {
@@ -364,7 +364,12 @@ func testWriteModes(t *testing.T, shell []string) {
 	e := setup(t, shell, "systemd")
 	e.n.EnsureKey(ctx, "wg-lab")
 
-	e.SetUp("wg-lab", true)
+	// The interface runs from a config of wglink's; one running without
+	// would be someone else's, which only --adopt replaces (CF-02).
+	if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false), Mode: wgconf.Restart}); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(e.Stub, "log"))
 	if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false), Mode: wgconf.Live}); err != nil {
 		t.Fatal(err)
 	}
@@ -387,11 +392,12 @@ func testWriteModes(t *testing.T, shell []string) {
 	// Without systemd, wg-quick does the work.
 	e = setup(t, shell, "none")
 	e.n.EnsureKey(ctx, "wg-lab")
-	e.SetUp("wg-lab", false)
-	if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false), Mode: wgconf.Restart}); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false), Mode: wgconf.Restart}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if log := e.Log(); !strings.Contains(log, "wg-quick down wg-lab\nwg-quick up wg-lab") || strings.Contains(log, "systemctl") {
+	if log := e.Log(); !strings.HasSuffix(log, "wg-quick down wg-lab\nwg-quick up wg-lab\n") || strings.Contains(log, "systemctl") {
 		t.Errorf("want wg-quick down then up:\n%s", log)
 	}
 
@@ -467,8 +473,8 @@ func testRemove(t *testing.T, shell []string) {
 	}
 	os.WriteFile(filepath.Join(e.Dir, "wg-lab.psk.nas"), []byte("x"), 0o600)
 	os.WriteFile(filepath.Join(e.Dir, "other.conf"), []byte("[Interface]\n"), 0o600)
-	if err := e.n.Remove(ctx, "wg-lab"); err != nil {
-		t.Fatal(err)
+	if kept, err := e.n.Remove(ctx, "wg-lab"); err != nil || kept {
+		t.Fatalf("Remove = %v, %v", kept, err)
 	}
 	entries, _ := os.ReadDir(e.Dir)
 	if len(entries) != 1 || entries[0].Name() != "other.conf" {
@@ -477,11 +483,11 @@ func testRemove(t *testing.T, shell []string) {
 	if !strings.Contains(e.Log(), "systemctl disable --now --quiet wg-quick@wg-lab.service\n") {
 		t.Errorf("unit not disabled:\n%s", e.Log())
 	}
-	if err := e.n.Remove(ctx, "other"); err == nil || !strings.Contains(err.Error(), "not written by wglink") {
-		t.Errorf("removed a hand-written config: %v", err)
+	if e.Up("wg-lab") {
+		t.Errorf("wg-lab still up:\n%s", e.Log())
 	}
-	if err := e.n.Remove(ctx, "wg-gone"); err != nil {
-		t.Errorf("removing a missing interface should be a no-op: %v", err)
+	if _, err := e.n.Remove(ctx, "other"); err == nil || !strings.Contains(err.Error(), "not written by wglink") {
+		t.Errorf("removed a hand-written config: %v", err)
 	}
 }
 

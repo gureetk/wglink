@@ -19,6 +19,7 @@ main() {
 	trap 'rm -f -- "$conf.new" "$strip" "$strip.raw"' EXIT
 	have wg-quick || die "wg-quick is not installed; install wireguard-tools"
 	have wg || die "wg is not installed; install wireguard-tools"
+	check_link
 	[ -s "$key" ] || die "no private key at $key"
 	check_key "$key" "private key"
 	if [ -f "$conf" ] && ! is_managed "$conf" && [ "$WG_ADOPT" != 1 ]; then
@@ -39,6 +40,24 @@ main() {
 	done
 	out "@section config"
 	public "$conf" | raw
+}
+
+# check_link refuses, before anything on this node changes, a link named
+# WG_IFACE that isn't wglink's to load a config into, restart or replace: a
+# link that isn't a WireGuard interface, which --adopt doesn't change, and a
+# WireGuard interface that runs without a config here, as one that
+# something else set up does, unless WG_ADOPT says to take it over. With a
+# config here, main goes by wglink's marker in it.
+check_link() {
+	is_up "$WG_IFACE" || return 0
+	case $(link_kind "$WG_IFACE") in
+	wireguard) ;;
+	other) die "$WG_IFACE is a network link on this node that isn't a WireGuard interface, so wglink leaves it alone; give the network another interface name" ;;
+	*) die "couldn't tell whether $WG_IFACE on this node is a WireGuard interface (\"wg show interfaces\" failed), so wglink leaves it alone" ;;
+	esac
+	if [ ! -f "$conf" ] && [ "$WG_ADOPT" != 1 ]; then
+		die "$WG_IFACE is running on this node without a config at $conf, so it may not be wglink's, and wglink leaves it alone; use --adopt to replace it"
+	fi
 }
 
 # fill prints WG_CONFIG with the private key after [Interface] and each

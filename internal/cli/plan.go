@@ -68,7 +68,7 @@ Nothing is changed. Problems listed under "problems" stop apply until fixed.`,
 		},
 	}
 	sc.add(cmd)
-	cmd.Flags().BoolVar(&adopt, "adopt", false, "replace configs wglink didn't write")
+	cmd.Flags().BoolVar(&adopt, "adopt", false, "replace configs wglink didn't write, and running interfaces it didn't set up")
 	cmd.Flags().BoolVar(&exitOnChange, "exit-code", false, "exit with status 2 when there are changes")
 	return cmd
 }
@@ -95,7 +95,7 @@ node; --no-revert turns it off.`,
 		},
 	}
 	sc.add(cmd)
-	cmd.Flags().BoolVar(&adopt, "adopt", false, "replace configs wglink didn't write")
+	cmd.Flags().BoolVar(&adopt, "adopt", false, "replace configs wglink didn't write, and running interfaces it didn't set up")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation")
 	cmd.Flags().BoolVar(&noRevert, "no-revert", false, "don't have SSH nodes undo a change that wglink can't confirm")
 	return cmd

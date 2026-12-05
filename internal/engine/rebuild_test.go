@@ -49,8 +49,11 @@ func TestRebuildFromPeers(t *testing.T) {
 	st, _ := state.Load(l.dir)
 	nasIP := st.Networks["lab"].Members["nas"].IP
 
-	// nas lost its config, and the state file is gone too.
+	// nas lost its config and its interface, and the state file is gone
+	// too. (An interface still running without its config would need
+	// --adopt: see TestUpWithoutConfig.)
 	os.Remove(filepath.Join(l.fakes["nas"].Dir, "wg-lab.conf"))
+	l.fakes["nas"].SetDown("wg-lab")
 	os.Remove(filepath.Join(l.dir, state.FileName))
 	got, err := l.session(labNet).Rebuild(ctx, nil)
 	if err != nil {

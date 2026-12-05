@@ -34,7 +34,11 @@ type Facts struct {
 	UDPPorts      []uint16
 	WGPorts       map[string]uint16 // listen port per WireGuard interface
 	Managed       map[string]string // interface -> network, for configs wglink wrote
-	Ifaces        map[string]*Iface // the interfaces asked about
+	// OtherLinks names the configs in Managed whose name is that of a link
+	// that isn't a WireGuard interface: Remove deletes such a config and
+	// leaves the link as it is.
+	OtherLinks map[string]bool
+	Ifaces     map[string]*Iface // the interfaces asked about
 }
 
 // Addr is an address on an interface.
@@ -59,12 +63,27 @@ const (
 	ConfUnmanaged
 )
 
+// LinkKind says what a link is, going by the interfaces wg lists.
+type LinkKind int
+
+const (
+	// LinkUnknown: the node couldn't tell, because it has no wg or wg
+	// couldn't list its interfaces. wglink then treats the link as not
+	// its own.
+	LinkUnknown LinkKind = iota
+	LinkWireGuard
+	LinkOther // some other kind, such as the machine's own eth0
+)
+
 // Iface is what Probe saw for one interface.
 type Iface struct {
 	Conf   ConfState
 	Config []byte // public form: no private key, preshared keys masked
 	PubKey string // from the key file
-	Up     bool
+	// Up: a link with the interface's name exists, of whatever kind; Link
+	// says which. Only a WireGuard link can be wglink's.
+	Up   bool
+	Link LinkKind
 	// The public keys of the private key in the config file and of the
 	// running interface; either can lag behind the key file.
 	ConfPub, LivePub string
@@ -124,7 +143,7 @@ func (n Node) Probe(ctx context.Context, ifaces []string) (*Facts, error) {
 }
 
 func parseProbe(out []byte) (*Facts, error) {
-	f := &Facts{UID: -1, Have: map[string]bool{}, WGPorts: map[string]uint16{}, Managed: map[string]string{}, Ifaces: map[string]*Iface{}}
+	f := &Facts{UID: -1, Have: map[string]bool{}, WGPorts: map[string]uint16{}, Managed: map[string]string{}, OtherLinks: map[string]bool{}, Ifaces: map[string]*Iface{}}
 	var cur *Iface
 	sawEnd := false
 	var err error
@@ -151,12 +170,20 @@ func parseProbe(out []byte) (*Facts, error) {
 		case "managed":
 			iface, network, _ := strings.Cut(d.arg, " ")
 			f.Managed[sanitize.Line(iface)] = sanitize.Line(network)
+		case "otherlink":
+			f.OtherLinks[sanitize.Line(d.arg)] = true
 		case "iface":
 			cur = &Iface{PSKFile: map[string]string{}, PSKConf: map[string]string{}}
 			f.Ifaces[sanitize.Line(d.arg)] = cur
 		case "conf":
+			// Anything else must not read as "no config", for which wglink
+			// plans a new interface.
+			state, ok := map[string]ConfState{"managed": ConfManaged, "unmanaged": ConfUnmanaged}[d.arg]
+			if !ok {
+				return nil, fmt.Errorf("unknown config state %q", sanitize.Line(d.arg))
+			}
 			if cur != nil {
-				cur.Conf = map[string]ConfState{"managed": ConfManaged, "unmanaged": ConfUnmanaged}[d.arg]
+				cur.Conf = state
 			}
 		case "pub":
 			if cur != nil {
@@ -165,6 +192,12 @@ func parseProbe(out []byte) (*Facts, error) {
 		case "up":
 			if cur != nil {
 				cur.Up = true
+			}
+		case "link":
+			// Anything but these two reads as LinkUnknown, which wglink
+			// won't touch.
+			if cur != nil {
+				cur.Link = map[string]LinkKind{"wireguard": LinkWireGuard, "other": LinkOther}[d.arg]
 			}
 		case "confpub":
 			if cur != nil {

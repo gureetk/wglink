@@ -35,7 +35,7 @@ const (
 type Options struct {
 	Networks []string // only these networks; all when empty
 	Nodes    []string // only change these nodes; all when empty
-	Adopt    bool     // replace configs wglink didn't write
+	Adopt    bool     // replace configs wglink didn't write, and running interfaces it didn't set up
 	NoRevert bool     // don't arm the timer that undoes a change cutting off an SSH node
 	Rotate   []string // replace these nodes' keys
 }
@@ -88,6 +88,9 @@ type Removal struct {
 	// Renamed: the node stays a member of the network under the network's
 	// new interface name, so it keeps its recorded address.
 	Renamed bool
+	// KeepsLink: the link of that name on the node isn't a WireGuard
+	// interface, so only wglink's files for it are removed.
+	KeepsLink bool
 }
 
 // Changes counts planned actions.
@@ -361,10 +364,7 @@ func (s *Session) ipamRequest(facts map[string]*node.Facts) ipam.Request {
 	host, _ := os.Hostname()
 	dir, _ := filepath.Abs(s.Dir)
 	req.Seed = host + "\x00" + dir
-	ours := map[string]bool{}
-	for _, n := range s.Inv.Networks {
-		ours[n.IfaceName()] = true
-	}
+	ours := s.ownIfaces()
 	for _, name := range s.Inv.NetworkNames() {
 		n := s.Inv.Networks[name]
 		net := ipam.Net{Name: name, Subnet: n.Subnet.Prefix, IPv6: n.IPv6.On, Subnet6: n.IPv6.Subnet, Port: uint16(n.Port)}
@@ -383,13 +383,33 @@ func (s *Session) ipamRequest(facts map[string]*node.Facts) ipam.Request {
 		req.Networks = append(req.Networks, net)
 	}
 	for name, f := range facts {
-		uses, ports := used(f, ours)
+		uses, ports := used(f, ours[name])
 		req.Used[name], req.Ports[name] = append(req.Used[name], uses...), ports
 	}
 	return req
 }
 
-// used lists a node's addresses, routes and UDP ports, leaving out wglink's own interfaces.
+// ownIfaces lists, for each node, the interface names wglink.yaml gives
+// it: one for each network it is a member of. What has such a name on the
+// node is wglink's, or apply replaces it (--adopt), or the plan has a
+// problem with it. The same name on a node outside the network is just
+// another link there.
+func (s *Session) ownIfaces() map[string]map[string]bool {
+	ours := map[string]map[string]bool{}
+	for _, n := range s.Inv.Networks {
+		for _, m := range n.Members {
+			if ours[m.Name] == nil {
+				ours[m.Name] = map[string]bool{}
+			}
+			ours[m.Name][n.IfaceName()] = true
+		}
+	}
+	return ours
+}
+
+// used lists a node's addresses, routes and UDP ports, leaving out
+// wglink's own interfaces there: the ones named in ours, and the ones whose
+// config wglink wrote.
 func used(f *node.Facts, ours map[string]bool) ([]ipam.Use, []uint16) {
 	skip := func(iface string) bool { return ours[iface] || f.Managed[iface] != "" }
 	var out []ipam.Use
@@ -507,10 +527,33 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 		if iface == nil {
 			iface = &node.Iface{}
 		}
+		rename := fmt.Sprintf("give network %s another interface name with \"wglink net set %s --iface NAME\"", n.Name, n.Name)
+		switch {
+		case !iface.Up:
+		case iface.Link == node.LinkOther:
+			// Such as "iface: eth0". --adopt is for WireGuard interfaces.
+			p.problem("%s: %s is a network link there that isn't a WireGuard interface, so wglink won't use or change it, with or without --adopt; %s",
+				m.Name, np.Iface, rename)
+		case iface.Link != node.LinkWireGuard && f.Have["wg"]:
+			// Without wg, checkNodes says what to install.
+			p.problem("%s: couldn't tell whether %s there is a WireGuard interface, because \"wg show interfaces\" failed, so wglink won't change it; check that command on %s",
+				m.Name, np.Iface, m.Name)
+		}
 		switch iface.Conf {
 		case node.ConfNone:
 			mp.Action = Create
 			mp.Reasons = []string{fmt.Sprintf("new interface, %d %s", len(want.Peers), plural(len(want.Peers), "peer", "peers"))}
+			if iface.Up && iface.Link == node.LinkWireGuard {
+				// It runs, but not from a config in the node's directory, as
+				// one set up by systemd-networkd, NetworkManager or
+				// "wg-quick up" with a config elsewhere does; or wglink's
+				// own, whose config was deleted.
+				if !p.opts.Adopt {
+					p.problem("%s: %s is running there, but there is no %s.conf from wglink, so it may not be wglink's to change; rerun with --adopt to replace it, or %s",
+						m.Name, np.Iface, np.Iface, rename)
+				}
+				mp.Action, mp.Reasons = Restart, []string{"replace a running interface that has no config from wglink"}
+			}
 		case node.ConfUnmanaged:
 			if !p.opts.Adopt {
 				p.problem("%s: %s.conf exists and wasn't written by wglink; rerun with --adopt to replace it", m.Name, np.Iface)
@@ -700,10 +743,7 @@ func (s *Session) desired(ctx context.Context, p *Plan, n *config.Network, membe
 // routes, where wg-quick couldn't add the route, and routing members that
 // won't forward.
 func (s *Session) checkRoutes(p *Plan, n *config.Network) {
-	ours := map[string]bool{}
-	for _, other := range s.Inv.Networks {
-		ours[other.IfaceName()] = true
-	}
+	ours := s.ownIfaces()
 	for _, m := range n.Members {
 		if len(m.Routes) == 0 {
 			continue
@@ -728,7 +768,7 @@ func (s *Session) checkRoutes(p *Plan, n *config.Network) {
 			if other.Name == m.Name || f == nil {
 				continue
 			}
-			uses, _ := used(f, ours)
+			uses, _ := used(f, ours[other.Name])
 			for _, r := range m.Routes {
 				for _, u := range uses {
 					if u.Prefix.Overlaps(r) {
@@ -786,7 +826,11 @@ func (s *Session) planRemovals(p *Plan, scoped []string) {
 					reason, renamed = "interface renamed to "+n.IfaceName(), true
 				}
 			}
-			p.Removals = append(p.Removals, &Removal{Node: nodeName, Network: network, Iface: iface, Reason: reason, Renamed: renamed})
+			keeps := f.OtherLinks[iface]
+			if keeps {
+				reason += fmt.Sprintf("; only wglink's files go: the link %s there isn't a WireGuard interface and stays", iface)
+			}
+			p.Removals = append(p.Removals, &Removal{Node: nodeName, Network: network, Iface: iface, Reason: reason, Renamed: renamed, KeepsLink: keeps})
 		}
 	}
 	sort.SliceStable(p.Removals, func(i, j int) bool {

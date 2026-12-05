@@ -33,7 +33,14 @@ main() {
 	for f in "$WG_DIR"/*.conf; do
 		if [ -f "$f" ] && is_managed "$f"; then
 			name=${f##*/}
-			out "@managed ${name%.conf} $(sed -n '1s/^# Managed by wglink (network \([a-z0-9-]*\)).*/\1/p' -- "$f")"
+			name=${name%.conf}
+			out "@managed $name $(sed -n '1s/^# Managed by wglink (network \([a-z0-9-]*\)).*/\1/p' -- "$f")"
+			# A link of that name that wg doesn't list isn't the config's
+			# interface: removing the config leaves the link as it is.
+			case $name in
+			-* | *[!a-zA-Z0-9_=+.-]*) ;;
+			*) if have ip && is_up "$name" && [ "$(link_kind "$name")" = other ]; then out "@otherlink $name"; fi ;;
+			esac
 		fi
 	done
 	# shellcheck disable=SC2086 # validated names, split on purpose
@@ -70,9 +77,14 @@ probe_iface() {
 			out "@confpub $pub"
 		fi
 	fi
+	# @up says a link of that name exists, and @link whether wg lists it as
+	# one of its interfaces: "ip -d link" can't tell, since it calls
+	# wireguard-go's interfaces "tun".
 	if have ip && is_up "$1"; then
 		out "@up"
-		if have wg && ! reserved "$1" && pub=$(wg show "$1" public-key 2>/dev/null); then out "@livepub $pub"; fi
+		kind=$(link_kind "$1")
+		out "@link $kind"
+		if [ "$kind" = wireguard ] && ! reserved "$1" && pub=$(wg show "$1" public-key 2>/dev/null); then out "@livepub $pub"; fi
 	fi
 	# Preshared keys, by hash: in their files, and as the config has them.
 	if have sha256sum; then
