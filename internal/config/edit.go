@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/netip"
+	"slices"
 
 	"go.yaml.in/yaml/v4"
 
@@ -163,6 +164,13 @@ func (d *Doc) SetNetworkFields(name string, fields ...Field) error {
 	return setFields(n, fields)
 }
 
+// Members are written in one of two shapes: a list of names, while no
+// member has a setting of its own, or a map of name to setting. wglink
+// turns a list into a map when a member first gets a setting, keeping
+// every comment, and never turns a map back into a list (CF-25); nor a
+// member's {ip, routes} back into a single value while anything is left
+// in it.
+
 // SetMember adds node to the network or changes its address spec.
 func (d *Doc) SetMember(network, node string, addr AddrSpec) error {
 	n, err := d.network(network)
@@ -184,8 +192,7 @@ func (d *Doc) SetMember(network, node string, addr AddrSpec) error {
 			members.Content = append(members.Content, scalar(node))
 			return nil
 		}
-		members = seqToMap(members)
-		setKey(n, "members", members)
+		members = listToMap(n, members)
 	}
 	if members.Kind != yaml.MappingNode {
 		return fmt.Errorf("network %s: members must be a list or a map", network)
@@ -199,19 +206,25 @@ func (d *Doc) SetMember(network, node string, addr AddrSpec) error {
 }
 
 // SetMemberRoutes sets the subnets a member routes for the others; none
-// clears them. The member's entry grows into {ip, routes} or shrinks back.
+// clears them. The member's entry grows into {ip, routes}; cleared, it
+// keeps its ip there, or becomes auto if nothing is left.
 func (d *Doc) SetMemberRoutes(network, node string, routes []netip.Prefix) error {
 	n, err := d.network(network)
 	if err != nil {
 		return err
 	}
 	members := lookup(n, "members")
-	if members == nil || members.Kind == yaml.SequenceNode {
+	if members == nil || isNull(members) {
+		return fmt.Errorf("%s isn't in network %s", node, network)
+	}
+	if members.Kind == yaml.SequenceNode {
+		if !slices.ContainsFunc(members.Content, func(c *yaml.Node) bool { return c.Value == node }) {
+			return fmt.Errorf("%s isn't in network %s", node, network)
+		}
 		if len(routes) == 0 {
 			return nil
 		}
-		members = seqToMap(members)
-		setKey(n, "members", members)
+		members = listToMap(n, members)
 	}
 	if members.Kind != yaml.MappingNode {
 		return fmt.Errorf("network %s: members must be a list or a map", network)
@@ -223,26 +236,25 @@ func (d *Doc) SetMemberRoutes(network, node string, routes []netip.Prefix) error
 	if len(routes) == 0 {
 		if v.Kind == yaml.MappingNode {
 			deleteKey(v, "routes")
-			ip := lookup(v, "ip")
-			switch {
-			case len(v.Content) == 0:
-				setKey(members, node, scalar("auto"))
-			case len(v.Content) == 2 && ip != nil:
-				setKey(members, node, ip)
+			if len(v.Content) == 0 {
+				auto := scalar("auto")
+				auto.HeadComment, auto.LineComment, auto.FootComment = v.HeadComment, v.LineComment, v.FootComment
+				setValue(members, node, auto)
 			}
-		}
-		if allAuto(members) {
-			setKey(n, "members", mapToSeq(members))
 		}
 		return nil
 	}
 	if v.Kind != yaml.MappingNode {
 		m := mapping()
 		m.Style = yaml.FlowStyle
+		m.HeadComment, m.LineComment, m.FootComment = v.HeadComment, v.LineComment, v.FootComment
 		if !isNull(v) && v.Value != "auto" {
-			setKey(m, "ip", v)
+			// The address moves into the map; its comments stay on the map.
+			ip := *v
+			ip.HeadComment, ip.LineComment, ip.FootComment = "", "", ""
+			setKey(m, "ip", &ip)
 		}
-		setKey(members, node, m)
+		setValue(members, node, m)
 		v = m
 	}
 	list := flowSeq()
@@ -281,12 +293,7 @@ func (d *Doc) RemoveMember(network, node string) bool {
 			}
 		}
 	case yaml.MappingNode:
-		if deleteKey(members, node) {
-			if allAuto(members) {
-				setKey(n, "members", mapToSeq(members))
-			}
-			return true
-		}
+		return deleteKey(members, node)
 	}
 	return false
 }
@@ -440,28 +447,31 @@ func deleteKey(m *yaml.Node, key string) bool {
 	return false
 }
 
-func seqToMap(seq *yaml.Node) *yaml.Node {
-	m := mapping()
-	for _, c := range seq.Content {
-		m.Content = append(m.Content, scalar(c.Value), scalar("auto"))
-	}
-	return m
-}
-
-func mapToSeq(m *yaml.Node) *yaml.Node {
-	seq := flowSeq()
+// setValue replaces key's value as it is, comments included; setKey keeps
+// the old value's comments instead.
+func setValue(m *yaml.Node, key string, v *yaml.Node) {
 	for i := 0; i+1 < len(m.Content); i += 2 {
-		seq.Content = append(seq.Content, scalar(m.Content[i].Value))
-	}
-	return seq
-}
-
-func allAuto(m *yaml.Node) bool {
-	for i := 1; i < len(m.Content); i += 2 {
-		v := m.Content[i]
-		if !isNull(v) && !(v.Kind == yaml.ScalarNode && v.Value == "auto") {
-			return false
+		if m.Content[i].Value == key {
+			m.Content[i+1] = v
+			return
 		}
 	}
-	return true
+	m.Content = append(m.Content, scalar(key), v)
+}
+
+// listToMap turns network n's list of members into a map of name to
+// "auto", in its place, and returns the map. Comments go along: those
+// above and below a name to its key, the one after it to its value, and
+// the list's own to the map.
+func listToMap(n, seq *yaml.Node) *yaml.Node {
+	m := mapping()
+	m.HeadComment, m.LineComment, m.FootComment = seq.HeadComment, seq.LineComment, seq.FootComment
+	for _, c := range seq.Content {
+		k, v := scalar(c.Value), scalar("auto")
+		k.HeadComment, k.FootComment = c.HeadComment, c.FootComment
+		v.LineComment = c.LineComment
+		m.Content = append(m.Content, k, v)
+	}
+	setValue(n, "members", m)
+	return m
 }

@@ -180,6 +180,9 @@ func (m *Members) UnmarshalYAML(n *yaml.Node) error {
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
+			if k.Kind != yaml.ScalarNode {
+				return fmt.Errorf("line %d: members: want node names", k.Line)
+			}
 			spec, routes, err := memberSpec(v)
 			if err != nil {
 				return fmt.Errorf("line %d: member %s: %w", v.Line, k.Value, err)
@@ -196,7 +199,10 @@ func (m *Members) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// memberSpec decodes a member value: an address spec or {ip: spec}.
+// memberSpec decodes a member value: an address spec, or {ip: spec,
+// routes: [subnet, ...]}. Each value must be a plain value (a scalar), and
+// each key appear once: "{ip: [1, 2]}" read as "auto" before, and
+// "{ip: .10, ip: .11}" as ".11".
 func memberSpec(v *yaml.Node) (AddrSpec, []netip.Prefix, error) {
 	switch v.Kind {
 	case yaml.ScalarNode:
@@ -208,10 +214,24 @@ func memberSpec(v *yaml.Node) (AddrSpec, []netip.Prefix, error) {
 	case yaml.MappingNode:
 		var spec AddrSpec
 		var routes []netip.Prefix
+		seen := map[string]bool{}
 		for i := 0; i+1 < len(v.Content); i += 2 {
 			k, val := v.Content[i], v.Content[i+1]
+			if k.Kind != yaml.ScalarNode {
+				return AddrSpec{}, nil, errors.New("want ip and routes as keys")
+			}
+			if seen[k.Value] {
+				return AddrSpec{}, nil, fmt.Errorf("%s is given twice", k.Value)
+			}
+			seen[k.Value] = true
 			switch k.Value {
 			case "ip":
+				if val.Kind != yaml.ScalarNode {
+					return AddrSpec{}, nil, errors.New("ip: want an address like auto, .10 or 10.99.0.10")
+				}
+				if val.Tag == "!!null" {
+					continue // as "nas: ~" is: automatic
+				}
 				s, err := ParseAddrSpec(val.Value)
 				if err != nil {
 					return AddrSpec{}, nil, err
@@ -222,6 +242,9 @@ func memberSpec(v *yaml.Node) (AddrSpec, []netip.Prefix, error) {
 					return AddrSpec{}, nil, errors.New("routes: want a list of subnets")
 				}
 				for _, r := range val.Content {
+					if r.Kind != yaml.ScalarNode {
+						return AddrSpec{}, nil, errors.New("routes: want a list of subnets like 192.168.50.0/24")
+					}
 					p, err := netip.ParsePrefix(r.Value)
 					if err != nil {
 						return AddrSpec{}, nil, fmt.Errorf("routes: %q isn't a subnet like 192.168.50.0/24", r.Value)

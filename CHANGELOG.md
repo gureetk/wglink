@@ -294,6 +294,19 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- Editing members kept no member comments. `wglink ip`, `wglink routes`
+  and the dashboard's forms turn a list of members into a map when a member
+  first gets an address or routes, and built the map from bare names: `wglink
+  ip lab nas .10` on a commented list dropped every member comment. Once
+  every member was automatic again (`wglink ip lab nas auto`,
+  `wglink routes lab nas`, `wglink net leave`), the map went back to a list
+  the same way. The comments now go along, and a map stays a map; a
+  member's `{ip, routes}` stays a map while anything is left in it. Moving
+  an address into `{ip: ...}` no longer writes its comment twice.
+- A member's `ip` and its routes must be single values, and each of a
+  member's keys must be given once: `nas: {ip: [1, 2]}` read as `auto`,
+  and `nas: {ip: .10, ip: .11}` as `.11`. Both are errors now, naming the
+  member. `ip: ~` reads as `auto`, as `nas: ~` does.
 - `status` on a node without `ping` counted every ping as one without a
   reply, so an idle link between two such nodes was `down`, `--exit-code`
   exited 2 and the dashboard showed a cross, while `ping` is optional. Such
