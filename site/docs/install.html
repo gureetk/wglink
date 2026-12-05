@@ -71,11 +71,14 @@
 and armv7. They install shell completions for bash, zsh and fish, and
 recommend <code>openssh-client</code> and <code>wireguard-tools</code>:</p>
 <pre><code class="language-sh">VERSION=0.4.0
+curl -fsSLO &quot;https://github.com/gureetk/wglink/releases/download/v$VERSION/SHA256SUMS&quot;
 # Debian, Ubuntu and relatives: amd64, arm64 or armhf
 curl -fsSLO &quot;https://github.com/gureetk/wglink/releases/download/v$VERSION/wglink_${VERSION}-1_amd64.deb&quot;
+sha256sum --check --ignore-missing SHA256SUMS
 sudo apt install &quot;./wglink_${VERSION}-1_amd64.deb&quot;
 # Fedora, RHEL and relatives: x86_64, aarch64 or armv7hl
 curl -fsSLO &quot;https://github.com/gureetk/wglink/releases/download/v$VERSION/wglink-${VERSION}-1.x86_64.rpm&quot;
+sha256sum --check --ignore-missing SHA256SUMS
 sudo dnf install &quot;./wglink-${VERSION}-1.x86_64.rpm&quot;
 </code></pre>
 <p>Or download the archive for Linux on amd64, arm64 or armv7:</p>
@@ -85,6 +88,18 @@ curl -fsSLO &quot;https://github.com/gureetk/wglink/releases/download/v$VERSION/
 sha256sum --check --ignore-missing SHA256SUMS
 tar -xzf &quot;wglink_${VERSION}_linux_$ARCH.tar.gz&quot;
 sudo install &quot;wglink_${VERSION}_linux_$ARCH/wglink&quot; /usr/local/bin/
+</code></pre>
+<p><code>SHA256SUMS</code> comes from the same place as the files, so it catches a damaged
+download but not a changed release. Releases after 0.4.0 also come with
+build provenance attestations, for each archive and package and for
+<code>SHA256SUMS</code>, signed by GitHub Actions while the release workflow builds
+them. Check one with the <a href="https://cli.github.com/">GitHub CLI</a> before you
+install it; it fails unless this repository's release workflow built that
+very file:</p>
+<pre><code class="language-sh">SIGNER=gureetk/wglink/.github/workflows/release.yml
+gh attestation verify &quot;wglink_${VERSION}-1_amd64.deb&quot; --repo gureetk/wglink --signer-workflow &quot;$SIGNER&quot;
+gh attestation verify &quot;wglink-${VERSION}-1.x86_64.rpm&quot; --repo gureetk/wglink --signer-workflow &quot;$SIGNER&quot;
+gh attestation verify &quot;wglink_${VERSION}_linux_$ARCH.tar.gz&quot; --repo gureetk/wglink --signer-workflow &quot;$SIGNER&quot;
 </code></pre>
 <p>Or build it with Go 1.26 or newer:</p>
 <pre><code class="language-sh">go install github.com/gureetk/wglink/cmd/wglink@latest

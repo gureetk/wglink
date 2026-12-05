@@ -1,7 +1,17 @@
 name: release
 
 # Publishes a release when a vX.Y.Z tag is pushed. It can also be run from the
-# Actions tab: it then tags the chosen commit itself, so no terminal is needed.
+# Actions tab with a version: it then tags the commit it runs on, the head of
+# the branch or tag picked under "Use workflow from", so no terminal is needed.
+#
+# A published version never changes. If the version has a release already, or
+# its tag points at another commit, the run stops; a bad release is followed
+# by a new patch version.
+#
+# Each job has only the permissions it needs. build tests and builds with a
+# read-only token. attest signs build provenance for the files build made,
+# and publish creates the tag and the release; neither runs code from the
+# repository.
 on:
   push:
     tags: ["v*"]
@@ -10,63 +20,122 @@ on:
       version:
         description: Version to release, such as v0.1.0
         required: true
-      commit:
-        description: Commit to release (default the branch it runs on)
-        required: false
-      replace:
-        description: Delete an existing release and tag of this version first
-        type: boolean
-        default: false
 
-permissions:
-  contents: read
+permissions: {}
+
+# One run at a time for each version.
+concurrency:
+  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # publish the release
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      commit: ${{ steps.tag.outputs.commit }}
     env:
       TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
-      COMMIT: ${{ inputs.commit || github.sha }}
-      REPLACE: ${{ inputs.replace && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: tag the commit
-        if: github.event_name == 'workflow_dispatch'
-        # Locally only, so the go command stamps the version; publish creates the real tag.
+      - name: check the version and tag the commit
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          case $TAG in
-          v[0-9]*.[0-9]*.[0-9]*) ;;
-          *) echo "::error::version must look like v1.2.3, not $TAG"; exit 1 ;;
-          esac
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            if [ "$REPLACE" != true ]; then
-              echo "::error::$TAG already exists; tick \"replace\" to delete it and its release first"
+          # All of it: vMAJOR.MINOR.PATCH, as scripts/release.sh takes.
+          if ! [[ $TAG =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The version must be vMAJOR.MINOR.PATCH, such as v1.2.3."
+            exit 1
+          fi
+          # The commit this run is for. The attestations name it as the
+          # source, so it is the one built.
+          commit=$(git rev-parse --verify "$GITHUB_SHA^{commit}")
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .html_url 2>&1); then
+            echo "::error::$TAG is released already ($out). A published version doesn't change: release a new patch version."
+            exit 1
+          elif [[ $out != *"HTTP 404"* ]]; then
+            echo "::error::Can't tell whether $TAG is released already: $out"
+            exit 1
+          fi
+          if tagged=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
+            if [ "$tagged" != "$commit" ]; then
+              echo "::error::$TAG is the tag of $tagged, not $commit. A tag is never moved: release a new patch version, or run this workflow on the tag to release that commit."
               exit 1
             fi
-            git tag -d "$TAG"
+          else
+            # Locally only, so the go command stamps the version; publish
+            # creates the tag on GitHub.
+            git tag "$TAG" "$commit"
           fi
-          git checkout -q --detach "$COMMIT"
-          git tag "$TAG"
+          git checkout -q --detach "$TAG"
+          echo "tag=$TAG" >>"$GITHUB_OUTPUT"
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: stable
+          go-version-file: .go-version
           cache: false # a release builds from scratch
       - name: test
         run: go test -count=1 ./...
       - name: build
-        run: |
-          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
-          scripts/release.sh "$TAG"
+        run: scripts/release.sh "$TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/SHA256SUMS
+            dist/NOTES.md
+          if-no-files-found: error
+
+  attest:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # a short-lived signing certificate from Sigstore
+      attestations: write # store the attestations with the repository
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: check the files against SHA256SUMS
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/SHA256SUMS
+
+  publish:
+    needs: [build, attest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag and the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.build.outputs.tag }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: check the files against SHA256SUMS
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
       - name: publish
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          sha=$(git rev-parse HEAD)
           # tag_commit prints the commit the tag points at on GitHub, if it exists.
           tag_commit() {
             ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha' 2>/dev/null) || return 0
@@ -75,33 +144,30 @@ jobs:
             *) echo "${ref#* }" ;;
             esac
           }
-          existing=false
-          if gh release view "$TAG" >/dev/null 2>&1; then existing=true; fi
-          if [ "$REPLACE" = true ]; then
-            # Only now that the new build passed: remove the old release and tag.
-            if [ "$existing" = true ]; then
-              gh release delete "$TAG" --yes --cleanup-tag
-              existing=false
-            fi
-            if [ -n "$(tag_commit)" ]; then
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"
-            fi
-            for _ in $(seq 30); do
-              if [ -z "$(tag_commit)" ]; then break; fi
-              sleep 1
-            done
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .html_url 2>&1); then
+            echo "::error::$TAG is released already ($out). A published version doesn't change: release a new patch version."
+            exit 1
+          elif [[ $out != *"HTTP 404"* ]]; then
+            echo "::error::Can't tell whether $TAG is released already: $out"
+            exit 1
           fi
-          if [ "$existing" = true ]; then
-            # Someone made the release on the website; add the files to it.
-            gh release upload "$TAG" --clobber dist/*.tar.gz dist/*.deb dist/*.rpm dist/SHA256SUMS
-          else
-            gh release create "$TAG" --target "$sha" \
-              --title "wglink $TAG" --notes-file dist/NOTES.md \
-              dist/*.tar.gz dist/*.deb dist/*.rpm dist/SHA256SUMS
-          fi
-          # The published tag must be the commit that was built.
           got=$(tag_commit)
-          if [ "$got" != "$sha" ]; then
-            echo "::error::$TAG points at ${got:-nothing}, but $sha was built"
+          if [ -z "$got" ]; then
+            # GitHub refuses to create a tag that exists, so this never moves one.
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT" --silent
+            got=$(tag_commit)
+          fi
+          if [ "$got" != "$COMMIT" ]; then
+            echo "::error::$TAG points at ${got:-nothing} on GitHub, but $COMMIT was built"
+            exit 1
+          fi
+          # gh uploads the files to a draft and publishes it once they are all
+          # there. It stops if the version has a release, and never replaces one.
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "wglink $TAG" --notes-file dist/NOTES.md \
+            dist/*.tar.gz dist/*.deb dist/*.rpm dist/SHA256SUMS
+          got=$(tag_commit)
+          if [ "$got" != "$COMMIT" ]; then
+            echo "::error::$TAG was moved to ${got:-nothing} while publishing; $COMMIT was built"
             exit 1
           fi

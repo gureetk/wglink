@@ -1,5 +1,7 @@
 # Packages wglink as .deb and .rpm with nfpm. scripts/release.sh runs it with
-# VERSION, ARCH (amd64, arm64 or arm7) and DIR, the built release folder.
+# VERSION, ARCH (amd64, arm64 or arm7) and DIR, the built release folder, and
+# with SOURCE_DATE_EPOCH, the commit's time, which nfpm gives every file and
+# the packages themselves so that each build of a commit is the same.
 name: wglink
 arch: ${ARCH}
 platform: linux
@@ -24,6 +26,10 @@ overrides:
     recommends: [openssh-client, wireguard-tools]
   rpm:
     recommends: [openssh-clients, wireguard-tools]
+
+# Not this machine's name, so that every build of a commit is the same.
+rpm:
+  buildhost: reproducible
 
 # expand: true lets ${DIR} through in each entry.
 contents:

@@ -70,11 +70,14 @@ recommend `openssh-client` and `wireguard-tools`:
 
 ```sh
 VERSION=0.4.0
+curl -fsSLO "https://github.com/gureetk/wglink/releases/download/v$VERSION/SHA256SUMS"
 # Debian, Ubuntu and relatives: amd64, arm64 or armhf
 curl -fsSLO "https://github.com/gureetk/wglink/releases/download/v$VERSION/wglink_${VERSION}-1_amd64.deb"
+sha256sum --check --ignore-missing SHA256SUMS
 sudo apt install "./wglink_${VERSION}-1_amd64.deb"
 # Fedora, RHEL and relatives: x86_64, aarch64 or armv7hl
 curl -fsSLO "https://github.com/gureetk/wglink/releases/download/v$VERSION/wglink-${VERSION}-1.x86_64.rpm"
+sha256sum --check --ignore-missing SHA256SUMS
 sudo dnf install "./wglink-${VERSION}-1.x86_64.rpm"
 ```
 
@@ -87,6 +90,21 @@ curl -fsSLO "https://github.com/gureetk/wglink/releases/download/v$VERSION/SHA25
 sha256sum --check --ignore-missing SHA256SUMS
 tar -xzf "wglink_${VERSION}_linux_$ARCH.tar.gz"
 sudo install "wglink_${VERSION}_linux_$ARCH/wglink" /usr/local/bin/
+```
+
+`SHA256SUMS` comes from the same place as the files, so it catches a damaged
+download but not a changed release. Releases after 0.4.0 also come with
+build provenance attestations, for each archive and package and for
+`SHA256SUMS`, signed by GitHub Actions while the release workflow builds
+them. Check one with the [GitHub CLI](https://cli.github.com/) before you
+install it; it fails unless this repository's release workflow built that
+very file:
+
+```sh
+SIGNER=gureetk/wglink/.github/workflows/release.yml
+gh attestation verify "wglink_${VERSION}-1_amd64.deb" --repo gureetk/wglink --signer-workflow "$SIGNER"
+gh attestation verify "wglink-${VERSION}-1.x86_64.rpm" --repo gureetk/wglink --signer-workflow "$SIGNER"
+gh attestation verify "wglink_${VERSION}_linux_$ARCH.tar.gz" --repo gureetk/wglink --signer-workflow "$SIGNER"
 ```
 
 Or build it with Go 1.26 or newer:
@@ -564,13 +582,30 @@ WGLINK_INTEGRATION=1 go test -tags integration -v ./test/integration/
 CI runs them on every pull request, with the runner itself as a systemd node.
 
 To release, add the version's section to `CHANGELOG.md`, then push a `vX.Y.Z`
-tag, or run the **release** workflow from the Actions tab with the version
-(and, optionally, a commit). Either way it tests, builds the archives and
-packages with `scripts/release.sh`, and publishes them. The packages come
-from [nfpm](https://nfpm.goreleaser.com/) and `packaging/nfpm.yaml`; CI
-builds them on every pull request and installs them on Debian and Fedora. To
-redo a release, run the workflow with **replace** ticked. It removes the old
-release and tag only after the new build passes.
+tag, or run the **release** workflow from the Actions tab with the version;
+it then releases the head of the branch you run it on. Either way it tests,
+builds the archives and packages with `scripts/release.sh` without write
+access, attests them, and publishes them from a separate job. A published
+version never changes: the workflow stops if the version has a release
+already or its tag points at another commit, so a bad release is followed by
+a new patch version. The packages come from
+[nfpm](https://nfpm.goreleaser.com/) and `packaging/nfpm.yaml`; CI builds
+them on every pull request, installs them on Debian and Fedora, and builds
+them again to check that the files come out the same.
+
+Release builds are reproducible. `scripts/release.sh` builds with the Go
+version in `.go-version`, which the go command downloads if needed, and
+gives every file the commit's time and a mode of 0755 or 0644 whatever the
+umask of the clone, so the same commit gives the same files on any Linux
+machine with Go, git, GNU tar and gzip. To rebuild a release
+after 0.4.0 and compare it with the published one:
+
+```sh
+VERSION=0.5.0 # a release after 0.4.0
+git clone --branch "v$VERSION" https://github.com/gureetk/wglink && cd wglink
+scripts/release.sh "v$VERSION"
+curl -fsSL "https://github.com/gureetk/wglink/releases/download/v$VERSION/SHA256SUMS" | diff - dist/SHA256SUMS
+```
 
 The website is plain HTML and CSS in `site/`. Its docs pages are made from
 this README and the commands' help by `go -C scripts/docgen run .`, and CI

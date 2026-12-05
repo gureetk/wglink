@@ -15,6 +15,26 @@ Notable changes to wglink. The format follows
 - The README covers rotating keys, removing nodes and networks, every node
   setting, including `service`, and where wglink looks for `wglink.yaml`.
 
+### Security
+
+- Releases come with build provenance attestations from GitHub Actions for
+  each archive and package and for `SHA256SUMS`. The README shows how to
+  check them with `gh attestation verify`, and how to check the packages
+  against `SHA256SUMS` too.
+- Release builds are reproducible: the same commit gives the same archives
+  and packages, byte for byte, with every timestamp the commit's and the
+  same file modes whatever the umask of the clone. They use the Go version
+  in `.go-version` and a pinned nfpm, and the README shows how to rebuild a
+  release and compare.
+- A published release never changes. The release workflow's `replace` input
+  is gone, along with its `commit` input: run from the Actions tab, it
+  releases the head of the branch it runs on, the commit its attestations
+  name. It stops if the version has a release already or its tag points at
+  another commit, and it accepts only versions of the form `vX.Y.Z`.
+- The release workflow tests and builds with a read-only token. A separate
+  job attests the files, and another one, which runs nothing from the
+  repository, tags the commit and publishes them.
+
 ## [0.4.0] - 2026-11-17
 
 Install with apt or dnf: `.deb` and `.rpm` packages come with each release,
