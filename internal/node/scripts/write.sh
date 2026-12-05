@@ -183,7 +183,13 @@ check_link() {
 
 # fill prints WG_CONFIG with the private key after [Interface] and each
 # "PresharedKey = @peer" replaced by that peer's key file, once check_key
-# has taken it.
+# has taken it; or, for a peer WG_PSK_KEEP names, by the key the config
+# here has for that peer now.
+#
+# WG_PSK_KEEP is for a peer whose own config wglink doesn't write this time.
+# The key file here can hold a key that peer doesn't run, as when an apply
+# stored a new key here and stopped before it got to the peer; this config
+# then keeps the key it shares with the peer. The file stays as it is.
 fill() {
 	printf '%s' "$WG_CONFIG" | while IFS= read -r line || [ -n "$line" ]; do
 		case $line in
@@ -193,6 +199,14 @@ fill() {
 			;;
 		'PresharedKey = @'*)
 			peer=${line#'PresharedKey = @'}
+			case " $WG_PSK_KEEP " in
+			*" $peer "*)
+				# An assignment, so that set -e stops the write if it fails.
+				psk=$(kept_psk "$peer")
+				out "PresharedKey = $psk"
+				continue
+				;;
+			esac
 			psk="$WG_DIR/$WG_IFACE.psk.$peer"
 			[ -s "$psk" ] || die "no preshared key for $peer at $psk"
 			check_key "$psk" "preshared key for $peer"
@@ -201,6 +215,20 @@ fill() {
 		*) out "$line" ;;
 		esac
 	done
+}
+
+# kept_psk PEER prints the preshared key the config here has for PEER, once
+# wg takes it as a key, and stops the write if there is none: the config
+# changed since wglink planned the write.
+kept_psk() {
+	kept=
+	if [ -f "$conf" ]; then
+		kept=$(conf_psks "$conf" | awk -v peer="$1" 'index($0, peer " ") == 1 { print substr($0, length(peer) + 2); exit }')
+	fi
+	[ -n "$kept" ] || die "$conf has no preshared key for $1 any more, so wglink changed nothing; plan again"
+	printf '%s\n' "$kept" | wg pubkey >/dev/null 2>&1 ||
+		die "$conf doesn't hold a valid preshared key for $1, so wglink changed nothing; \"wglink rotate\" replaces the node's keys"
+	out "$kept"
 }
 
 load() {

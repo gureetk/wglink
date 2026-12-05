@@ -325,6 +325,12 @@ doesn't match, or a new key isn't loaded yet, without the keys leaving the
 nodes. The nodes need `sha256sum` for that: `plan` reports a member without
 it as a problem, and `apply` makes no keys until it's installed.
 `wglink rotate` replaces a member's preshared keys along with its key pair.
+An `apply` that writes only one member of a pair, with `--node` or while the
+other is unreachable, keeps the key the two share in its config: it loads a
+key it has stored for the other only if the other's config has that key
+too. So when an `apply` stops after storing a new key on one member and
+before the other, the pair goes on with the key it had, `plan` says so, and
+the next `apply` of both loads or replaces it.
 A key file that `wg` can't read, say after a hand edit, gets a new key when
 `apply` covers both members of the pair; an `apply --node` that covers only
 one stops at it with an error that names the file, and `wglink rotate`

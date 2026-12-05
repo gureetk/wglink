@@ -631,6 +631,17 @@ Notable changes to wglink. The format follows
     kept the earlier config's hash. When a member's config is the one
     wglink would write and the state file doesn't record it, the plan now
     restarts the interface: "load the config that is there".
+- An `apply` that wrote only one member of a pair with a preshared key, as
+  with `--node` or with the other member unreachable, loaded the key it had
+  stored for the other even when the other didn't have it. `apply` stores a
+  new key on one member, then on the other, then writes their configs, so
+  one that stopped in between left a key stored on one side, or on both
+  and loaded on neither; loading it on one side alone parted the pair. Now
+  the member that is written loads a stored key only if its config has it
+  already or the other member's config has it; otherwise it keeps the key
+  its config has, the stored key stays in its file, and the plan says why.
+  An `apply` of both loads or replaces it. Before, such a member that had
+  no key file for the other also lost the key from its config.
 
 ### Added
 

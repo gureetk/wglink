@@ -220,7 +220,7 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 			}
 		}
 	}
-	w := node.Write{Iface: np.Iface, Config: text, Mode: mode, Have: have, Adopt: p.opts.Adopt}
+	w := node.Write{Iface: np.Iface, Config: text, Mode: mode, Have: have, Adopt: p.opts.Adopt, KeepPSKs: p.keptPSKs(np.Name, mp.Node)}
 	if f := p.facts[mp.Node]; f != nil && (f.Ifaces[np.Iface] == nil || f.Ifaces[np.Iface].Conf == node.ConfNone) {
 		// The plan found no config there. One that is there by now, as
 		// from another inventory that manages the node, is one the plan
