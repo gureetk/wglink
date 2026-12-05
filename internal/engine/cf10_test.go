@@ -339,8 +339,9 @@ func TestLocalStatusWhenWgCantList(t *testing.T) {
 	f.SetUp("wg0", false)
 	f.WriteStub("dump.wg0", someoneElses)
 	f.WriteStub("cant-list", "")
+	l.clock("pve1", 1700000100, 5) // nas is ok, so only the list fails LocalOK
 	lr := l.localStatus("pve1", false)
-	if !lr.ListFailed || len(lr.Ifaces) != 1 || lr.Ifaces[0].Name != "wg-lab" || !lr.Ifaces[0].Up {
+	if !lr.ListFailed || len(lr.Ifaces) != 1 || lr.Ifaces[0].Name != "wg-lab" || !lr.Ifaces[0].Up || lr.Ifaces[0].Peers[0].State != LinkOK {
 		t.Errorf("report: %+v", lr)
 	}
 	if out := localText(lr); !strings.HasSuffix(out, " wg couldn't list this machine's WireGuard interfaces, so only those wglink wrote configs for are shown.\n") {
