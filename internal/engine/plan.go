@@ -744,11 +744,12 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 				// wglink wrote it, but not from this inventory as far as its
 				// state file knows: another inventory's network on the same
 				// node, also if it has this network's name, or this one's
-				// after its state file was lost.
+				// after its state file was lost, or after the node left
+				// wglink.yaml with the interface still on it and came back.
 				if !p.opts.Adopt {
 					hint := ""
 					if f.Managed[np.Iface] == n.Name {
-						hint = "if it is this one's and the state file was lost, \"wglink state rebuild\" records it again; "
+						hint = "if it is this inventory's own, as after its state file was lost, \"wglink state rebuild\" records it again; "
 					}
 					p.problem("%s: %s.conf there has wglink's marker, %s, but this inventory's state file doesn't record it, so it may be another inventory's and wglink won't change it; %srerun with --adopt to take it over, or %s",
 						m.Name, np.Iface, markerOf(f.Managed[np.Iface]), hint, rename)

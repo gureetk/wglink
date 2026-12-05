@@ -137,9 +137,10 @@ Notable changes to wglink. The format follows
 - A config with wglink's marker that the state file doesn't record is a plan
   problem where a network of this inventory wants that interface name on
   the node. That is what `plan` now says for every member after the state
-  file was lost, instead of planning from scratch: run
-  `wglink state rebuild`, which records what the nodes have, or pass
-  `--adopt`, which also writes each config again.
+  file was lost, instead of planning from scratch, and for a node that was
+  taken out of `wglink.yaml` with its interface still on it and added
+  again: run `wglink state rebuild`, which records what the nodes have, or
+  pass `--adopt`, which also writes each config again.
 - `apply` saves the state file before it writes a member's config, not only
   after, so a write that fails with the file already in place leaves a
   config the state file records.

@@ -258,6 +258,33 @@ func TestLostStateFile(t *testing.T) {
 	}
 }
 
+// TestNodeThatCameBack: pi is taken out of wglink.yaml, so the state file
+// forgets it and the plan says to remove wg-lab there by hand. That isn't
+// done, and pi is added again. Its wg-lab.conf is no longer recorded, so
+// the plan stops at it like at any config it has no record of. Before, it
+// was rewritten.
+func TestNodeThatCameBack(t *testing.T) {
+	const without = `version: 1
+nodes:
+  pve1: {exec: [x], endpoint: 192.168.1.10, service: systemd}
+  nas: {exec: [x], endpoint: 192.168.1.20, service: systemd}
+networks:
+  lab: {members: [pve1, nas]}
+`
+	l := newLab(t, "pve1", "nas", "pi")
+	l.apply(labThree, Options{})
+	l.apply(without, Options{})
+	if l.loadState().Networks["lab"].Members["pi"] != nil {
+		t.Fatal("pi is still in the state file")
+	}
+	clearLog(l, "pi")
+	refused(t, l, labThree, Options{}, "pi", "pi: wg-lab.conf there "+markerWarning, `"wglink state rebuild" records it again`, "--adopt")
+	l.apply(labThree, Options{Adopt: true})
+	if _, p := l.plan(labThree, Options{}); !p.Empty() || len(p.Problems) > 0 || len(p.Warnings) > 0 {
+		t.Errorf("not converged:\n%s", render(p))
+	}
+}
+
 // TestPrune: the leftovers of a network that was deleted while the state
 // file was lost are no longer removed by themselves, since nothing tells
 // them from another inventory's interfaces. They are listed, and --prune

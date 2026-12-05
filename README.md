@@ -476,11 +476,13 @@ interface wglink set up there. `plan` reports a problem otherwise, and
   without `--adopt`: give the network another name.
 - A member has a config of that name with wglink's marker that this
   inventory's state file doesn't record. It can be another inventory's,
-  also for a network of the same name, or this one's own after the state
-  file was lost. If it is this one's, `wglink state rebuild` records it
-  again. `--adopt` takes it over: the plan line starts with "take over a
-  config this inventory has no record of", and whoever else manages that
-  interface will find it changed. Or give the network another name.
+  also for a network of the same name. Or it is this one's own: after the
+  state file was lost, or on a node that was taken out of `wglink.yaml`
+  with its interface still on it and added again. If it is this one's,
+  `wglink state rebuild` records it again. `--adopt` takes it over: the
+  plan line starts with "take over a config this inventory has no record
+  of", and whoever else manages that interface will find it changed. Or
+  give the network another name.
 
 What wglink picks is recorded in `wglink.state.json` next to the inventory, so
 addresses don't move when you add members later. The state file holds public
