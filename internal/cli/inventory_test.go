@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -63,6 +65,62 @@ func TestInit(t *testing.T) {
 	}
 	wgErr(t, dir, "already exists", "init")
 	wgErr(t, t.TempDir(), "--pool", "init", "--pool", "nonsense")
+}
+
+// init's .gitignore keeps out of git what the inventory's directory also
+// holds and that isn't the inventory: the lock, the state file's backups,
+// and exported configs, which hold a device's private key (the README has
+// the user write `export -o phone.conf` there). It leaves the inventory and
+// the state file themselves to git.
+func TestInitGitignore(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	wg(t, dir, "init")
+	home := t.TempDir() // no user-level ignore file of the machine's
+	git := func(args ...string) error {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		return cmd.Run()
+	}
+	if err := git("init", "-q"); err != nil {
+		t.Skipf("git init: %v", err)
+	}
+	// ignored: git check-ignore exits 0 for an ignored path and 1 for one
+	// that isn't; anything else is git failing.
+	ignored := func(name string) bool {
+		err := git("check-ignore", "-q", "--no-index", name)
+		var ee *exec.ExitError
+		if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) {
+			t.Fatalf("git check-ignore %s: %v", name, err)
+		}
+		return err == nil
+	}
+	for _, name := range []string{
+		"phone.conf", "wg-lab.conf", "sub/laptop.conf", // exports
+		"wglink.state.json.20261205T143012Z.bak", "wglink.state.json.20261205T143012Z.2.bak", "wglink.state.json.bak", // rebuild's backups
+		".wglink.state.json.lock",
+	} {
+		if !ignored(name) {
+			t.Errorf("git doesn't ignore %s", name)
+		}
+	}
+	for _, name := range []string{"wglink.yaml", "wglink.state.json", "README.md", "phone.conf.txt", "wglink.state.json.20261205T143012Z.json"} {
+		if ignored(name) {
+			t.Errorf("git ignores %s", name)
+		}
+	}
+
+	// A .gitignore that is there already is the user's, and stays as it is.
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, ".gitignore"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wg(t, other, "init")
+	if b, _ := os.ReadFile(filepath.Join(other, ".gitignore")); string(b) != "mine\n" {
+		t.Errorf("init changed an existing .gitignore: %q", b)
+	}
 }
 
 func TestNodeCommands(t *testing.T) {
