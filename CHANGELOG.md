@@ -958,9 +958,10 @@ Notable changes to wglink. The format follows
   code as it is now (CF-34):
   - Restarts: not only a new address, port or MTU restarts an interface, but
     also forwarding turned on or off, an IPv6 forwarding hook that has gone
-    missing from a hub's config, new or changed routes (`wg-quick` adds
-    them only at start) and any `[Interface]` line wglink doesn't write.
-    Peer changes without new routes load live.
+    missing from a hub's config, a change to the routes, whether one is
+    added or removed (`wg-quick` adds them only at start, and a live load
+    removes none), and any `[Interface]` line wglink doesn't write. Peer
+    changes that don't change the routes load live.
   - Every write on a node with systemd enables `wg-quick@IFACE` again, so a
     unit someone disabled is enabled by the next `apply` that writes the
     member; README said only that tunnels come back after a reboot.

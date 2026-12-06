@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -195,6 +196,35 @@ func TestCompare(t *testing.T) {
 				t.Errorf("why = %v, want none", why)
 			}
 		})
+	}
+}
+
+// TestCompareRoutes: a change to the routes, the prefixes peers carry
+// beyond the interface's own subnet, restarts whether a route comes or
+// goes, as wg-quick adds routes only at start and a live load removes
+// none. A route that moves to another peer leaves the routes as they are,
+// and loads live.
+func TestCompareRoutes(t *testing.T) {
+	routed := example()
+	routed.Peers[0].AllowedIPs = []netip.Prefix{pfx("10.99.0.10/32"), pfx("192.168.50.0/24")}
+	moved := example()
+	moved.Peers[1].AllowedIPs = []netip.Prefix{pfx("10.99.0.2/32"), pfx("192.168.50.0/24")}
+	gone := example()
+	gone.Peers = gone.Peers[1:]
+	for _, tc := range []struct {
+		name     string
+		old, new Interface
+		change   Change
+	}{
+		{"a route taken away", routed, example(), Restart},
+		{"the peer that carried a route removed", routed, gone, Restart},
+		{"a route added", example(), routed, Restart},
+		{"a route moved to another peer", routed, moved, Live},
+	} {
+		change, why := Compare(tc.old, tc.new)
+		if change != tc.change || (change == Restart) != slices.Contains(why, "routes changed") {
+			t.Errorf("%s: %v %q, want %v", tc.name, change, why, tc.change)
+		}
 	}
 }
 
