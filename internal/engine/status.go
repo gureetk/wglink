@@ -196,12 +196,15 @@ func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, erro
 		}
 	}
 	// A node that can't be reached the second time keeps what it said
-	// the first time, and the links it was to ping go untested.
-	s.each(ctx, keys(again), ask(again))
+	// the first time, and the links it was to ping say why they weren't.
+	lost := map[string][]node.PingTarget{}
+	for name := range s.each(ctx, keys(again), ask(again)) {
+		lost[name] = again[name]
+	}
 
 	r := &Report{Errors: errs}
 	for _, n := range nets {
-		r.Networks = append(r.Networks, s.netReport(n, got, errs))
+		r.Networks = append(r.Networks, s.netReport(n, got, errs, lost))
 	}
 	return r, nil
 }
@@ -229,14 +232,14 @@ func (s *Session) recorded(network, member string) *state.Member {
 	return nil
 }
 
-func (s *Session) netReport(n *config.Network, got map[string]*node.Status, errs map[string]error) *NetReport {
+func (s *Session) netReport(n *config.Network, got map[string]*node.Status, errs map[string]error, lost map[string][]node.PingTarget) *NetReport {
 	nr := &NetReport{Name: n.Name, Iface: s.liveIface(n)}
 	if sn := s.State.Networks[n.Name]; sn != nil {
 		nr.Subnet, nr.Subnet6, nr.Port = sn.Subnet, sn.Subnet6, sn.Port
 	}
 	views := map[string]*view{}
 	for _, m := range n.Members {
-		v := &view{name: m.Name, rec: s.recorded(n.Name, m.Name), err: errs[m.Name], manual: s.manual(m.Name)}
+		v := &view{name: m.Name, rec: s.recorded(n.Name, m.Name), err: errs[m.Name], manual: s.manual(m.Name), lost: lost[m.Name]}
 		if st := got[m.Name]; st != nil {
 			v.now, v.iface, v.pings, v.noPing = st.Now, st.Ifaces[nr.Iface], st.Pings, st.NoPing
 		}
@@ -268,6 +271,9 @@ type view struct {
 	iface  *node.IfaceStatus
 	pings  map[node.PingTarget]node.Ping
 	noPing bool // it has no ping, so it tested nothing
+	// lost: the pings it was asked for in the second round, when it
+	// couldn't be reached again.
+	lost []node.PingTarget
 }
 
 func (v *view) applied() bool { return v.rec != nil && v.rec.PubKey != "" }
@@ -394,23 +400,33 @@ func link(iface string, a, b *view) *Link {
 		l.RX, l.TX = p.TX, p.RX
 	}
 	pinged, replied := false, false
-	var noPing []string
+	var noPing, lost []string
 	for _, e := range ends {
 		if e.v.asked() && e.v.noPing {
 			noPing = append(noPing, e.v.name)
 		}
-		if p, ok := e.v.pings[node.PingTarget{Iface: iface, Addr: e.other.rec.IP}]; ok {
+		target := node.PingTarget{Iface: iface, Addr: e.other.rec.IP}
+		if p, ok := e.v.pings[target]; ok {
 			pinged = true
 			if p.OK && (!replied || p.RTT < l.RTT) {
 				replied, l.RTT = true, p.RTT
 			}
 		}
+		if slices.Contains(e.v.lost, target) {
+			lost = append(lost, e.v.name+" couldn't be reached again")
+		}
 	}
-	untested := ""
+	var untested []string
 	if len(noPing) > 0 {
-		untested = "no ping on " + strings.Join(noPing, " or ")
+		untested = append(untested, "no ping on "+strings.Join(noPing, " or "))
 	}
-	l.State, l.Note = judge(l.Handshake, pinged, replied, l.RTT, untested)
+	untested = append(untested, lost...)
+	l.State, l.Note = judge(l.Handshake, pinged, replied, l.RTT, strings.Join(untested, ", and "))
+	if l.State == LinkDown && len(lost) > 0 {
+		// The first end's ping got no reply, and the other end, asked
+		// to ping it back, couldn't be reached.
+		l.Note += ", and " + strings.Join(lost, ", and ")
+	}
 	return l
 }
 

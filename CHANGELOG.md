@@ -389,7 +389,8 @@ Notable changes to wglink. The format follows
   reply"). A link is now pinged from one end, and from the other, after
   the first is done, only if the first can't be reached, has no `ping` or
   got no reply, as where only one end can start a handshake (a member
-  with `endpoint: none`).
+  with `endpoint: none`). If that end can't be reached the second time,
+  the link's note says so ("nas couldn't be reached again").
 - `status` reported a link under the network's interface name that isn't
   WireGuard as an interface that is up without peers ("nas doesn't list
   pve1 as a peer; run wglink apply", which `apply` refuses). It now says

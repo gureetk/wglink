@@ -806,7 +806,9 @@ if the first end can't be reached, has no `ping` or gets no reply: where
 only one end can start a handshake, as with a member nobody can dial
 (`--endpoint none`) or a port forward missing on one side, only that end's
 ping gets through. The two ends never ping at once: pings from both at once
-start two handshakes that cross, and WireGuard drops both.
+start two handshakes that cross, and WireGuard drops both. If the other end
+can't be reached for the second round, the link's note says so ("nas
+couldn't be reached again").
 
 Each member's line says `up`, `down`, `unreachable`, `not applied yet` or
 `manual`, and what else is known: a link under the network's interface

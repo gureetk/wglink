@@ -109,7 +109,9 @@ if the first end can't be reached, has no <code>ping</code> or gets no reply: wh
 only one end can start a handshake, as with a member nobody can dial
 (<code>--endpoint none</code>) or a port forward missing on one side, only that end's
 ping gets through. The two ends never ping at once: pings from both at once
-start two handshakes that cross, and WireGuard drops both.</p>
+start two handshakes that cross, and WireGuard drops both. If the other end
+can't be reached for the second round, the link's note says so (&quot;nas
+couldn't be reached again&quot;).</p>
 <p>Each member's line says <code>up</code>, <code>down</code>, <code>unreachable</code>, <code>not applied yet</code> or
 <code>manual</code>, and what else is known: a link under the network's interface
 name that isn't WireGuard (<code>down</code>, and its links <code>missing</code>), an interface

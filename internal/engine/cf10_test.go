@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -217,6 +218,77 @@ func TestStatusAsksAnUnreachableNodeOnce(t *testing.T) {
 			t.Errorf("%s <-> %s: %s %q, want %q", k.A, k.B, k.State, k.Note, want)
 		}
 	}
+}
+
+// onceRunner answers the first command run through it, and fails the rest
+// as an ssh that can't connect.
+type onceRunner struct {
+	runner.Runner
+	n *atomic.Int32
+}
+
+func (o onceRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, error) {
+	if o.n.Add(1) > 1 {
+		return nil, errors.New("ssh: connect to host nas port 22: Connection timed out")
+	}
+	return o.Runner.Run(ctx, argv, stdin)
+}
+
+// TestStatusSaysWhenTheSecondRoundCantReachANode: a node that answered
+// the first round and can't be reached for the second leaves the links it
+// was to ping saying so. Before, such a link read as not pinged, without
+// a word why (Stage 5 sign-off, optional suggestion 6).
+func TestStatusSaysWhenTheSecondRoundCantReachANode(t *testing.T) {
+	statusLosingNas := func(l *lab, inv string) *Report {
+		s := l.session(inv)
+		s.newRunner = func(n *config.Node) (runner.Runner, error) {
+			if n.Name == "nas" {
+				return onceRunner{l.fakes[n.Name].Runner(), &atomic.Int32{}}, nil
+			}
+			return l.fakes[n.Name].Runner(), nil
+		}
+		r, err := s.Status(ctx, StatusOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	t.Run("first end unreachable", func(t *testing.T) {
+		// pve1 can't be reached; nas and pi are to ping it in the second
+		// round, and nas can't be reached then.
+		l := pingLab(t, threeNet)
+		l.fakes["pve1"].Fail("ssh: connect to host pve1 port 22: Connection refused")
+		r := statusLosingNas(l, threeNet)
+		want := map[string]string{
+			"pve1 nas": "idle last handshake 10m ago, not tested: nas couldn't be reached again",
+			"pve1 pi":  "ok idle, ping 0.4 ms",
+			"nas pi":   "ok idle, ping 0.4 ms", // nas pinged pi in the first round
+		}
+		for _, k := range r.Networks[0].Links {
+			if got := string(k.State) + " " + k.Note; got != want[k.A+" "+k.B] {
+				t.Errorf("%s <-> %s: %q, want %q", k.A, k.B, got, want[k.A+" "+k.B])
+			}
+		}
+		if r.AllOK() {
+			t.Error("AllOK")
+		}
+	})
+	t.Run("first end gets no reply", func(t *testing.T) {
+		l := pingLab(t, labNet)
+		l.fakes["pve1"].WriteStub("pingable", "")
+		k := onlyLink(t, statusLosingNas(l, labNet))
+		if k.State != LinkDown || k.Note != "last handshake 10m ago, no ping reply, and nas couldn't be reached again" {
+			t.Errorf("link: %s %q", k.State, k.Note)
+		}
+	})
+	t.Run("first end without ping", func(t *testing.T) {
+		l := pingLab(t, labNet)
+		l.fakes["pve1"].Uninstall("ping")
+		k := onlyLink(t, statusLosingNas(l, labNet))
+		if k.State != LinkIdle || k.Note != "last handshake 10m ago, not tested: no ping on pve1, and nas couldn't be reached again" {
+			t.Errorf("link: %s %q", k.State, k.Note)
+		}
+	})
 }
 
 // TestStatusPingsFromTheOtherEnd: the other end pings a link if the first
