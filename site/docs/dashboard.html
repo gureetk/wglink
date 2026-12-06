@@ -87,12 +87,13 @@ nothing while an apply runs. If a form's save is still on its way when you
 close the form with <code>esc</code>, its result no longer changes the screen: a
 failure is dropped with the form, and a change that went through is
 mentioned on the dashboard.</p>
-<p>You can build networks there too. <code>n</code> adds a node, reached over SSH, as a
-Proxmox container or VM, or as a phone. <code>c</code> connects nodes: check the ones
-to join, name a new network or one that exists, and pick a hub, IPv6 or
-preshared keys for a new one. The dashboard plans it next, so <code>a</code> applies
-it. Both forms change <code>wglink.yaml</code> the way <code>wglink node add</code> and
-<code>wglink connect</code> do.</p>
+<p>You can build networks there too. <code>n</code> adds a node: one reached over SSH, the
+machine wglink runs on (<code>local</code>), a Proxmox container or VM, or a phone
+(<code>manual</code>); an <code>exec</code> node is added with <code>wglink node add --exec</code>. <code>c</code>
+connects nodes: check the ones to join, name a new network or one that
+exists, and pick a hub, IPv6 or preshared keys for a new one. The dashboard
+plans it next, so <code>a</code> applies it. Both forms change <code>wglink.yaml</code> the way
+<code>wglink node add</code> and <code>wglink connect</code> do.</p>
 <pre><code>wglink  ~/infra/wglink.yaml  checked 12:04:05
 
 NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820

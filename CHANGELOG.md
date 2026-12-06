@@ -364,6 +364,29 @@ Notable changes to wglink. The format follows
   doesn't record. Before, it used a key file of that name if one was
   there, which could be someone else's. The plan line says "new key, as
   --adopt always makes one".
+- `plan` warns about an SSH node that wglink reaches at an address inside the
+  subnet of a network the plan changes on that node (a subnet the plan
+  gives or the state file records), as when every node is reached as
+  `root@10.99.0.N` for a network on 10.99.0.0/24: "wglink reaches it at
+  10.99.0.2, an address in lab's subnet 10.99.0.0/24, so a change to wg-lab
+  there can cut wglink off from it". Such a change, `wglink rotate` or a
+  new address above all, needs both ends to move together, so the end
+  written first is cut off from the other: the apply can't confirm the
+  change and the node's timer undoes it a minute later, at every attempt.
+  The warning says whether a timer is there to undo it (`--no-revert`, or a
+  node without systemd, have none) and to point the node's `ssh:` at an
+  address outside the tunnel first. Only a host that is an address is read
+  (as `ssh -G` gives it), not a name that resolves into the tunnel. Nothing
+  else about `plan` or `apply` changes.
+- `wglink init` writes a `.gitignore` that lists `*.conf` and
+  `wglink.state.json*.bak` as well as the lock file, so an exported config
+  (with a device's private key), which the README has the user write into
+  the inventory's directory, and the state file's backups aren't committed
+  with it. A directory that already has a `.gitignore` keeps it, as before.
+- Writing `wglink.yaml` or the state file never leaves it wider than 0644:
+  a file that keeps its mode when rewritten (a file made private stays
+  private) loses any permission that 0644 lacks. Before, a file someone had
+  made group- or world-writable, or executable, was written back the same.
 
 ### Fixed
 
@@ -907,6 +930,40 @@ Notable changes to wglink. The format follows
   `wglink.yaml`, a guest `web` with VM ID 101 overwrote `web-101`. It now
   adds a number from 2 on until the name is free (`web-101-2`), and
   `--add` refuses to replace a node whatever name it comes to.
+- README statements that were too strong or incomplete, corrected to the
+  code as it is now (CF-34):
+  - Restarts: not only a new address, port or MTU restarts an interface, but
+    also forwarding turned on or off, an IPv6 forwarding hook that has gone
+    missing from a hub's config, new or changed routes (`wg-quick` adds
+    them only at start) and any `[Interface]` line wglink doesn't write.
+    Peer changes without new routes load live.
+  - Every write on a node with systemd enables `wg-quick@IFACE` again, so a
+    unit someone disabled is enabled by the next `apply` that writes the
+    member; README said only that tunnels come back after a reboot.
+  - The undo timer: only SSH nodes with systemd and `systemd-run` have one.
+    Local, `exec`, `pct` and `qm` nodes and SSH nodes without systemd don't
+    (a guest depends on its host's), and `--no-revert` turns it off.
+    README, the features list and the site's front page said a change that
+    cuts wglink off from a node is always undone (CF-35).
+  - A hub forwards for its WireGuard interface alone, which is not "nothing
+    else on the machine changes": what arrives through the tunnel is passed
+    on to wherever the hub's routes lead, its LAN or the internet as well as
+    other spokes, unless its firewall stops it. wglink touches no firewall
+    rule.
+  - The dashboard's `n` adds `local` nodes as well as SSH, `pct`, `qm` and
+    manual ones.
+  - The node scripts are POSIX `sh`, tested under dash, bash and busybox,
+    and use a few common tools beyond the shell and `wireguard-tools`:
+    `awk`, `sed`, `install`, `mktemp` (for `discover`), `sha256sum` (with
+    preshared keys) and `flock` where there is one. README listed only
+    `sh`, `ip` and `wireguard-tools`. A script that is cut off now cleans
+    up under dash and busybox too (CF-16).
+  - "Keeps a backup of every config it replaces": wglink keeps none of a
+    config in which it replaced a key (CF-16), and the features list says
+    so. It also says that one command at a time changes an inventory, not
+    only one `apply`.
+  - The Phones section says that an exported config holds a private key,
+    and what `init`'s `.gitignore` keeps out of git.
 
 ### Added
 

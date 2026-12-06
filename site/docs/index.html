@@ -104,8 +104,9 @@ when you care: a host part (<code>.10</code>), a full address, a subnet or a por
 IPv6 subnet and every pair of peers a preshared key, and replace keys with
 one command.</li>
 <li><strong>Plan before you apply.</strong> Every change is previewed. Peer changes load
-live with <code>wg syncconf</code>; only changes to <code>[Interface]</code>, such as the
-address, port or MTU, restart an interface.</li>
+live with <code>wg syncconf</code>; a change to the interface itself, such as its
+address, port, MTU or forwarding, or to the routes it carries, restarts
+it.</li>
 <li><strong>Drift detection.</strong> Edits made by hand on a machine show up in <code>plan</code> and
 <code>status</code>, and <code>apply</code> puts the file back.</li>
 <li><strong>Health at a glance.</strong> <code>status</code> judges every link from handshakes and pings
@@ -114,13 +115,16 @@ monitoring, and has <code>--local</code> mode for checking one machine by itself
 <code>wglink ui</code> keeps it all on screen, with plan and apply a key away (in
 the wglink-ui build).</li>
 <li><strong>Agentless.</strong> wglink sends small POSIX <code>sh</code> scripts over stdin to the
-machines it manages. They need only <code>wireguard-tools</code>, and nothing of
-wglink's stays running on them.</li>
+machines it manages. Besides <code>wireguard-tools</code> they need only what a base
+Linux system has (see <a href="install.html">Install</a>), and nothing of wglink's stays
+running on them.</li>
 <li><strong>Careful by default.</strong> wglink won't overwrite configs it didn't write or
 take over interfaces it didn't set up, removes only what its own state
-file records, keeps a backup of every config it replaces, and lets only
-one <code>apply</code> run at a time per inventory. A change that cuts wglink off
-from an SSH node is undone by the node itself a minute later.</li>
+file records, keeps a copy of each config it replaces (none of one whose
+key it replaced), and lets only one command that changes an inventory run
+at a time. A change that cuts wglink off from an SSH node with systemd is
+undone by the node itself a minute later; other nodes have no such undo
+(step 5 of <a href="how-it-works.html">How it works</a>).</li>
 </ul>
 
 <nav class="pager" aria-label="Previous and next pages">

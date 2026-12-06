@@ -78,9 +78,9 @@ All 3 links are ok.</pre>
 <h2>Infrastructure habits, for your tunnels.</h2>
 <p>What wglink leaves behind are ordinary <code>wg-quick</code> configs that keep working without it.</p>
 <div class="cards">
-<div class="card"><p class="tag">wglink plan</p><h3>Plan before you apply</h3><p>Every change is previewed. Peer changes load live with <code>wg syncconf</code>; address, port and MTU changes restart the interface.</p></div>
+<div class="card"><p class="tag">wglink plan</p><h3>Plan before you apply</h3><p>Every change is previewed. Peer changes load live with <code>wg syncconf</code>; a change to the interface itself, such as its address, port or MTU, or to the routes it carries, restarts it.</p></div>
 <div class="card"><p class="tag">wg genkey, on the node</p><h3>Keys stay home</h3><p>Each private key is made on the machine that uses it, and only public keys come back. Rotate them with one command, and add a preshared key for each pair.</p></div>
-<div class="card"><p class="tag">revert timer</p><h3>Safe changes over SSH</h3><p>A change that cuts wglink off from a node is undone by the node itself a minute later, unless wglink confirms it over a fresh connection.</p></div>
+<div class="card"><p class="tag">revert timer</p><h3>Safe changes over SSH</h3><p>A change that cuts wglink off from an SSH node with systemd is undone by the node itself a minute later, unless wglink confirms it over a fresh connection.</p></div>
 <div class="card"><p class="tag">wglink discover pve1</p><h3>Made for Proxmox</h3><p>List a host's containers and VMs and add them as nodes. Guests are reached through the host, so they need no SSH.</p></div>
 <div class="card"><p class="tag">--hub · routes · --ipv6</p><h3>Any shape of network</h3><p>Full mesh or hub-and-spoke, subnets routed through a member, IPv6 inside the tunnels, and phones set up with <code>wglink export</code>.</p></div>
 <div class="card"><p class="tag">wglink status --json</p><h3>Health at a glance</h3><p>Every link is judged from handshakes and pings through the tunnel, with JSON for scripts and exit codes for monitoring.</p></div>

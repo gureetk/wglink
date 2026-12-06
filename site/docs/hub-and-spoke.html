@@ -73,10 +73,16 @@ helps when only one machine can be reached from everywhere, such as a VPS,
 or for laptops and phones on the road:</p>
 <pre><code class="language-sh">wglink connect vps laptop phone --name road --hub vps
 </code></pre>
-<p>Spokes send the whole network's traffic to the hub, which forwards for its
-WireGuard interface alone, so nothing else on the machine changes. wglink
-turns that forwarding on outside wg-quick, because on Ubuntu 26.04 AppArmor
-confines wg-quick and its <code>PostUp</code> hooks can't:</p>
+<p>Spokes send the whole network's traffic to the hub, which passes it on.
+wglink turns forwarding on for the hub's WireGuard interface alone, not for
+the machine, and changes no firewall or routing setting. But forwarding on
+an interface covers what arrives on it, whatever the hub's routes then do
+with it: it goes to the other spokes, and also to the hub's own LAN or the
+internet, unless a firewall rule on the hub stops it. Where a spoke must not
+reach beyond the hub, add such a rule there. What arrives on the hub's
+other interfaces isn't forwarded because of this. wglink turns the
+forwarding on outside wg-quick, because on Ubuntu 26.04 AppArmor confines
+wg-quick and its <code>PostUp</code> hooks can't:</p>
 <ul>
 <li>each time wglink starts or restarts the interface;</li>
 <li>under systemd, each time <code>wg-quick@IFACE</code> starts, at boot too, through a

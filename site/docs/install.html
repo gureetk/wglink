@@ -106,15 +106,21 @@ named <code>wglink</code> (<code>wglink-ui_${VERSION}-1_amd64.deb</code>,
 <p>wglink runs on one machine, the <em>controller</em>, which can be one of the nodes
 too. Every node needs:</p>
 <ul>
-<li>Linux with <code>sh</code>, <code>ip</code> (iproute2) and <code>wireguard-tools</code> (<code>wg</code> and <code>wg-quick</code>).</li>
+<li>Linux with a POSIX <code>sh</code> (dash, bash and busybox's are tested), <code>ip</code>
+(iproute2) and <code>wireguard-tools</code> (<code>wg</code> and <code>wg-quick</code>), and the everyday
+tools that coreutils and busybox have, such as <code>awk</code>, <code>sed</code>, <code>install</code>
+and, for <code>discover</code> on a Proxmox host, <code>mktemp</code>.</li>
 <li>Root, or passwordless <code>sudo</code> for the user wglink connects as.</li>
 <li>The WireGuard kernel module, which Linux has included since 5.6, or
 <code>wireguard-go</code>. Where wglink runs <code>wg-quick</code> itself (a node without
 systemd), it runs it without <code>LOG_LEVEL</code>, so a <code>wireguard-go</code> started
 there writes no log.</li>
 <li>Optionally <code>ping</code> (for <code>status</code>; without it, a node's links are judged by
-handshakes alone, and <code>status</code> says they weren't tested) and systemd (so
-tunnels come back after a reboot).</li>
+handshakes alone, and <code>status</code> says they weren't tested), <code>flock</code> (so that
+two inventories' commands can't change the node at the same time; see
+&quot;More than one inventory on a node&quot;) and systemd (so tunnels come back
+after a reboot, and a change that cuts wglink off from an SSH node can be
+undone; see step 5 of <a href="how-it-works.html">How it works</a>).</li>
 <li>For a network with preshared keys, <code>sha256sum</code> (from coreutils or
 busybox) on each member wglink runs scripts on.</li>
 </ul>
