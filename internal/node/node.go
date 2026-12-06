@@ -10,7 +10,6 @@ import (
 	"embed"
 	"fmt"
 	"net/netip"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -47,8 +46,6 @@ type Node struct {
 	Dir     string // config directory; DefaultDir when empty
 	Service string // auto, systemd or none
 }
-
-var nameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 // run builds the named script with vars and runs it.
 func (n Node) run(ctx context.Context, name string, vars map[string]string) ([]byte, error) {
@@ -206,7 +203,7 @@ func (n Node) SetPSKs(ctx context.Context, iface string, psks map[string]string)
 	}
 	words := make([]string, 0, len(psks))
 	for peer, key := range psks {
-		if !nameRE.MatchString(peer) || !wgconf.ValidKey(key) {
+		if !wgconf.ValidNodeName(peer) || !wgconf.ValidKey(key) {
 			return fmt.Errorf("invalid preshared key for %q", peer)
 		}
 		words = append(words, peer+"="+key)
@@ -365,7 +362,7 @@ func checkConfig(text []byte) (wgconf.Interface, error) {
 	}
 	seen := map[string]string{}
 	for _, p := range i.Peers {
-		if !nameRE.MatchString(p.Name) {
+		if !wgconf.ValidNodeName(p.Name) {
 			return i, fmt.Errorf("invalid peer name %q", p.Name)
 		}
 		if !wgconf.ValidKey(p.PublicKey) {

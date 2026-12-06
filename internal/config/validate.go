@@ -10,13 +10,10 @@ import (
 	"github.com/gureetk/wglink/internal/wgconf"
 )
 
-var (
-	nodeNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	netNameRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,11}$`)
-)
+var netNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,11}$`)
 
 // ValidNodeName reports whether s can name a node.
-func ValidNodeName(s string) bool { return nodeNameRE.MatchString(s) }
+func ValidNodeName(s string) bool { return wgconf.ValidNodeName(s) }
 
 // ValidNetworkName reports whether s can name a network.
 func ValidNetworkName(s string) bool { return netNameRE.MatchString(s) }

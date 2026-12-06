@@ -37,3 +37,10 @@ func ReservedIface(s string) bool {
 	}
 	return false
 }
+
+// nodeRE is the pattern for node names: what an inventory takes, and what
+// the controller takes of a peer name it is to send to a node.
+var nodeRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// ValidNodeName reports whether s can name a node.
+func ValidNodeName(s string) bool { return nodeRE.MatchString(s) }
