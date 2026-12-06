@@ -27,6 +27,15 @@ type lab struct {
 	dir   string
 	fakes map[string]*nodetest.Fake
 	fresh func(node string) (runner.Runner, bool) // stands in for SSH's new connections
+	hosts map[string]string                       // stands in for what ssh -G says each SSH node's host is
+}
+
+// host is the lab's answer to "which host does ssh connect to".
+func (l *lab) host(_ context.Context, name string) (string, error) {
+	if h, ok := l.hosts[name]; ok {
+		return h, nil
+	}
+	return "", fmt.Errorf("no host known for %s", name)
 }
 
 func newLab(t testing.TB, names ...string) *lab {
@@ -80,6 +89,7 @@ func (l *lab) session(yaml string) *Session {
 	s.newRunner = func(n *config.Node) (runner.Runner, error) { return l.fakes[n.Name].Runner(), nil }
 	s.wgDir = func(name string) string { return l.fakes[name].Dir }
 	s.fresh = l.fresh
+	s.host = l.host
 	return s
 }
 

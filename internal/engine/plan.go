@@ -342,6 +342,7 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 	s.planForgets(p, scoped)
 	s.checkNodes(p, members)
 	s.checkRevert(p)
+	s.checkSSHPath(ctx, p)
 	return p, nil
 }
 

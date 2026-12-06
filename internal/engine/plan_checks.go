@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gureetk/wglink/internal/config"
@@ -49,6 +52,83 @@ func (s *Session) checkRevert(p *Plan) {
 func (s *Session) canRevert(p *Plan, name string) bool {
 	f := p.facts[name]
 	return f != nil && f.Systemd && f.Have["systemd-run"]
+}
+
+// checkSSHPath warns about an SSH node that wglink reaches at an address
+// inside the subnet of a network this plan changes on it. The connection
+// then runs through the tunnel being changed, and a change that needs both
+// ends to move together, a new key or address above all, cuts it: the end
+// written first can't talk to the other. With the node's timer, the apply
+// can't confirm the change and the timer undoes it, a minute later, at
+// every attempt; without one, nothing undoes it.
+//
+// It looks at the changes to an interface that exists (Live and Restart): a
+// new interface, or one that is down, has no connection running through it
+// yet. Only a host that is an address counts, as ssh -G gives it: a name
+// might resolve into the tunnel, but looking names up is not the plan's
+// business. A subnet that is changing counts under the state file's old
+// value as well as the new one.
+func (s *Session) checkSSHPath(ctx context.Context, p *Plan) {
+	type change struct {
+		np *NetPlan
+		mp *MemberPlan
+	}
+	var changes []change
+	var ssh []string
+	for _, np := range p.Networks {
+		for _, mp := range np.Members {
+			if mp.Action != Live && mp.Action != Restart {
+				continue
+			}
+			if _, isSSH := s.confirmer(mp.Node); isSSH {
+				changes = append(changes, change{np, mp})
+				if !slices.Contains(ssh, mp.Node) {
+					ssh = append(ssh, mp.Node)
+				}
+			}
+		}
+	}
+	hosts := map[string]netip.Addr{}
+	var mu sync.Mutex
+	s.each(ctx, ssh, func(ctx context.Context, name string) error {
+		h, ok := s.sshHost(ctx, name)
+		if !ok {
+			return nil
+		}
+		// With a zone, as for a link-local address, or as an IPv4 address in
+		// IPv6's form, a subnet wouldn't contain it as it is.
+		if a, err := netip.ParseAddr(h); err == nil {
+			mu.Lock()
+			hosts[name] = a.WithZone("").Unmap()
+			mu.Unlock()
+		}
+		return nil
+	})
+	for _, c := range changes {
+		host, ok := hosts[c.mp.Node]
+		if !ok {
+			continue
+		}
+		subnets := []netip.Prefix{c.np.Subnet, c.np.Subnet6}
+		if sn := s.State.Networks[c.np.Name]; sn != nil {
+			subnets = append(subnets, sn.Subnet, sn.Subnet6)
+		}
+		i := slices.IndexFunc(subnets, func(sub netip.Prefix) bool { return sub.Contains(host) })
+		if i < 0 {
+			continue
+		}
+		lead := fmt.Sprintf("%s: wglink reaches it at %s, an address in %s's subnet %s, so a change to %s there can cut wglink off from it", c.mp.Node, host, c.np.Name, subnets[i], c.np.Iface)
+		var tail string
+		switch {
+		case p.opts.NoRevert:
+			tail = ", and with --no-revert nothing undoes the change"
+		case !s.canRevert(p, c.mp.Node):
+			tail = fmt.Sprintf(", and as %s has no systemd, nothing there undoes the change", c.mp.Node)
+		default:
+			tail = fmt.Sprintf(". The apply then can't confirm the change, and %s undoes it within %s", c.mp.Node, s.RevertAfter)
+		}
+		p.warn("%s%s. Point the node's ssh: at an address that doesn't depend on this tunnel, such as its LAN address, before you change it", lead, tail)
+	}
 }
 
 // checkWGPorts reports the nodes where wg couldn't list its interfaces'
