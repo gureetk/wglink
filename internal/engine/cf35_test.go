@@ -158,6 +158,21 @@ func TestSSHHostInTheSubnetBeingLeft(t *testing.T) {
 	}
 }
 
+// And one that is being entered: an address already in the range a network
+// is about to get, where its new routes and addresses meet the connection.
+func TestSSHHostInTheSubnetBeingEntered(t *testing.T) {
+	l := cf35Lab(t, map[string]string{"pve1": "10.50.0.1", "nas": "192.168.1.20"})
+	moved := strings.Replace(cf35Net, "10.99.0.0/24", "10.50.0.0/24", 1)
+	p := cf35Plan(l, moved, Options{})
+	if m := members(p, "lab"); m["pve1"].Action != Restart {
+		t.Fatalf("plan:\n%s", render(p))
+	}
+	got := cf35Warnings(p)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "pve1: wglink reaches it at 10.50.0.1, an address in lab's subnet 10.50.0.0/24, ") {
+		t.Errorf("warnings: %q", got)
+	}
+}
+
 func TestSSHHostInsideTheIPv6Subnet(t *testing.T) {
 	l := newLab(t, "pve1", "nas", "pi")
 	v6 := strings.Replace(cf35Net, "port: 51820", "port: 51820, ipv6: 'fd12:3456:789a::/64'", 1)
