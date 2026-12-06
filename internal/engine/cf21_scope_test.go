@@ -92,8 +92,10 @@ func scopeOf(opts Options) string {
 func TestScopedApplyForgetsOnlyWhatThePlanShows(t *testing.T) {
 	withPhone := strings.Replace(base, "nodes:\n", "nodes:\n  phone: {manual: {}, endpoint: none}\n", 1)
 	phoneIn, phoneOut := withPhone+"  lab: {members: [pve1, nas, phone]}\n", withPhone+"  lab: {members: [pve1, nas]}\n"
-	homeIn := labThree + "  home: {members: [pve1, nas]}\n"
-	homeOut := labNet + "  home: {members: [pve1, nas], mtu: 1400}\n"
+	// pi stays in home, so a run with --net home asks pi about its
+	// interfaces too.
+	homeIn := labThree + "  home: {members: [pve1, pi]}\n"
+	homeOut := labNet + "  home: {members: [pve1, pi], mtu: 1400}\n"
 	gone := func(l *lab) {
 		if err := os.Remove(filepath.Join(l.fakes["pi"].Dir, "wg-lab.conf")); err != nil {
 			l.t.Fatal(err)
