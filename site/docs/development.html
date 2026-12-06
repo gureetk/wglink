@@ -80,8 +80,9 @@ opt-in:</p>
 <p>To release, add the version's section to <code>CHANGELOG.md</code>, then push a <code>vX.Y.Z</code>
 tag, or run the <strong>release</strong> workflow from the Actions tab with the version;
 it then releases the head of the branch you run it on. Either way it tests,
-builds the archives and packages with <code>scripts/release.sh</code> without write
-access, attests them, and publishes them from a separate job. A published
+builds the archives and packages of both builds, <code>wglink</code> and <code>wglink-ui</code>
+(the <code>ui</code> build tag), with <code>scripts/release.sh</code> without write access,
+attests them, and publishes them from a separate job. A published
 version never changes: the workflow stops if the version has a release
 already or its tag points at another commit, so a bad release is followed by
 a new patch version. The packages come from

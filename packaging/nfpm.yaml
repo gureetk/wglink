@@ -2,7 +2,13 @@
 # VERSION, ARCH (amd64, arm64 or arm7) and DIR, the built release folder, and
 # with SOURCE_DATE_EPOCH, the commit's time, which nfpm gives every file and
 # the packages themselves so that each build of a commit is the same.
-name: wglink
+#
+# It runs once for each build: NAME is the package, wglink or wglink-ui (the
+# build with the dashboard), OTHER is the other one, and SUMMARY the first
+# line of the description. Both install /usr/bin/wglink, so each conflicts
+# with the other, and on Debian replaces it: installing one removes the
+# other.
+name: ${NAME}
 arch: ${ARCH}
 platform: linux
 version: ${VERSION}
@@ -14,7 +20,7 @@ vendor: gureet
 homepage: https://github.com/gureetk/wglink
 license: MIT
 description: |-
-  Connect Linux machines over WireGuard from one inventory file.
+  ${SUMMARY}
   wglink plans and applies wg-quick configs over SSH, local commands and
   Proxmox guests, with no agent. Private keys are made on the machines
   that use them.
@@ -24,8 +30,14 @@ description: |-
 overrides:
   deb:
     recommends: [openssh-client, wireguard-tools]
+    conflicts: ["${OTHER}"]
+    replaces: ["${OTHER}"]
   rpm:
     recommends: [openssh-clients, wireguard-tools]
+    # Not replaces, which nfpm writes as Obsoletes for rpm: dnf would then
+    # turn an install of one into the other. "dnf install --allowerasing"
+    # swaps them.
+    conflicts: ["${OTHER}"]
 
 # Not this machine's name, so that every build of a commit is the same.
 rpm:
@@ -53,19 +65,19 @@ contents:
     packager: rpm
   - expand: true
     src: ${DIR}/LICENSE
-    dst: /usr/share/doc/wglink/copyright
+    dst: /usr/share/doc/${NAME}/copyright
     packager: deb
   - expand: true
     src: ${DIR}/LICENSE
-    dst: /usr/share/licenses/wglink/LICENSE
+    dst: /usr/share/licenses/${NAME}/LICENSE
     type: license
     packager: rpm
   - expand: true
     src: ${DIR}/README.md
-    dst: /usr/share/doc/wglink/README.md
+    dst: /usr/share/doc/${NAME}/README.md
   - expand: true
     src: ${DIR}/CHANGELOG.md
-    dst: /usr/share/doc/wglink/CHANGELOG.md
+    dst: /usr/share/doc/${NAME}/CHANGELOG.md
   - expand: true
     src: ${DIR}/THIRD_PARTY_LICENSES
-    dst: /usr/share/doc/wglink/THIRD_PARTY_LICENSES
+    dst: /usr/share/doc/${NAME}/THIRD_PARTY_LICENSES
