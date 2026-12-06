@@ -417,7 +417,9 @@ Notable changes to wglink. The format follows
   when that node had nothing of the network any more or was a manual node.
   `apply` now forgets a member only where its plan lists it, so such a
   member keeps its record until a plan that includes its node, such as one
-  without `--node`, lists it as "forget only".
+  without `--node`, lists it as "forget only". For a manual node that left
+  a network, that plan and its `apply` also say to delete its config there
+  by hand; the old cleanup dropped the record without either line.
 - SSH nodes work when the directory for ssh's shared connections is too
   long. Their sockets went to `wglink-ssh` in `$XDG_RUNTIME_DIR`, or in the
   cache directory when that wasn't set, and a Unix socket's path is limited:
