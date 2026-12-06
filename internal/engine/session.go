@@ -52,6 +52,7 @@ type Session struct {
 	newRunner func(n *config.Node) (runner.Runner, error)
 	wgDir     func(node string) string
 	fresh     func(node string) (runner.Runner, bool)
+	host      func(ctx context.Context, node string) (string, error) // for an SSH node, what ssh -G says its host is
 
 	mu        sync.Mutex
 	runners   map[string]runner.Runner
@@ -277,8 +278,17 @@ func (s *Session) Node(name string) (node.Node, error) {
 }
 
 // confirmer returns a runner that opens a new connection to the node, and
-// whether its changes need confirming that way: only SSH nodes can be cut
-// off by their own tunnel changing.
+// whether a change to the node is confirmed over it and undone by a timer
+// on the node if it isn't. Only a node that wglink reaches over its own SSH
+// connection gets both: that connection can run through the tunnel being
+// changed, and the timer needs a node wglink connects to itself. Others
+// have neither, though they can lose their path too: a local node is this
+// machine; an exec node is reached through whatever its command does, which
+// wglink can't see; a guest (pct, qm) is reached through its host, so a
+// change to the host's own tunnel cuts the guest off with it (the host's
+// timer, if it has one, undoes that change), while one to the guest's own
+// tunnel can't. A change that cuts those off has nothing to undo it.
+// checkSSHPath warns about SSH nodes whose connection is the tunnel.
 func (s *Session) confirmer(name string) (runner.Runner, bool) {
 	if s.fresh != nil {
 		return s.fresh(name)
@@ -291,6 +301,25 @@ func (s *Session) confirmer(name string) (runner.Runner, bool) {
 		return sr.Fresh(), true
 	}
 	return nil, false
+}
+
+// sshHost returns the host ssh connects to for a node reached over SSH, as
+// ssh -G resolves it, and false for any other node or if ssh -G can't say.
+func (s *Session) sshHost(ctx context.Context, name string) (string, bool) {
+	if s.host != nil {
+		h, err := s.host(ctx, name)
+		return h, err == nil
+	}
+	r, err := s.Runner(name)
+	if err != nil {
+		return "", false
+	}
+	sr, ok := r.(runner.SSH)
+	if !ok {
+		return "", false
+	}
+	h, err := sr.Host(ctx)
+	return h, err == nil
 }
 
 // Endpoint returns where peers dial a node: its endpoint setting, or for

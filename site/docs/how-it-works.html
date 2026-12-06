@@ -94,12 +94,20 @@ port and addresses count as in use too.</p>
 </li>
 <li>
 <p><strong>Diff.</strong> wglink renders each member's <code>wg-quick</code> config and compares it
-with what's on the node. Peer changes can load live. Address, port and MTU
-changes need a restart, and so does any line in <code>[Interface]</code> that
-wglink doesn't write there, such as a <code>PostUp</code>, <code>DNS</code> or <code>Table</code> added
-by hand: <code>wg-quick</code> reads those only when the interface starts, and a
-live load would leave what they did as it is. The plan line says
-&quot;settings in [Interface] that wglink doesn't write&quot;, without the line.
+with what's on the node. Peer changes can load live, but <code>wg-quick</code> reads
+the rest of the config only when the interface starts, so a restart is
+needed for:</p>
+<ul>
+<li>a new address, port or MTU, and forwarding turned on or off (an
+IPv6 forwarding hook that has gone missing from a hub's config too);</li>
+<li>a change to the routes: the subnets that peers carry beyond their own
+addresses, as with <code>wglink routes</code>, are added as routes only at start;</li>
+<li>any line in <code>[Interface]</code> that wglink doesn't write there, such as a
+<code>PostUp</code>, <code>DNS</code> or <code>Table</code> added by hand, since a live load would leave
+what it did as it is. The plan line says &quot;settings in [Interface] that
+wglink doesn't write&quot;, without the line.</li>
+</ul>
+<p>The plan marks each member <code>live</code> or <code>restart</code>, with the reason.
 A config whose hash no longer matches the last
 apply was edited by hand, unless it is exactly the config wglink would
 write: then an apply stopped after putting it in place and before
@@ -114,15 +122,18 @@ earlier config while <code>plan</code> said it was up to date.</p>
 its private key, and the node inserts the key as it writes the file. The
 change is loaded with <code>wg syncconf</code> or by restarting <code>wg-quick</code>, through
 systemd's <code>wg-quick@IFACE</code> where it's available, so tunnels come back
-after a reboot. <code>wg syncconf</code> loads peers and keys only, so a node takes
-a live change only over the config the plan compared it with. If the
-node holds another one by then, because someone edited it or the node
-undid an earlier change in the meantime (step 5), the node changes
-nothing, <code>apply</code> stops, and the next <code>plan</code> starts from what is there.
-In the same way a node creates an interface only if it still has no
-config for it. A restart loads the whole config, so it doesn't depend
-on what was there before; the node still checks, as before, that the
-config it replaces has wglink's marker or <code>--adopt</code> was given.</p>
+after a reboot. Each write there also enables the unit, every time: one
+you disabled by hand is enabled again by the next <code>apply</code> that writes
+that member (<code>service: none</code> leaves systemd out). <code>wg syncconf</code> loads
+peers and keys only, so a node takes a live change only over the config
+the plan compared it with. If the node holds another one by then,
+because someone edited it or the node undid an earlier change in the
+meantime (step 5), the node changes nothing, <code>apply</code> stops, and the
+next <code>plan</code> starts from what is there. In the same way a node creates an
+interface only if it still has no config for it. A restart loads the
+whole config, so it doesn't depend on what was there before; the node
+still checks, as before, that the config it replaces has wglink's marker
+or <code>--adopt</code> was given.</p>
 <p><code>apply</code> holds the inventory's lock from its first change to its last,
 and each script that changes a node holds a lock on that node while it
 runs (see &quot;One command at a time&quot; and &quot;More than one inventory on a
@@ -133,12 +144,35 @@ node&quot;).</p>
 there that puts the previous config back. After the change, it opens a
 new SSH connection and cancels the timer. If the change cut off the route
 wglink uses, the new connection fails, and a minute later the node undoes
-the change by itself. <code>--no-revert</code> turns this off. A confirmation that
-arrives just as the timer runs out can't cross it: the node keeps one
-file per unconfirmed change, the confirmation and the timer each rename
-it before they act, and only the one whose rename works goes on. So
-either <code>apply</code> reports the change as kept and it is, or it reports that
-the timer undid it and the previous config is back.</p>
+the change by itself. <code>--no-revert</code> turns this off.</p>
+<p>Only a node that wglink reaches over its own SSH connection, and that
+has systemd with <code>systemd-run</code>, gets the timer; <code>plan</code> warns about an
+SSH node without it. A local node is the machine wglink runs on, and
+wglink can't tell what an <code>exec</code> command goes through. A guest reached
+through an SSH host (<code>pct</code>, <code>qm</code>) has its host's connection: its own
+tunnel can't cut that, but a change to the host's can, for the guest as
+well, and only the host's timer undoes it. A change that cuts off a
+node of these kinds is not undone.</p>
+<p>An SSH node that wglink reaches at an address inside the subnet of a
+network it changes there can fail every time: the connection runs
+through the tunnel being changed, and a new key or address has to reach
+both ends at once, so the end written first is cut off from the other.
+A <code>wglink rotate</code> of nodes reached as <code>root@10.99.0.2</code> in a network on
+10.99.0.0/24 ends that way: the new connection fails, the timer undoes
+the change a minute later, and the next attempt does the same. <code>plan</code>
+warns about each such node (&quot;wglink reaches it at 10.99.0.2, an address
+in lab's subnet 10.99.0.0/24, so a change to wg-lab there can cut
+wglink off from it&quot;); the subnet is the one the plan gives or the state
+file records. Point the node's <code>ssh:</code> at an address that doesn't run
+through the tunnel, such as its LAN address, and give the node an
+<code>endpoint:</code> if it has none, since an SSH node's endpoint is its SSH host
+unless set. <code>plan</code> reads the host only as an address, as <code>ssh -G</code> gives
+it, so a host name that resolves into the tunnel isn't caught.</p>
+<p>A confirmation that arrives just as the timer runs out can't cross it:
+the node keeps one file per unconfirmed change, the confirmation and
+the timer each rename it before they act, and only the one whose rename
+works goes on. So either <code>apply</code> reports the change as kept and it is,
+or it reports that the timer undid it and the previous config is back.</p>
 <p>The timer puts back what was there before the change: the config, the
 interface up or down, its unit enabled or not, and a hub's drop-in. An
 interface the change created is taken down and its config deleted. One

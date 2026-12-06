@@ -42,3 +42,45 @@ func TestWriteMissingDir(t *testing.T) {
 		t.Error("Write into a missing directory succeeded")
 	}
 }
+
+// Write keeps the mode of a file that is there, but never one that has a
+// permission perm doesn't: a file somebody made group-writable, or
+// executable, comes out as wide as perm asked for at most.
+func TestWriteNeverWidensTheMode(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		have, asked os.FileMode
+		want        os.FileMode
+	}{
+		{"narrower stays", 0o600, 0o644, 0o600},
+		{"same", 0o644, 0o644, 0o644},
+		{"group-writable", 0o664, 0o644, 0o644},
+		{"world-writable", 0o666, 0o644, 0o644},
+		{"executable", 0o755, 0o644, 0o644},
+		{"wider than a private ask", 0o644, 0o600, 0o600},
+		{"world-readable, private ask", 0o604, 0o600, 0o600},
+		{"group read stays", 0o640, 0o644, 0o640},
+		{"only what both have", 0o660, 0o644, 0o640},
+		{"nothing asked", 0o644, 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "f")
+			if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, c.have); err != nil { // not the umask's
+				t.Fatal(err)
+			}
+			if err := Write(path, []byte("new"), c.asked); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm() != c.want {
+				t.Errorf("a file at %04o written with %04o is %04o, want %04o", c.have, c.asked, fi.Mode().Perm(), c.want)
+			}
+		})
+	}
+}

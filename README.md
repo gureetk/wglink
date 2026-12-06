@@ -47,8 +47,9 @@ All 3 links are ok.
   IPv6 subnet and every pair of peers a preshared key, and replace keys with
   one command.
 - **Plan before you apply.** Every change is previewed. Peer changes load
-  live with `wg syncconf`; only changes to `[Interface]`, such as the
-  address, port or MTU, restart an interface.
+  live with `wg syncconf`; a change to the interface itself, such as its
+  address, port, MTU or forwarding, or to the routes it carries, restarts
+  it.
 - **Drift detection.** Edits made by hand on a machine show up in `plan` and
   `status`, and `apply` puts the file back.
 - **Health at a glance.** `status` judges every link from handshakes and pings
@@ -57,13 +58,16 @@ All 3 links are ok.
   `wglink ui` keeps it all on screen, with plan and apply a key away (in
   the wglink-ui build).
 - **Agentless.** wglink sends small POSIX `sh` scripts over stdin to the
-  machines it manages. They need only `wireguard-tools`, and nothing of
-  wglink's stays running on them.
+  machines it manages. Besides `wireguard-tools` they need only what a base
+  Linux system has (see [Install](#install)), and nothing of wglink's stays
+  running on them.
 - **Careful by default.** wglink won't overwrite configs it didn't write or
   take over interfaces it didn't set up, removes only what its own state
-  file records, keeps a backup of every config it replaces, and lets only
-  one `apply` run at a time per inventory. A change that cuts wglink off
-  from an SSH node is undone by the node itself a minute later.
+  file records, keeps a copy of each config it replaces (none of one whose
+  key it replaced), and lets only one command that changes an inventory run
+  at a time. A change that cuts wglink off from an SSH node with systemd is
+  undone by the node itself a minute later; other nodes have no such undo
+  (step 5 of [How it works](#how-it-works)).
 
 ## Install
 
@@ -118,15 +122,21 @@ go install -tags ui github.com/gureetk/wglink/cmd/wglink@latest
 wglink runs on one machine, the *controller*, which can be one of the nodes
 too. Every node needs:
 
-- Linux with `sh`, `ip` (iproute2) and `wireguard-tools` (`wg` and `wg-quick`).
+- Linux with a POSIX `sh` (dash, bash and busybox's are tested), `ip`
+  (iproute2) and `wireguard-tools` (`wg` and `wg-quick`), and the everyday
+  tools that coreutils and busybox have, such as `awk`, `sed`, `install`
+  and, for `discover` on a Proxmox host, `mktemp`.
 - Root, or passwordless `sudo` for the user wglink connects as.
 - The WireGuard kernel module, which Linux has included since 5.6, or
   `wireguard-go`. Where wglink runs `wg-quick` itself (a node without
   systemd), it runs it without `LOG_LEVEL`, so a `wireguard-go` started
   there writes no log.
 - Optionally `ping` (for `status`; without it, a node's links are judged by
-  handshakes alone, and `status` says they weren't tested) and systemd (so
-  tunnels come back after a reboot).
+  handshakes alone, and `status` says they weren't tested), `flock` (so that
+  two inventories' commands can't change the node at the same time; see
+  "More than one inventory on a node") and systemd (so tunnels come back
+  after a reboot, and a change that cuts wglink off from an SSH node can be
+  undone; see step 5 of [How it works](#how-it-works)).
 - For a network with preshared keys, `sha256sum` (from coreutils or
   busybox) on each member wglink runs scripts on.
 
@@ -298,6 +308,13 @@ only once it is written. A config that can't be written, say because `-o`
 names a directory or the program reading the output isn't there, leaves
 everything as it was, so the export can just be run again.
 
+An exported config holds the device's private key, so keep it out of git
+if the inventory's directory is a repository: `wglink init` writes a
+`.gitignore` there that lists `*.conf` (and the state file's backups and
+the lock file), and leaves `wglink.yaml` and `wglink.state.json` to git. A
+directory that already has a `.gitignore` keeps it as it is; add those
+lines to it, or write the config somewhere else with `-o`.
+
 `-o` writes a new file that only you can read and moves it into place. A
 path that is already there must be a regular file: `export` refuses a
 symlink, a FIFO or a device (`-o /dev/stdout` included), which the move
@@ -325,10 +342,17 @@ or for laptops and phones on the road:
 wglink connect vps laptop phone --name road --hub vps
 ```
 
-Spokes send the whole network's traffic to the hub, which forwards for its
-WireGuard interface alone, so nothing else on the machine changes. wglink
-turns that forwarding on outside wg-quick, because on Ubuntu 26.04 AppArmor
-confines wg-quick and its `PostUp` hooks can't:
+Spokes send the whole network's traffic to the hub, which passes it on.
+wglink turns forwarding on for the hub's WireGuard interface alone, not for
+the machine, and writes no firewall rule. Forwarding on an interface covers
+what arrives on it, and that goes wherever the hub's routes lead: to the
+other spokes, and also to the hub's own LAN or the internet, unless a
+firewall rule on the hub stops it. Where a spoke must not reach beyond the
+hub, add such a rule there. What arrives on the hub's other interfaces isn't
+forwarded because of this.
+
+wglink turns the forwarding on outside wg-quick, because on Ubuntu 26.04
+AppArmor confines wg-quick and its `PostUp` hooks can't:
 - each time wglink starts or restarts the interface;
 - under systemd, each time `wg-quick@IFACE` starts, at boot too, through a
   drop-in that wglink adds,
@@ -912,12 +936,13 @@ close the form with `esc`, its result no longer changes the screen: a
 failure is dropped with the form, and a change that went through is
 mentioned on the dashboard.
 
-You can build networks there too. `n` adds a node, reached over SSH, as a
-Proxmox container or VM, or as a phone. `c` connects nodes: check the ones
-to join, name a new network or one that exists, and pick a hub, IPv6 or
-preshared keys for a new one. The dashboard plans it next, so `a` applies
-it. Both forms change `wglink.yaml` the way `wglink node add` and
-`wglink connect` do.
+You can build networks there too. `n` adds a node: one reached over SSH, the
+machine wglink runs on (`local`), a Proxmox container or VM, or a phone
+(`manual`); an `exec` node is added with `wglink node add --exec`. `c`
+connects nodes: check the ones to join, name a new network or one that
+exists, and pick a hub, IPv6 or preshared keys for a new one. The dashboard
+plans it next, so `a` applies it. Both forms change `wglink.yaml` the way
+`wglink node add` and `wglink connect` do.
 
 ```
 wglink  ~/infra/wglink.yaml  checked 12:04:05
@@ -959,12 +984,19 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    from `wglink.yaml` while `--net` names another, keeps running, so its
    port and addresses count as in use too.
 3. **Diff.** wglink renders each member's `wg-quick` config and compares it
-   with what's on the node. Peer changes can load live. Address, port and MTU
-   changes need a restart, and so does any line in `[Interface]` that
-   wglink doesn't write there, such as a `PostUp`, `DNS` or `Table` added
-   by hand: `wg-quick` reads those only when the interface starts, and a
-   live load would leave what they did as it is. The plan line says
-   "settings in [Interface] that wglink doesn't write", without the line.
+   with what's on the node. Peer changes can load live, but `wg-quick` reads
+   the rest of the config only when the interface starts, so a restart is
+   needed for:
+   - a new address, port or MTU, and forwarding turned on or off (an
+     IPv6 forwarding hook that has gone missing from a hub's config too);
+   - a change to the routes: the subnets that peers carry beyond their own
+     addresses, as with `wglink routes`, are added as routes only at start;
+   - any line in `[Interface]` that wglink doesn't write there, such as a
+     `PostUp`, `DNS` or `Table` added by hand, since a live load would leave
+     what it did as it is. The plan line says "settings in [Interface] that
+     wglink doesn't write", without the line.
+
+   The plan marks each member `live` or `restart`, with the reason.
    A config whose hash no longer matches the last
    apply was edited by hand, unless it is exactly the config wglink would
    write: then an apply stopped after putting it in place and before
@@ -977,15 +1009,18 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    its private key, and the node inserts the key as it writes the file. The
    change is loaded with `wg syncconf` or by restarting `wg-quick`, through
    systemd's `wg-quick@IFACE` where it's available, so tunnels come back
-   after a reboot. `wg syncconf` loads peers and keys only, so a node takes
-   a live change only over the config the plan compared it with. If the
-   node holds another one by then, because someone edited it or the node
-   undid an earlier change in the meantime (step 5), the node changes
-   nothing, `apply` stops, and the next `plan` starts from what is there.
-   In the same way a node creates an interface only if it still has no
-   config for it. A restart loads the whole config, so it doesn't depend
-   on what was there before; the node still checks, as before, that the
-   config it replaces has wglink's marker or `--adopt` was given.
+   after a reboot. Each write there also enables the unit, every time: one
+   you disabled by hand is enabled again by the next `apply` that writes
+   that member (`service: none` leaves systemd out). `wg syncconf` loads
+   peers and keys only, so a node takes a live change only over the config
+   the plan compared it with. If the node holds another one by then,
+   because someone edited it or the node undid an earlier change in the
+   meantime (step 5), the node changes nothing, `apply` stops, and the
+   next `plan` starts from what is there. In the same way a node creates an
+   interface only if it still has no config for it. A restart loads the
+   whole config, so it doesn't depend on what was there before; the node
+   still checks, as before, that the config it replaces has wglink's marker
+   or `--adopt` was given.
 
    `apply` holds the inventory's lock from its first change to its last,
    and each script that changes a node holds a lock on that node while it
@@ -995,12 +1030,38 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    there that puts the previous config back. After the change, it opens a
    new SSH connection and cancels the timer. If the change cut off the route
    wglink uses, the new connection fails, and a minute later the node undoes
-   the change by itself. `--no-revert` turns this off. A confirmation that
-   arrives just as the timer runs out can't cross it: the node keeps one
-   file per unconfirmed change, the confirmation and the timer each rename
-   it before they act, and only the one whose rename works goes on. So
-   either `apply` reports the change as kept and it is, or it reports that
-   the timer undid it and the previous config is back.
+   the change by itself. `--no-revert` turns this off.
+
+   Only a node that wglink reaches over its own SSH connection, and that
+   has systemd with `systemd-run`, gets the timer; `plan` warns about an
+   SSH node without it. A local node is the machine wglink runs on, and
+   wglink can't tell what an `exec` command goes through. A guest reached
+   through an SSH host (`pct`, `qm`) has its host's connection: its own
+   tunnel can't cut that, but a change to the host's can, for the guest as
+   well, and only the host's timer undoes it. A change that cuts off a
+   node of these kinds is not undone.
+
+   An SSH node that wglink reaches at an address inside the subnet of a
+   network it changes there can fail every time: the connection runs
+   through the tunnel being changed, and a new key or address has to reach
+   both ends at once, so the end written first is cut off from the other.
+   A `wglink rotate` of nodes reached as `root@10.99.0.2` in a network on
+   10.99.0.0/24 ends that way: the new connection fails, the timer undoes
+   the change a minute later, and the next attempt does the same. `plan`
+   warns about each such node ("wglink reaches it at 10.99.0.2, an address
+   in lab's subnet 10.99.0.0/24, so a change to wg-lab there can cut
+   wglink off from it"); the subnet is the one the plan gives or the state
+   file records. Point the node's `ssh:` at an address that doesn't run
+   through the tunnel, such as its LAN address, and give the node an
+   `endpoint:` if it has none, since an SSH node's endpoint is its SSH host
+   unless set. `plan` reads the host only as an address, as `ssh -G` gives
+   it, so a host name that resolves into the tunnel isn't caught.
+
+   A confirmation that arrives just as the timer runs out can't cross it:
+   the node keeps one file per unconfirmed change, the confirmation and
+   the timer each rename it before they act, and only the one whose rename
+   works goes on. So either `apply` reports the change as kept and it is,
+   or it reports that the timer undid it and the previous config is back.
 
    The timer puts back what was there before the change: the config, the
    interface up or down, its unit enabled or not, and a hub's drop-in. An
