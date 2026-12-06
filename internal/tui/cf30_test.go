@@ -370,6 +370,43 @@ func TestCtrlCStopsAnApply(t *testing.T) {
 
 // TestFailedApplyIsNotCalledStopped: an apply that fails by itself still
 // says it failed.
+// TestApplyEndsWithTheProgram: an apply's context comes from the one the
+// dashboard was started with, which "wglink ui" ends on SIGINT and SIGTERM
+// (signal.NotifyContext in the root command). So SIGTERM to the dashboard
+// stops an apply that is running, as it stops "wglink apply", before the
+// program ends; with a context of its own the apply went on.
+func TestApplyEndsWithTheProgram(t *testing.T) {
+	plan := &engine.Plan{Networks: []*engine.NetPlan{{
+		Name: "lab", Iface: "wg-lab", Subnet: netip.MustParsePrefix("10.99.0.0/24"), Port: 51820,
+		Members: []*engine.MemberPlan{{Node: "pve1", Addr: netip.MustParseAddr("10.99.0.1"), Action: engine.Live, Reasons: []string{"add peer nas"}}},
+	}}}
+	f := &fake{report: &engine.Report{Networks: []*engine.NetReport{network("lab", engine.LinkOK)}}, plan: plan}
+	b := &slowApply{fake: f, started: make(chan struct{})}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	var m tea.Model = New(ctx, b, "x", time.Minute, false)
+	m, _ = m.Update(statusMsg{r: f.report, at: time.Now()})
+	m, cmd := press(t, m, char('p'))
+	m = run(t, m, cmd)
+	m, _ = press(t, m, char('a'))
+	_, apply := press(t, m, char('y'))
+	if apply == nil {
+		t.Fatal("no apply")
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- apply() }()
+	<-b.started
+	stop() // what SIGTERM does to the program's context
+	select {
+	case msg := <-result:
+		if r, ok := msg.(applyMsg); !ok || !errors.Is(r.err, context.Canceled) {
+			t.Errorf("the apply ended with %#v; want its context canceled", msg)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the apply went on after the dashboard's context ended")
+	}
+}
+
 func TestFailedApplyIsNotCalledStopped(t *testing.T) {
 	var m tea.Model = New(context.Background(), &fake{report: &engine.Report{}}, "x", time.Minute, false)
 	m, _ = m.Update(applyMsg{log: []string{"pve1: removed wg-old"}, err: errors.New("nas: connection refused")})
