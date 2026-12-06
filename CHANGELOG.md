@@ -237,6 +237,10 @@ Notable changes to wglink. The format follows
   one member has no link, so before, its node could be unreachable or its
   interface down and `--exit-code` exited 0; and a node that couldn't be
   reached didn't count where its peer vouched for the link.
+  `status --local --exit-code` also exits 2 for an interface it couldn't
+  read (a name wglink doesn't read, one `wg` can't show, a link that isn't
+  WireGuard) and when `wg` couldn't list the interfaces, so on a node where
+  `wg` can't list them it always does.
 - `status` says when a change an apply made on a member waits for its
   confirmation, as `plan` does: "a change waits for its confirmation" while
   the node's timer runs, "a change wasn't confirmed, and no timer will undo

@@ -134,6 +134,14 @@ digits and <code>_=+.-</code>, or a leading <code>-</code>) is listed as not rea
 can't list the interfaces, as under Ubuntu 26.04's AppArmor profile with a
 <code>/run/wireguard</code>, only those wglink wrote configs for are shown, and status
 says so. It also runs when no <code>wglink.yaml</code> is found.</p>
+<p><code>status --local --exit-code</code> exits 2 unless every interface is up and read
+and every peer is <code>ok</code>: an interface not read, one <code>wg</code> can't show, a link
+that isn't WireGuard and an incomplete list each count. So on a node where
+<code>wg</code> can't list its interfaces, it always exits 2, as status can't vouch
+for what it can't see. In <code>status --local --json</code>, <code>list_failed</code> is <code>true</code>
+when <code>wg</code> couldn't list the interfaces, and each interface has a <code>pending</code>
+and a <code>note</code> as members do (all three are left out when there is nothing
+to say).</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="commands.html"><span>Previous</span>Commands</a>

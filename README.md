@@ -838,6 +838,15 @@ can't list the interfaces, as under Ubuntu 26.04's AppArmor profile with a
 `/run/wireguard`, only those wglink wrote configs for are shown, and status
 says so. It also runs when no `wglink.yaml` is found.
 
+`status --local --exit-code` exits 2 unless every interface is up and read
+and every peer is `ok`: an interface not read, one `wg` can't show, a link
+that isn't WireGuard and an incomplete list each count. So on a node where
+`wg` can't list its interfaces, it always exits 2, as status can't vouch
+for what it can't see. In `status --local --json`, `list_failed` is `true`
+when `wg` couldn't list the interfaces, and each interface has a `pending`
+and a `note` as members do (all three are left out when there is nothing
+to say).
+
 ## Dashboard
 
 `wglink ui` opens a dashboard in the terminal with every network and the
