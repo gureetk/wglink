@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/gureetk/wglink/internal/atomicfile"
 	"github.com/gureetk/wglink/internal/engine"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
@@ -80,6 +81,8 @@ again.`,
 				}
 			}
 			// Make sure the config has somewhere to go before making a key.
+			// os.CreateTemp makes the file readable by its owner alone, and
+			// atomicfile.Finish moves it into place with that mode.
 			var file *os.File
 			if output != "" {
 				if file, err = os.CreateTemp(filepath.Dir(output), ".wglink-export-*"); err != nil {
@@ -111,8 +114,14 @@ again.`,
 					if _, err := cmd.OutOrStdout().Write(text); err != nil {
 						return fmt.Errorf("couldn't write the config: %w", err)
 					}
-				} else if err := finishPrivate(file, text, output); err != nil {
-					return fmt.Errorf("couldn't write the config to %s: %w", output, err)
+				} else {
+					_, err := file.Write(text)
+					if err == nil {
+						err = atomicfile.Finish(file, output)
+					}
+					if err != nil {
+						return fmt.Errorf("couldn't write the config to %s: %w", output, err)
+					}
 				}
 				delivered = true
 				return nil
@@ -221,19 +230,4 @@ func checkOutput(path string) error {
 		what = "is a socket"
 	}
 	return fmt.Errorf("-o %s %s, which wglink would replace with a file holding the private key; give the name of a regular file, or leave -o out to write the config to stdout", path, what)
-}
-
-// finishPrivate writes data to a temp file made by os.CreateTemp, which only
-// its owner can read, and moves it into place.
-func finishPrivate(f *os.File, data []byte, path string) error {
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
 }

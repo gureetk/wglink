@@ -84,3 +84,34 @@ func TestWriteNeverWidensTheMode(t *testing.T) {
 		})
 	}
 }
+
+// TestFinishMovesATempFileIntoPlace: Finish takes a temp file its caller
+// made and filled, as export does with the one that holds a private key.
+// The file keeps the mode os.CreateTemp gave it, and replaces what was at
+// path, which Write's rule about an existing file's mode doesn't touch.
+func TestFinishMovesATempFileIntoPlace(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.conf")
+	if err := os.WriteFile(path, []byte("old"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := os.CreateTemp(dir, ".out-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tmp.Write([]byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Finish(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "new" {
+		t.Errorf("content = %q", b)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, want the temp file's 0600", fi.Mode().Perm())
+	}
+	if _, err := os.Stat(tmp.Name()); err == nil {
+		t.Error("the temp file is still there")
+	}
+}
