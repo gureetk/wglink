@@ -3,7 +3,9 @@ package engine
 import (
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/gureetk/wglink/internal/node"
@@ -25,6 +27,14 @@ func (s Style) Dim(t string) string    { return s.wrap("2", t) }
 func (s Style) Green(t string) string  { return s.wrap("32", t) }
 func (s Style) Yellow(t string) string { return s.wrap("33", t) }
 func (s Style) Red(t string) string    { return s.wrap("31", t) }
+
+// Plural picks one for a count of 1, and many for any other.
+func Plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
 
 // Subnets shows a network's IPv4 subnet, and its IPv6 one if it has one.
 func Subnets(v4, v6 netip.Prefix) string {
@@ -92,12 +102,12 @@ func WritePlan(w io.Writer, p *Plan, st Style) {
 // Summary is the one-line verdict under a plan.
 func Summary(p *Plan) string {
 	if len(p.Problems) > 0 {
-		return fmt.Sprintf("%d %s to fix before apply.", len(p.Problems), plural(len(p.Problems), "problem", "problems"))
+		return fmt.Sprintf("%d %s to fix before apply.", len(p.Problems), Plural(len(p.Problems), "problem", "problems"))
 	}
 	if p.Empty() {
 		// A "!" line asks for an export, which apply doesn't do.
 		if e := p.Exports(); e > 0 {
-			return fmt.Sprintf("Nothing for apply to change; %d manual %s to export.", e, plural(e, "config", "configs"))
+			return fmt.Sprintf("Nothing for apply to change; %d manual %s to export.", e, Plural(e, "config", "configs"))
 		}
 		return "Everything is up to date."
 	}
@@ -107,7 +117,7 @@ func Summary(p *Plan) string {
 		line += fmt.Sprintf(" %d to forget in the state file only.", f)
 	}
 	if e := p.Exports(); e > 0 {
-		line += fmt.Sprintf(" %d manual %s to export.", e, plural(e, "config", "configs"))
+		line += fmt.Sprintf(" %d manual %s to export.", e, Plural(e, "config", "configs"))
 	}
 	return line
 }
@@ -199,7 +209,7 @@ func WriteStatus(w io.Writer, r *Report, st Style) {
 	if len(r.Errors) > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, st.Red("unreachable"))
-		for _, name := range keys(r.Errors) {
+		for _, name := range slices.Sorted(maps.Keys(r.Errors)) {
 			fmt.Fprintf(w, "  %s: %s\n", sanitize.Line(name), indentRest(r.Errors[name].Error()))
 		}
 	}
@@ -220,7 +230,7 @@ func StatusSummary(r *Report) string {
 		s = summarize(states, "link", "links")
 	}
 	if len(r.Errors) > 0 {
-		s += sanitize.Line(fmt.Sprintf(" Couldn't reach %s.", strings.Join(keys(r.Errors), ", ")))
+		s += sanitize.Line(fmt.Sprintf(" Couldn't reach %s.", strings.Join(slices.Sorted(maps.Keys(r.Errors)), ", ")))
 	}
 	var armed, stale []string
 	for _, n := range r.Networks {
@@ -332,10 +342,10 @@ func LocalSummary(lr *LocalReport) string {
 			s = summarize(states, "peer", "peers")
 		}
 		if unread > 0 {
-			s = fmt.Sprintf("%d %s not read. %s", unread, plural(unread, "interface", "interfaces"), s)
+			s = fmt.Sprintf("%d %s not read. %s", unread, Plural(unread, "interface", "interfaces"), s)
 		}
 		if down > 0 {
-			s = fmt.Sprintf("%d %s down. %s", down, plural(down, "interface is", "interfaces are"), s)
+			s = fmt.Sprintf("%d %s down. %s", down, Plural(down, "interface is", "interfaces are"), s)
 		}
 	}
 	if lr.ListFailed {
@@ -456,7 +466,7 @@ func summarize(states []LinkState, one, many string) string {
 			parts = append(parts, fmt.Sprintf("%d %s", c, s))
 		}
 	}
-	return fmt.Sprintf("%d %s: %s.", len(states), plural(len(states), one, many), strings.Join(parts, ", "))
+	return fmt.Sprintf("%d %s: %s.", len(states), Plural(len(states), one, many), strings.Join(parts, ", "))
 }
 
 // shortKey abbreviates a public key for display. The keys it gets have

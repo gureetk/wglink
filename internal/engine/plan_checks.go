@@ -3,14 +3,15 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/node"
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // checkRevert warns about SSH nodes that will change but can't undo a
@@ -138,7 +139,7 @@ func (s *Session) checkSSHPath(ctx context.Context, p *Plan) {
 // else's, as wglink did, made a port wglink's own interface holds "already
 // in use", which sent the reader after a clash that wasn't there.
 func (s *Session) checkWGPorts(p *Plan) {
-	for _, name := range keys(p.facts) {
+	for _, name := range slices.Sorted(maps.Keys(p.facts)) {
 		// Without wg, checkNodes says what to install.
 		if f := p.facts[name]; f.WGPortsKnown || !f.Have["wg"] {
 			continue
@@ -184,10 +185,10 @@ func (s *Session) checkRoutes(p *Plan, n *config.Network) {
 		}
 		f := p.facts[m.Name]
 		if f != nil && len(v4) > 0 && !f.Forward4 {
-			p.warn("%s routes %s for the others, but IP forwarding is off there; turn it on with \"sysctl -w net.ipv4.ip_forward=1\" and keep it in /etc/sysctl.d/", m.Name, joinPrefixes(v4))
+			p.warn("%s routes %s for the others, but IP forwarding is off there; turn it on with \"sysctl -w net.ipv4.ip_forward=1\" and keep it in /etc/sysctl.d/", m.Name, wgconf.JoinPrefixes(v4))
 		}
 		if f != nil && len(v6) > 0 && !f.Forward6 {
-			p.warn("%s routes %s for the others, but IPv6 forwarding is off there; turn it on with \"sysctl -w net.ipv6.conf.all.forwarding=1\" and keep it in /etc/sysctl.d/", m.Name, joinPrefixes(v6))
+			p.warn("%s routes %s for the others, but IPv6 forwarding is off there; turn it on with \"sysctl -w net.ipv6.conf.all.forwarding=1\" and keep it in /etc/sysctl.d/", m.Name, wgconf.JoinPrefixes(v6))
 		}
 		for _, other := range n.Members {
 			f := p.facts[other.Name]
@@ -207,14 +208,6 @@ func (s *Session) checkRoutes(p *Plan, n *config.Network) {
 	}
 }
 
-func joinPrefixes(ps []netip.Prefix) string {
-	s := make([]string, len(ps))
-	for i, p := range ps {
-		s[i] = p.String()
-	}
-	return strings.Join(s, ", ")
-}
-
 func (s *Session) warnUnreachablePairs(ctx context.Context, p *Plan, n *config.Network) {
 	dialable := func(name string) bool {
 		e, err := s.Endpoint(ctx, name)
@@ -231,7 +224,7 @@ func (s *Session) warnUnreachablePairs(ctx context.Context, p *Plan, n *config.N
 
 // checkNodes reports missing tools, missing privileges and other trouble.
 func (s *Session) checkNodes(p *Plan, members map[string]bool) {
-	for _, name := range keys(members) {
+	for _, name := range slices.Sorted(maps.Keys(members)) {
 		f := p.facts[name]
 		if f == nil || !p.inNodeScope(name) {
 			continue

@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -199,7 +200,7 @@ so on. Addresses are automatic unless pinned with --ip, as a host part
 				return err
 			}
 			for n := range pinned {
-				if !contains(args, n) {
+				if !slices.Contains(args, n) {
 					return fmt.Errorf("--ip %s: %s isn't one of the nodes being connected", n, n)
 				}
 			}
@@ -229,15 +230,6 @@ so on. Addresses are automatic unless pinned with --ip, as a host part
 	cmd.Flags().StringArrayVar(&pins, "ip", nil, "pin an address: NODE=.N, NODE=.N.N or NODE=ADDRESS (repeatable)")
 	f.add(cmd, false)
 	return cmd
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func (a *app) newNetCreateCmd() *cobra.Command {

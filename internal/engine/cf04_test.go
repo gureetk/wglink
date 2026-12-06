@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -46,7 +48,7 @@ func (l *lab) logs() map[string]string {
 // under its node's name, or "" if nothing ran on any node.
 func (l *lab) since(before map[string]string) string {
 	var b strings.Builder
-	for _, name := range keys(l.fakes) {
+	for _, name := range slices.Sorted(maps.Keys(l.fakes)) {
 		if added := strings.TrimPrefix(l.fakes[name].Log(), before[name]); added != "" {
 			b.WriteString(name + ":\n" + added)
 		}

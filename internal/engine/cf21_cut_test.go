@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,7 +30,7 @@ func (l *lab) endState() string {
 		l.t.Fatal(err)
 	}
 	b.Write(st)
-	for _, name := range keys(l.fakes) {
+	for _, name := range slices.Sorted(maps.Keys(l.fakes)) {
 		f := l.fakes[name]
 		fmt.Fprintf(&b, "\n== %s\n", name)
 		entries, _ := os.ReadDir(f.Dir)

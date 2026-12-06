@@ -151,6 +151,6 @@ func writeRebuild(out io.Writer, st engine.Style, rp *engine.RebuildPlan) {
 	}
 	if len(rp.Unreachable) > 0 {
 		fmt.Fprintf(out, "  A member on a node that can't be reached keeps what the state file has for it. One the state file\n  doesn't know is taken from its peers' configs, as far as they agree. Run rebuild again when the %s reachable\n  to record %s from %s own %s.\n\n",
-			plural(len(rp.Unreachable), "node is", "nodes are"), plural(len(rp.Unreachable), "it", "them"), plural(len(rp.Unreachable), "its", "their"), plural(len(rp.Unreachable), "config", "configs"))
+			engine.Plural(len(rp.Unreachable), "node is", "nodes are"), engine.Plural(len(rp.Unreachable), "it", "them"), engine.Plural(len(rp.Unreachable), "its", "their"), engine.Plural(len(rp.Unreachable), "config", "configs"))
 	}
 }

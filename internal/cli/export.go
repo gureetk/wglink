@@ -145,11 +145,11 @@ again.`,
 				warnOtherNetworks(errOut, i, network, name, hadKey)
 			}
 			if len(ex.Missing) > 0 {
-				fmt.Fprintf(errOut, "Left out %s, which %s no key yet; run \"wglink apply\", then export again.\n", strings.Join(ex.Missing, ", "), plural(len(ex.Missing), "has", "have"))
+				fmt.Fprintf(errOut, "Left out %s, which %s no key yet; run \"wglink apply\", then export again.\n", strings.Join(ex.Missing, ", "), engine.Plural(len(ex.Missing), "has", "have"))
 			}
 			if len(ex.NoPSK) > 0 {
 				fmt.Fprintf(errOut, "Couldn't reach %s to give %s a preshared key, so the config has none for %s; export again once %s.\n",
-					strings.Join(ex.NoPSK, ", "), plural(len(ex.NoPSK), "it", "them"), plural(len(ex.NoPSK), "it", "them"), plural(len(ex.NoPSK), "it's reachable", "they're reachable"))
+					strings.Join(ex.NoPSK, ", "), engine.Plural(len(ex.NoPSK), "it", "them"), engine.Plural(len(ex.NoPSK), "it", "them"), engine.Plural(len(ex.NoPSK), "it's reachable", "they're reachable"))
 			}
 			if len(ex.PSKs) > 0 && err == nil {
 				fmt.Fprintf(errOut, "Stored new preshared keys for %s on %s.\n", name, strings.Join(slices.Sorted(maps.Keys(ex.PSKs)), ", "))
@@ -183,7 +183,7 @@ func warnOtherNetworks(w io.Writer, i *inventory, network, name string, hadKey b
 	}
 	if hadKey {
 		fmt.Fprintf(w, "%s is also in %s. %s there still %s the old key pair, which stops working once the other members are applied: export %s again with %s, and fill in the private key from this config.\n",
-			name, strings.Join(others, ", "), plural(len(others), "Its config", "Its configs"), plural(len(others), "has", "have"), plural(len(others), "it", "them"), strings.Join(cmds, ", "))
+			name, strings.Join(others, ", "), engine.Plural(len(others), "Its config", "Its configs"), engine.Plural(len(others), "has", "have"), engine.Plural(len(others), "it", "them"), strings.Join(cmds, ", "))
 		return
 	}
 	fmt.Fprintf(w, "%s is also in %s: export %s there too with %s, and fill in the private key from this config.\n",

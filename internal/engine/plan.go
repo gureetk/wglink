@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"sort"
@@ -270,12 +271,12 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 		}
 	}
 	var mu sync.Mutex
-	probeErrs := s.each(ctx, keys(ifaces), func(ctx context.Context, name string) error {
+	probeErrs := s.each(ctx, slices.Sorted(maps.Keys(ifaces)), func(ctx context.Context, name string) error {
 		nd, err := s.Node(name)
 		if err != nil {
 			return err
 		}
-		f, err := nd.Probe(ctx, keys(ifaces[name]))
+		f, err := nd.Probe(ctx, slices.Sorted(maps.Keys(ifaces[name])))
 		if err != nil {
 			return err
 		}
@@ -284,7 +285,7 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 		mu.Unlock()
 		return nil
 	})
-	for _, name := range keys(probeErrs) {
+	for _, name := range slices.Sorted(maps.Keys(probeErrs)) {
 		if p.inNodeScope(name) {
 			p.problem("%v", probeErrs[name])
 		} else {
@@ -305,11 +306,11 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 			}
 		}
 	}
-	endpointErrs := s.each(ctx, keys(members), func(ctx context.Context, name string) error {
+	endpointErrs := s.each(ctx, slices.Sorted(maps.Keys(members)), func(ctx context.Context, name string) error {
 		_, err := s.Endpoint(ctx, name)
 		return err
 	})
-	for _, name := range keys(endpointErrs) {
+	for _, name := range slices.Sorted(maps.Keys(endpointErrs)) {
 		p.problem("%s: endpoint: %v", name, endpointErrs[name])
 	}
 
@@ -323,7 +324,7 @@ func (s *Session) Plan(ctx context.Context, opts Options) (*Plan, error) {
 		return p, nil
 	}
 	p.assigned = assigned
-	for _, name := range keys(failed) {
+	for _, name := range slices.Sorted(maps.Keys(failed)) {
 		for _, line := range strings.Split(failed[name].Error(), "\n") {
 			if p.inNetScope(name) {
 				p.problem("%s", line)
@@ -368,7 +369,7 @@ func (s *Session) scope(names []string) ([]string, error) {
 	for n := range s.State.Networks {
 		all[n] = true
 	}
-	return keys(all), nil
+	return slices.Sorted(maps.Keys(all)), nil
 }
 
 // manual reports whether a node is one wglink can't reach, such as a phone.
@@ -396,20 +397,4 @@ func stateIface(network, iface string) string {
 		return iface
 	}
 	return "wg-" + network
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
-}
-
-func keys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

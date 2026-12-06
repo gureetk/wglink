@@ -2,6 +2,7 @@ package wgconf
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -32,7 +33,7 @@ func Compare(old, new Interface) (Change, []string) {
 	}
 
 	if !samePrefixes(old.Addresses, new.Addresses) {
-		bump(Restart, "address %s -> %s", joinPrefixes(old.Addresses), joinPrefixes(new.Addresses))
+		bump(Restart, "address %s -> %s", JoinPrefixes(old.Addresses), JoinPrefixes(new.Addresses))
 	}
 	if old.ListenPort != new.ListenPort {
 		bump(Restart, "port %d -> %d", old.ListenPort, new.ListenPort)
@@ -60,7 +61,7 @@ func Compare(old, new Interface) (Change, []string) {
 
 	oldPeers := peerMap(old.Peers)
 	newPeers := peerMap(new.Peers)
-	for _, name := range sortedNames(newPeers) {
+	for _, name := range slices.Sorted(maps.Keys(newPeers)) {
 		n := newPeers[name]
 		o, ok := oldPeers[name]
 		if !ok {
@@ -74,7 +75,7 @@ func Compare(old, new Interface) (Change, []string) {
 			bump(Live, "peer %s: preshared key %s", name, onOff(n.PresharedKey))
 		}
 		if !samePrefixes(o.AllowedIPs, n.AllowedIPs) {
-			bump(Live, "peer %s: allowed IPs %s -> %s", name, joinPrefixes(o.AllowedIPs), joinPrefixes(n.AllowedIPs))
+			bump(Live, "peer %s: allowed IPs %s -> %s", name, JoinPrefixes(o.AllowedIPs), JoinPrefixes(n.AllowedIPs))
 		}
 		if o.Endpoint != n.Endpoint {
 			bump(Live, "peer %s: endpoint %s -> %s", name, orNone(o.Endpoint), orNone(n.Endpoint))
@@ -83,7 +84,7 @@ func Compare(old, new Interface) (Change, []string) {
 			bump(Live, "peer %s: keepalive %d -> %d", name, o.Keepalive, n.Keepalive)
 		}
 	}
-	for _, name := range sortedNames(oldPeers) {
+	for _, name := range slices.Sorted(maps.Keys(oldPeers)) {
 		if _, ok := newPeers[name]; !ok {
 			bump(Live, "remove peer %s", name)
 		}
@@ -127,15 +128,6 @@ func peerMap(peers []Peer) map[string]Peer {
 		m[key] = p
 	}
 	return m
-}
-
-func sortedNames(m map[string]Peer) []string {
-	names := make([]string, 0, len(m))
-	for n := range m {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	return names
 }
 
 // samePrefixes compares as sets.

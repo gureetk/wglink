@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"sort"
@@ -165,7 +166,7 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 		switch iface.Conf {
 		case node.ConfNone:
 			mp.Action = Create
-			mp.Reasons = []string{fmt.Sprintf("new interface, %d %s", len(want.Peers), plural(len(want.Peers), "peer", "peers"))}
+			mp.Reasons = []string{fmt.Sprintf("new interface, %d %s", len(want.Peers), Plural(len(want.Peers), "peer", "peers"))}
 			if iface.Up && iface.Link == node.LinkWireGuard {
 				// It runs, but not from a config in the node's directory, as
 				// one set up by systemd-networkd, NetworkManager or
@@ -257,7 +258,7 @@ func (p *Plan) checkSameKeys(n *config.Network, from map[string]string) {
 			owners[k] = append(owners[k], m.Name)
 		}
 	}
-	for _, k := range keys(owners) {
+	for _, k := range slices.Sorted(maps.Keys(owners)) {
 		names := owners[k]
 		if len(names) < 2 {
 			continue
@@ -274,7 +275,7 @@ func (p *Plan) checkSameKeys(n *config.Network, from map[string]string) {
 
 // keyOwner returns the member of network other than except that has key.
 func (p *Plan) keyOwner(network, key, except string) string {
-	for _, name := range keys(p.keys[network]) {
+	for _, name := range slices.Sorted(maps.Keys(p.keys[network])) {
 		if name != except && p.keys[network][name] == key {
 			return name
 		}
@@ -306,7 +307,7 @@ func (s *Session) planManual(ctx context.Context, p *Plan, n *config.Network, mp
 	default:
 		mp.Action = Keep
 		if changed := s.changedPSKs(p, n, mp.Node, sm); len(changed) > 0 {
-			mp.Action, mp.Reasons = Export, []string{fmt.Sprintf("preshared %s changed on %s: %s", plural(len(changed), "key", "keys"), strings.Join(changed, ", "), hint)}
+			mp.Action, mp.Reasons = Export, []string{fmt.Sprintf("preshared %s changed on %s: %s", Plural(len(changed), "key", "keys"), strings.Join(changed, ", "), hint)}
 		}
 	}
 }
