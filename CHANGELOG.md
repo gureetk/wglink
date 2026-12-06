@@ -219,8 +219,12 @@ Notable changes to wglink. The format follows
   stalled apply could be ended only by closing the terminal. The apply's
   context ends, the step that is running is cut off, what was done is
   recorded, and the dashboard shows the apply's log with "Apply stopped by
-  ctrl+c"; plan and apply again go on from there, and a node undoes a change
-  it hadn't confirmed. A second `ctrl+c` leaves the dashboard at once.
+  ctrl+c"; plan and apply again go on from there. An SSH node with systemd
+  undoes a change it hadn't confirmed (its revert timer). Exec, local, `pct`
+  and `qm` nodes, and SSH nodes without systemd, have no timer: a stop in
+  the middle of a restart can leave that interface down until the next
+  apply, as stopping `wglink apply` does. A second `ctrl+c` leaves the
+  dashboard at once.
 - The dashboard's status checks give each node 30 seconds, as `wglink
   status` does. They had the two minutes of plan and apply, so a node that
   was down held each check up that long. `engine.StatusTimeout` is the one

@@ -868,10 +868,13 @@ of the nodes gives each node 30 seconds to answer, as `wglink status` does,
 so a node that is down doesn't hold the dashboard up for longer.
 
 `ctrl+c` while an apply runs stops it, as it does `wglink apply`: the step
-that is running is cut off, what was done is recorded, and a node puts back
-a change it couldn't confirm. The dashboard shows what the apply did and
-says it was stopped; plan again to see what is left, and apply goes on from
-there. A second `ctrl+c` leaves the dashboard at once. Other keys do
+that is running is cut off and what was done is recorded. An SSH node with
+systemd puts back a change it couldn't confirm (its timer, step 5 of
+[How it works](#how-it-works)). Exec, local, `pct` and `qm` nodes, and SSH
+nodes without systemd, have no such timer: there, a stop in the middle of a
+restart can leave that interface down until the next apply, as a stopped
+`wglink apply` does. The dashboard shows what the apply did and says it was
+stopped; plan again to see what is left, and apply goes on from there. A second `ctrl+c` leaves the dashboard at once. Other keys do
 nothing while an apply runs. If a form's save is still on its way when you
 close the form with `esc`, its result no longer changes the screen: a
 failure is dropped with the form, and a change that went through is

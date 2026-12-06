@@ -231,9 +231,9 @@ func (s *slowApply) Plan(_ context.Context, network string) (*Planned, error) {
 // TestCtrlCStopsAnApply: during an apply, ctrl+c stops it, as it does
 // "wglink apply", and waits for it to end; a second one leaves the
 // dashboard; any other key does nothing. The apply is the engine's, which
-// is built to be cut off at any step: the nodes undo what they can't
-// confirm, and TestKillApplyAtAnyMoment runs it again after a SIGTERM, the
-// signal that ends "wglink apply" the same way, at every step.
+// is built to be cut off at any step: SSH nodes with systemd undo what they
+// can't confirm, and TestKillApplyAtAnyMoment runs it again after a
+// SIGTERM, the signal that ends "wglink apply" the same way, at every step.
 func TestCtrlCStopsAnApply(t *testing.T) {
 	plan := &engine.Plan{Networks: []*engine.NetPlan{{
 		Name: "lab", Iface: "wg-lab", Subnet: netip.MustParsePrefix("10.99.0.0/24"), Port: 51820,
@@ -251,6 +251,11 @@ func TestCtrlCStopsAnApply(t *testing.T) {
 	m, apply := press(t, m, char('y'))
 	if !strings.Contains(text(m), "ctrl+c stops it") {
 		t.Errorf("the help doesn't say how to stop:\n%s", text(m))
+	}
+	// Only an SSH node with systemd has the timer that undoes a change it
+	// can't confirm; the help mustn't promise that of every node.
+	if !strings.Contains(text(m), "SSH nodes with systemd undo") || !strings.Contains(text(m), "may stay down until the next apply") {
+		t.Errorf("the help doesn't say which nodes undo a change:\n%s", text(m))
 	}
 	result := make(chan tea.Msg, 1)
 	go func() { result <- apply() }()
