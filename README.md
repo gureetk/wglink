@@ -311,14 +311,19 @@ everything as it was, so the export can just be run again.
 An exported config holds the device's private key, so keep it out of git
 if the inventory's directory is a repository: `wglink init` writes a
 `.gitignore` there that lists `*.conf` (and the state file's backups and
-the lock file), and leaves `wglink.yaml` and `wglink.state.json` to git. A
+the lock file), and leaves `wglink.yaml` and `wglink.state.json` to git.
+`*.conf` also takes the file `-o` writes the config to first (below). A
 directory that already has a `.gitignore` keeps it as it is; add those
 lines to it, or write the config somewhere else with `-o`.
 
-`-o` writes a new file that only you can read and moves it into place. A
-path that is already there must be a regular file: `export` refuses a
-symlink, a FIFO or a device (`-o /dev/stdout` included), which the move
-would replace with a file holding the private key. Leave `-o` out, or give
+`-o` writes a new file that only you can read,
+`.wglink-export-NUMBER.conf` beside the path, and moves it into place.
+Stopping `export` with Ctrl+C or `kill` leaves no such file; if it is
+killed outright in between (`kill -9`, the OOM killer, a power cut), the
+file stays, with the private key in it, until you delete it. A path that
+is already there must be a regular file: `export` refuses a symlink, a
+FIFO or a device (`-o /dev/stdout` included), which the move would
+replace with a file holding the private key. Leave `-o` out, or give
 `-o -`, to print the config.
 
 A device has one key pair for all its networks. When an export makes it a
@@ -1148,12 +1153,22 @@ can't hold wglink up.
   someone edited the config on the node.
 - **No keys left on the way.** While a script works, a new key or a config
   with keys in it is in a file beside its place in `/etc/wireguard` for a
-  moment. Each script deletes those files however it ends: at its last
-  line, when a command fails, or when the connection drops or a signal
-  ends it. Each such file is made anew, readable only by root, never
-  written through a file or link that already has its name. Removing an
-  interface deletes every file wglink makes for it, and the config last,
-  so a removal that is cut off can be run again.
+  moment: `IFACE.key.new`, `IFACE.psk.PEER.new`, `IFACE.conf.new`, and the
+  stripped copies `.IFACE.strip` and `.IFACE.strip.raw` that a live change
+  loads; what `wg` and `wg-quick` print, which can quote a key, waits in
+  `.IFACE.err`. Each script deletes those files at its last line, when a
+  command fails, and on HUP, INT, PIPE and TERM, which is how a dropped
+  connection or a stopped wglink ends it. A `kill -9`, an OOM kill or a
+  power cut ends a script before it can: then those files stay, readable
+  only by root, until wglink next writes that interface's config or
+  removes the interface, which deletes them. So does `IFACE.conf.revert`,
+  the copy of the config a change with an undo timer replaced, when the
+  script that sets the timer or confirms the change ends that way. `apply`
+  writes a config only when it has a change for it; `wglink rotate` also
+  deletes a leftover `IFACE.key.new`. Each such file is made anew, readable
+  only by root, never written through a file or link that already has its
+  name. Removing an interface deletes every file wglink makes for it, and
+  the config last, so a removal that is cut off can be run again.
 - **Optional preshared keys.** With `--psk`, wglink makes a key for each
   pair from the operating system's random source and sends it to both
   members over the same connection as the scripts, on standard input. It

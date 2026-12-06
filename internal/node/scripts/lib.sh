@@ -14,11 +14,14 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # cleanup deletes what a script must not leave behind, such as a file with
 # a key in it that was on its way to its place. A script that makes such
 # files has its own cleanup; this one is for the others. It runs when the
-# script ends, however it ends: at its last line, when a command fails, or
-# on a signal. dash and busybox sh run an EXIT trap only when the shell
-# exits by itself, not when a signal ends it, so the signals that end a
-# script are trapped and turned into an exit. PIPE is the one a script gets
-# when it prints after wglink's connection is gone.
+# script ends at its last line, when a command fails, or on a signal that
+# ends it. dash and busybox sh run an EXIT trap only when the shell exits
+# by itself, not when a signal ends it, so the signals that end a script
+# are trapped and turned into an exit. PIPE is the one a script gets when
+# it prints after wglink's connection is gone. SIGKILL, as from kill -9 or
+# the OOM killer, can't be trapped, and nor can a power cut: what a script
+# ended that way leaves, the next write.sh or remove.sh for the interface
+# deletes.
 cleanup() { :; }
 trap cleanup EXIT
 trap 'exit 129' HUP

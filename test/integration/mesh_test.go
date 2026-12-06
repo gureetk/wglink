@@ -52,7 +52,7 @@ func TestMesh(t *testing.T) {
 		for _, name := range members {
 			key := strings.TrimSpace(l.nodeFile(name, "wg-lab.key"))
 			if len(key) != 44 {
-				t.Fatalf("%s: odd key %q", name, key)
+				t.Fatalf("%s: wg-lab.key holds %d characters, not a key", name, len(key))
 			}
 			for what, text := range map[string]string{"state": string(state), "inventory": string(inv), "output": l.seen.String()} {
 				if strings.Contains(text, key) {

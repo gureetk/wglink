@@ -89,7 +89,8 @@ func Compare(old, new Interface) (Change, []string) {
 			bump(Live, "remove peer %s", name)
 		}
 	}
-	// wg-quick adds routes only at start, so new routes need a restart.
+	// wg-quick adds routes only at start, and a live load removes none,
+	// so routes added or taken away need a restart.
 	if change == Live && !samePrefixes(routed(old), routed(new)) {
 		change = Restart
 		why = append(why, "routes changed")

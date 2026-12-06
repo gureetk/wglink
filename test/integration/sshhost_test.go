@@ -124,7 +124,7 @@ func TestSSHSystemd(t *testing.T) {
 			}
 		}
 		if conf := l.nodeFile("host", iface+".conf"); !strings.Contains(conf, "PersistentKeepalive = 30") {
-			t.Errorf("config after the undo:\n%s", conf)
+			t.Errorf("config after the undo:\n%s", keyLine.ReplaceAllString(conf, "(a key)"))
 		}
 		l.pingAll([]string{"alpha", "host"}, addrs)
 

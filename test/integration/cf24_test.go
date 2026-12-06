@@ -39,7 +39,7 @@ func TestDamagedKeyFiles(t *testing.T) {
 	psk := strings.TrimSpace(l.nodeFile("alpha", "wg-psk.psk.bravo"))
 	// Stage 0.2's "trailing garbage": wg would quote the whole line, key and all.
 	damage := func(node, peer string) {
-		l.root("sh", "-c", `printf '%sTRAILING-GARBAGE\n' "$2" >"$1"`, "sh", filepath.Join(l.nodes[node].wgDir, "wg-psk.psk."+peer), psk)
+		l.rootWrite(filepath.Join(l.nodes[node].wgDir, "wg-psk.psk."+peer), psk+"TRAILING-GARBAGE\n")
 	}
 	damage("alpha", "bravo")
 	out, err := l.tryWglink("apply", "--yes", "--node", "alpha")
@@ -79,11 +79,11 @@ func TestDamagedKeyFiles(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// Written by root, as wglink's files are: where AppArmor confines
 			// wg, as on Ubuntu 26.04, root can't read another user's 0600 file.
-			l.root("sh", "-c", `umask 077; printf '%s' "$2" >"$1"`, "sh", filepath.Join(l.nodes["alpha"].wgDir, ".cf24.conf"), c.conf)
+			l.rootWrite(filepath.Join(l.nodes["alpha"].wgDir, ".cf24.conf"), c.conf)
 			out, err := l.on("alpha", "sh", "-c", string(lib)+"\nkeyless wg syncconf wg-psk /etc/wireguard/.cf24.conf")
 			if err == nil || !strings.Contains(out, c.want) || !strings.Contains(out, "Configuration parsing error") ||
 				strings.Contains(out, key[:16]) || strings.Contains(out, "SECOND-LINE") {
-				t.Errorf("keyless wg syncconf: %v\n%s", err, out)
+				t.Errorf("keyless wg syncconf: %v\n%s", err, strings.ReplaceAll(hideKeys(out), key[:40], "(the key)"))
 			}
 		})
 	}

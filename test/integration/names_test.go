@@ -5,6 +5,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -80,7 +81,7 @@ ip link set dev all up`)
 	// "all", and status takes it for a link that isn't WireGuard (CF-10).
 	listed := slices.Contains(strings.Fields(l.mustOn("allnode", "wg", "show", "interfaces")), "all")
 	if a := st.Ifaces["all"]; a == nil || a.Up != listed || a.Other == listed || a.PublicKey != "" || len(a.Peers) > 0 {
-		t.Errorf("status of all, which wg lists: %v: %+v", listed, a)
+		t.Errorf("status of all, which wg lists: %v: %s", listed, hideKeys(fmt.Sprintf("%+v", a)))
 	}
 
 	// status --local on the node, which asks wg for every interface: with

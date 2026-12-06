@@ -85,7 +85,7 @@ again.`,
 			// atomicfile.Finish moves it into place with that mode.
 			var file *os.File
 			if output != "" {
-				if file, err = os.CreateTemp(filepath.Dir(output), ".wglink-export-*"); err != nil {
+				if file, err = exportFile(output); err != nil {
 					return err
 				}
 				defer os.Remove(file.Name())
@@ -172,6 +172,21 @@ again.`,
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write the config to this file (mode 0600) instead of stdout; a path that exists must be a regular file, and - is stdout")
 	cmd.Flags().BoolVar(&newKey, "new-key", false, "make a new key pair; the device needs the new config")
 	return cmd
+}
+
+// exportTemp names the file "export -o" writes the config to before it
+// moves it into place, as a pattern for os.CreateTemp, which puts a random
+// number for the "*". The file holds the device's private key and its
+// preshared keys. A kill -9, an OOM kill or a power cut between the write
+// and the move leaves it, and nothing deletes it then, so it ends in
+// ".conf": the .gitignore that init writes keeps "*.conf" out of git, as
+// README has users export into the inventory's directory.
+const exportTemp = ".wglink-export-*.conf"
+
+// exportFile makes the file export -o writes the config for output to, in
+// output's directory, so that the move into place is a rename.
+func exportFile(output string) (*os.File, error) {
+	return os.CreateTemp(filepath.Dir(output), exportTemp)
 }
 
 // warnOtherNetworks says, after an export that made the device a new key

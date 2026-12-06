@@ -165,6 +165,18 @@ Notable changes to wglink. The format follows
   `exec` node now gets SIGTERM, so that it cleans up, and is killed only if
   it still runs five seconds later. Before, it was killed at once. (Over
   SSH the remote shell gets a hang-up, as before.)
+- A key rotation, or the storing of a preshared key, that is killed
+  outright (`kill -9`, the OOM killer, a power cut) no longer leaves its
+  key on the way, `IFACE.key.new` or `IFACE.psk.PEER.new`, through later
+  applies: the next write of that interface's config deletes it, as it
+  deletes the other files a script killed that way leaves
+  (`IFACE.conf.new`, `.IFACE.strip`, `.IFACE.strip.raw`, `.IFACE.err`).
+  Before, only that interface's next rotation, the next preshared key
+  stored for it, or its removal deleted them, and an apply with no key to
+  make or store does none of those. Nothing can clean up after a script
+  killed outright, so README now says that such a kill leaves those files,
+  readable only by root, until wglink next writes or removes that
+  interface; it said each script deleted them however it ended.
 - Removing an interface deletes its config last. Since wglink removes only
   what a config it wrote marks as its own, a removal that was cut off after
   the config had gone left the key, the preshared keys and a hub's drop-in
@@ -199,6 +211,15 @@ Notable changes to wglink. The format follows
   `/dev/stdout` itself, and `-o /dev/null` replaced `/dev/null`. Leave `-o`
   out, or give `-o -`, to write the config to stdout. Before, `-o -` wrote a
   file named `-`.
+- The file `wglink export -o` writes the config to before it moves it into
+  place is now `.wglink-export-NUMBER.conf`, beside the path, so the
+  `*.conf` line of the `.gitignore` that `wglink init` writes keeps it out
+  of git. It holds the device's private key and preshared keys, and an
+  export killed outright between the write and the move (`kill -9`, the
+  OOM killer, a power cut) leaves it there. Named `.wglink-export-NUMBER`,
+  it escaped that `.gitignore`, and `git add -A` in an inventory kept in
+  git took it. Ctrl+C and `kill` stop `export` without leaving it, as
+  before.
 - `ssh:` takes only what ssh takes for a user, a host and an alias: a host
   name or address, or the name of a `Host` entry in `~/.ssh/config`, with an
   optional `user@` before it (letters, digits, `.`, `_` and `-` in a name;
@@ -381,7 +402,8 @@ Notable changes to wglink. The format follows
 - `wglink init` writes a `.gitignore` that lists `*.conf` and
   `wglink.state.json*.bak` as well as the lock file, so an exported config
   (with a device's private key), which the README has the user write into
-  the inventory's directory, and the state file's backups aren't committed
+  the inventory's directory, the file `export -o` writes first and a
+  killed export can leave, and the state file's backups aren't committed
   with it. A directory that already has a `.gitignore` keeps it, as before.
 - Writing `wglink.yaml` or the state file never leaves it wider than 0644:
   a file that keeps its mode when rewritten (a file made private stays
@@ -395,7 +417,9 @@ Notable changes to wglink. The format follows
   when that node had nothing of the network any more or was a manual node.
   `apply` now forgets a member only where its plan lists it, so such a
   member keeps its record until a plan that includes its node, such as one
-  without `--node`, lists it as "forget only".
+  without `--node`, lists it as "forget only". For a manual node that left
+  a network, that plan and its `apply` also say to delete its config there
+  by hand; the old cleanup dropped the record without either line.
 - SSH nodes work when the directory for ssh's shared connections is too
   long. Their sockets went to `wglink-ssh` in `$XDG_RUNTIME_DIR`, or in the
   cache directory when that wasn't set, and a Unix socket's path is limited:
@@ -934,9 +958,10 @@ Notable changes to wglink. The format follows
   code as it is now (CF-34):
   - Restarts: not only a new address, port or MTU restarts an interface, but
     also forwarding turned on or off, an IPv6 forwarding hook that has gone
-    missing from a hub's config, new or changed routes (`wg-quick` adds
-    them only at start) and any `[Interface]` line wglink doesn't write.
-    Peer changes without new routes load live.
+    missing from a hub's config, a change to the routes, whether one is
+    added or removed (`wg-quick` adds them only at start, and a live load
+    removes none), and any `[Interface]` line wglink doesn't write. Peer
+    changes that don't change the routes load live.
   - Every write on a node with systemd enables `wg-quick@IFACE` again, so a
     unit someone disabled is enabled by the next `apply` that writes the
     member; README said only that tunnels come back after a reboot.
