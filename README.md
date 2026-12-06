@@ -218,10 +218,13 @@ The shared connections' sockets are in a `wglink-ssh` directory that only you
 can enter: in `$XDG_RUNTIME_DIR` if that is set, else in your cache directory
 (`~/.cache`, or `~/Library/Caches` on a Mac). A socket's path can't be long (104
 bytes on macOS, 108 on Linux), and ssh adds 58 to the directory's, so wglink
-uses a directory only if its own path is at most 45 bytes. If neither fits, as
-with a long home directory and no `$XDG_RUNTIME_DIR`, it uses
-`/tmp/wglink-ssh-UID`, with your user number as UID, and refuses one that is a
-link or isn't yours. If none fits it says so, and what to do: set
+uses a directory only if its own path is at most 45 bytes. A directory it
+can't make, or can't keep to you alone (a link, or one that isn't yours), is
+passed over too. If neither fits or can be used, as with a long home
+directory and no `$XDG_RUNTIME_DIR`, or a `$XDG_RUNTIME_DIR` you can't
+write, it uses `/tmp/wglink-ssh-UID`, with your user number as UID, and
+refuses one that is a link or isn't yours. If none fits or can be used, it
+says so, with each directory and why, and what to do: set
 `XDG_RUNTIME_DIR` to a short directory of yours.
 
 On a Proxmox host that is already a node, `wglink discover` lists its

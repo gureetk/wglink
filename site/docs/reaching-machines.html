@@ -130,10 +130,13 @@ another <code>Host</code> line counts for that host only).</p>
 can enter: in <code>$XDG_RUNTIME_DIR</code> if that is set, else in your cache directory
 (<code>~/.cache</code>, or <code>~/Library/Caches</code> on a Mac). A socket's path can't be long (104
 bytes on macOS, 108 on Linux), and ssh adds 58 to the directory's, so wglink
-uses a directory only if its own path is at most 45 bytes. If neither fits, as
-with a long home directory and no <code>$XDG_RUNTIME_DIR</code>, it uses
-<code>/tmp/wglink-ssh-UID</code>, with your user number as UID, and refuses one that is a
-link or isn't yours. If none fits it says so, and what to do: set
+uses a directory only if its own path is at most 45 bytes. A directory it
+can't make, or can't keep to you alone (a link, or one that isn't yours), is
+passed over too. If neither fits or can be used, as with a long home
+directory and no <code>$XDG_RUNTIME_DIR</code>, or a <code>$XDG_RUNTIME_DIR</code> you can't
+write, it uses <code>/tmp/wglink-ssh-UID</code>, with your user number as UID, and
+refuses one that is a link or isn't yours. If none fits or can be used, it
+says so, with each directory and why, and what to do: set
 <code>XDG_RUNTIME_DIR</code> to a short directory of yours.</p>
 <p>On a Proxmox host that is already a node, <code>wglink discover</code> lists its
 containers and VMs with their addresses. With <code>--add</code>, it adds the running
