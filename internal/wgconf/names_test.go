@@ -66,9 +66,9 @@ func TestNameEdges(t *testing.T) {
 		// Outside ASCII.
 		{"é", false, false, false},
 		{"aé", false, false, false},
-		{"ａ", false, false, false}, // fullwidth a
-		{"a​", false, false, false},
-		{"a١", false, false, false}, // Arabic-Indic one
+		{"\uff41", false, false, false},  // a fullwidth a
+		{"a\u200b", false, false, false}, // a zero-width space
+		{"a\u0661", false, false, false}, // an Arabic-Indic one
 		// Control characters and white space, a newline at either end too.
 		{"a\n", false, false, false},
 		{"\na", false, false, false},
