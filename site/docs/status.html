@@ -125,6 +125,11 @@ the node's timer undoes unless an apply settles it first (step 5 of
 wglink status --json          # stable JSON: states, handshake ages, round trips, bytes
 wglink status --net lab       # only some networks
 </code></pre>
+<p>In a script or a cron job, name the inventory with <code>--dir</code> or
+<code>$WGLINK_DIR</code> (as in <code>wglink --dir ~/homelab status --exit-code</code>). Run in
+the inventory's directory without them, every command prints a line on
+stderr that says which <code>wglink.yaml</code> it took (see &quot;The inventory&quot;), and
+cron mails it each time.</p>
 <p>In the JSON, a member's <code>pending</code> is <code>armed</code> or <code>stale</code> while a change waits
 for its confirmation, and its <code>note</code> says what else is known.</p>
 <p>On a node, <code>sudo wglink status --local</code> shows that machine's WireGuard

@@ -258,6 +258,35 @@ func TestMuxDirFallbackIsPrivate(t *testing.T) {
 	})
 }
 
+// TestPrivateDirLeavesSomeoneElsesAlone: privateDir checks who owns the
+// directory before it sets the mode, so root, who may chmod anything, never
+// closes another user's directory, or changes it at all, before refusing it.
+// The directory is open (0755) so that a chmod would show; the user is
+// faked, as in TestMuxDirFallbackIsPrivate's "someone else's", so the real one
+// owns it and a chmod would go through.
+func TestPrivateDirLeavesSomeoneElsesAlone(t *testing.T) {
+	old := geteuid
+	geteuid = func() int { return os.Geteuid() + 1 }
+	t.Cleanup(func() { geteuid = old })
+	dir := filepath.Join(t.TempDir(), "theirs")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := privateDir(dir); err == nil || !strings.Contains(err.Error(), "someone else") {
+		t.Fatalf("privateDir(%s) = %v; want it to refuse a directory that belongs to someone else", dir, err)
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o755 {
+		t.Errorf("privateDir refused the directory, but changed its mode from 0755 to %#o first", got)
+	}
+}
+
 // TestMuxDirNothingFits: when no directory is short enough, say so, with each
 // path and why it wasn't used, and what to do.
 func TestMuxDirNothingFits(t *testing.T) {

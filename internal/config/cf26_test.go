@@ -70,6 +70,19 @@ func TestSSHDestinations(t *testing.T) {
 		{"URI percent escape", "ssh://root%40x@host", "'%'"},
 		{"URI with two ats", "ssh://a@b@host", "user"},
 
+		// + is a user's only, and not in a URI: ssh URL-decodes a URI's
+		// user, so a + there is a blank, and ssh://a+b@host reaches a
+		// ProxyCommand's %r as the two words a and b. Before 9.6 nothing
+		// stopped ssh://a+-Fevil@host handing -Fevil to the ssh -l %r of
+		// a jump host's ProxyCommand.
+		{"plus in a URI's user", "ssh://a+b@host", "ssh reads it as a space"},
+		{"plus and an option in a URI's user", "ssh://a+-Fevil@host", "ssh reads it as a space"},
+		{"plus alone as a URI's user", "ssh://+@host:22", "ssh reads it as a space"},
+		{"plus in a host", "root@a+b", "'+' isn't allowed in the host"},
+		{"plus in an alias", "alias+1", "'+' isn't allowed in the host"},
+		{"plus in a URI's host", "ssh://root@a+b:22", "'+' isn't allowed in the host"},
+		{"plus in an IPv6 zone", "fe80::1%e+h0", "'+' isn't allowed in the zone"},
+
 		// Blanks, control characters and bytes that aren't ASCII.
 		{"space", "a b", "spaces or unprintable"},
 		{"leading space", " host", "spaces or unprintable"},

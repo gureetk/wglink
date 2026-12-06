@@ -236,6 +236,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cancel, m.stopping = nil, false
 		return m.finish(log, msg.err != nil), nil
 	case formMsg:
+		// n and c ask for a form from the dashboard. If the user has gone
+		// on before the inventory is read, to a plan or into a form the
+		// other key (or the same one) opened, the reply is late: it opens
+		// nothing, and a failure has nothing to say it on.
+		if m.screen != dashboard {
+			return m, nil
+		}
 		if msg.err != nil {
 			m.note = "Couldn't read the inventory: " + sanitize.Text(msg.err.Error())
 			return m, nil
@@ -313,8 +320,11 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case applying:
 		// Ctrl-C stops the apply as it does "wglink apply": its context ends,
 		// and what the nodes were doing is cut off. That is safe by the
-		// design of apply: what is done is recorded, a node undoes a change
-		// it can't confirm, and running apply again goes on from there.
+		// design of apply: what is done is recorded, an SSH node with
+		// systemd undoes a change it can't confirm (its revert timer), and
+		// running apply again goes on from there. Other nodes have no timer:
+		// a stop in the middle of a restart leaves that interface down until
+		// the next apply, as with "wglink apply".
 		// The dashboard waits for apply to return, which it does within
 		// seconds; a second ctrl+c leaves at once, as SIGTERM would.
 		if k != "ctrl+c" {
@@ -459,7 +469,7 @@ func (m Model) View() tea.View {
 			body, help = m.spin.View()+" Stopping "+sanitize.Line(m.network)+"…", "Waiting for the step that is running to end. ctrl+c again quits at once."
 			break
 		}
-		body, help = m.spin.View()+" Applying "+sanitize.Line(m.network)+"…", "ctrl+c stops it; nodes undo any change they can't confirm."
+		body, help = m.spin.View()+" Applying "+sanitize.Line(m.network)+"…", "ctrl+c stops it. Only SSH nodes with systemd undo a change they can't confirm;\non other nodes an interface may stay down until the next apply."
 	case done:
 		body, help = m.vp.View(), "any key: back to the dashboard"
 	case addingNode, connecting:

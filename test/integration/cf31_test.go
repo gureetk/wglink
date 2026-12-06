@@ -13,6 +13,74 @@ import (
 	"testing"
 )
 
+// claimMuxFallback returns /tmp/wglink-ssh-UID, the directory wglink falls
+// back to for its control sockets, for this test's use alone. It is the real
+// one, as wglink takes it from /tmp: where the suite runs as someone's own
+// user, a wglink of theirs may keep live connections in it, and two runs of
+// the suite on one machine would share it. So the test doesn't delete or end
+// anything it didn't make:
+//   - It makes the directory if it isn't there (mode 0755, which wglink must
+//     close), and removes it at the end only then.
+//   - It holds an flock on the directory while it runs, so another run of the
+//     suite skips this test rather than share the directory.
+//   - It skips if the directory holds anything already, as sockets there
+//     are someone's connections, or if it isn't a directory of the user's,
+//     which wglink would refuse.
+//   - At the end it asks the master on each socket that appeared while it
+//     ran to exit (ssh -O exit), and removes that socket.
+//
+// On a CI runner the directory isn't there, so the test runs; a skip there
+// fails the run, as every skip CI doesn't expect does.
+func claimMuxFallback(t *testing.T) string {
+	t.Helper()
+	dir := fmt.Sprintf("/tmp/wglink-ssh-%d", os.Geteuid())
+	created := false
+	switch err := os.Mkdir(dir, 0o700); {
+	case err == nil:
+		created = true
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	case !os.IsExist(err):
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil || !fi.IsDir() || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		t.Skipf("%s is there and isn't a directory of this user's (%v, %v), which wglink would refuse; run the suite where it isn't", dir, fi, err)
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		t.Skipf("%s: %v", dir, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		t.Skipf("another run of this suite is using %s (%v); this test would share it", dir, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
+		f.Close()
+		t.Skipf("%s holds %d entries this test didn't make (%v): a wglink of this user's may be using them, and the test would mix its connection with theirs", dir, len(entries), err)
+	}
+	t.Cleanup(func() {
+		defer f.Close()
+		// The directory was empty when the test began, so whatever is in it
+		// now is the test's.
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			sock := filepath.Join(dir, e.Name())
+			if e.Type()&os.ModeSocket != 0 {
+				exec.Command("ssh", "-F", "/dev/null", "-o", "ControlPath="+sock, "-O", "exit", "wglink-test").Run()
+			}
+			os.Remove(sock)
+		}
+		if created {
+			if err := os.Remove(dir); err != nil {
+				t.Errorf("removing the directory the test made: %v", err)
+			}
+		}
+	})
+	return dir
+}
+
 // TestSSHLongHome (CF-31) runs with a real ssh and sshd, and a login that has
 // no runtime directory and a home directory too long for a socket in its
 // cache directory, as on a Mac whose user name is long, or a plain ssh login
@@ -21,6 +89,8 @@ import (
 // won't fit, in every command. Before, wglink chose that directory anyway
 // and nothing worked; now the sockets go to a directory of the user's in /tmp.
 func TestSSHLongHome(t *testing.T) {
+	// First, so that a skip comes before the lab is built.
+	fallback := claimMuxFallback(t)
 	l := newLab(t)
 	sshd := l.addSSHNode("alpha", 1)
 	l.addExecNode("bravo", 2)
@@ -36,14 +106,6 @@ func TestSSHLongHome(t *testing.T) {
 	}
 	*l.env = append(*l.env, "HOME="+home, "XDG_RUNTIME_DIR=", "XDG_CACHE_HOME=")
 
-	fallback := fmt.Sprintf("/tmp/wglink-ssh-%d", os.Geteuid())
-	stop := func() {
-		exec.Command("pkill", "-f", "^ssh: "+fallback+"/").Run()
-		os.RemoveAll(fallback)
-	}
-	stop()
-	t.Cleanup(stop)
-
 	l.wglink("connect", "alpha", "bravo", "--name", "lab")
 	l.wglink("apply", "--yes")
 	if status := l.wglink("status", "--exit-code"); !strings.Contains(status, "The link is ok.") {
@@ -52,7 +114,8 @@ func TestSSHLongHome(t *testing.T) {
 	l.pingAll([]string{"alpha", "bravo"}, l.addrs("lab"))
 
 	// The shared connection is in the directory under /tmp, which only the
-	// user can enter, and nothing was made in the home directory.
+	// user can enter (claimMuxFallback left it open), and nothing was made
+	// in the home directory.
 	fi, err := os.Lstat(fallback)
 	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		t.Fatalf("%s: %v, %v; want a directory of mode 0700 that the user owns", fallback, fi, err)

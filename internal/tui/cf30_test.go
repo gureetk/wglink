@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -151,6 +152,69 @@ func TestLateFormResultsChangeNoScreen(t *testing.T) {
 	}
 }
 
+// TestLateFormOpeningChangesNoScreen: n and c read the inventory before
+// their form opens, and the user can go on before the read is back: p
+// starts a plan, or the other key (or the same one again) asks for a form
+// too. The reply opens a form only on the dashboard it was asked from; it
+// doesn't open one over the plan, or replace the form the user is typing
+// in, and a failed read says nothing elsewhere.
+func TestLateFormOpeningChangesNoScreen(t *testing.T) {
+	report := &engine.Report{Networks: []*engine.NetReport{network("lab", engine.LinkOK)}}
+
+	t.Run("plan started", func(t *testing.T) {
+		f := newFake(t, inventory)
+		f.plan = &engine.Plan{}
+		m := dashboardWith(t, f, report)
+		m, open := press(t, m, char('n'))
+		m, plan := press(t, m, char('p'))
+		if m.(Model).screen != planning || open == nil || plan == nil {
+			t.Fatalf("not planning:\n%s", text(m))
+		}
+		for name, msg := range map[string]tea.Msg{
+			"the node form's read": open(),
+			"the connect form's":   formMsg{screen: connecting, inv: &config.Inventory{}},
+			"a failed read":        formMsg{screen: addingNode, err: errors.New("wglink.yaml: no such file")},
+		} {
+			m2, cmd := feed(t, m, msg)
+			if got := m2.(Model); got.screen != planning || got.form != nil || got.note != "" || cmd != nil {
+				t.Errorf("%s while planning: screen %d (planning is %d), form %v, note %q, cmd %v", name, got.screen, planning, got.form != nil, got.note, cmd != nil)
+			}
+		}
+		// The plan still arrives for the screen it was started on.
+		if m = run(t, m, plan); m.(Model).screen != reviewing {
+			t.Errorf("after the plan:\n%s", text(m))
+		}
+	})
+
+	for _, tc := range []struct{ name, second string }{
+		{"then c", "c"},
+		{"then n again", "n"},
+	} {
+		t.Run("n "+tc.name, func(t *testing.T) {
+			m := dashboardWith(t, newFake(t, inventory), report)
+			m, first := press(t, m, char('n'))
+			m, second := press(t, m, char(rune(tc.second[0])))
+			if first == nil || second == nil {
+				t.Fatal("no read for a form")
+			}
+			m, _ = feed(t, m, first())
+			form := m.(Model).form
+			if m.(Model).screen != addingNode || form == nil {
+				t.Fatalf("the first read didn't open the node form:\n%s", text(m))
+			}
+			m = typeText(m, "ct101")
+			m2, cmd := feed(t, m, second())
+			got := m2.(Model)
+			if got.screen != addingNode || got.form != form || cmd != nil {
+				t.Fatalf("the second read moved the form: screen %d (adding a node is %d), same form %v, cmd %v\n%s", got.screen, addingNode, got.form == form, cmd != nil, text(m2))
+			}
+			if name := got.form.text("name"); name != "ct101" {
+				t.Errorf("the name typed is now %q", name)
+			}
+		})
+	}
+}
+
 // TestLateResultOfAnotherFormLeavesTheOpenOne: the user closed the first
 // form while it saved and opened another. The first one's result, an error
 // or a success, is not for the form that is open.
@@ -231,9 +295,9 @@ func (s *slowApply) Plan(_ context.Context, network string) (*Planned, error) {
 // TestCtrlCStopsAnApply: during an apply, ctrl+c stops it, as it does
 // "wglink apply", and waits for it to end; a second one leaves the
 // dashboard; any other key does nothing. The apply is the engine's, which
-// is built to be cut off at any step: the nodes undo what they can't
-// confirm, and TestKillApplyAtAnyMoment runs it again after a SIGTERM, the
-// signal that ends "wglink apply" the same way, at every step.
+// is built to be cut off at any step: SSH nodes with systemd undo what they
+// can't confirm, and TestKillApplyAtAnyMoment runs it again after a
+// SIGTERM, the signal that ends "wglink apply" the same way, at every step.
 func TestCtrlCStopsAnApply(t *testing.T) {
 	plan := &engine.Plan{Networks: []*engine.NetPlan{{
 		Name: "lab", Iface: "wg-lab", Subnet: netip.MustParsePrefix("10.99.0.0/24"), Port: 51820,
@@ -251,6 +315,17 @@ func TestCtrlCStopsAnApply(t *testing.T) {
 	m, apply := press(t, m, char('y'))
 	if !strings.Contains(text(m), "ctrl+c stops it") {
 		t.Errorf("the help doesn't say how to stop:\n%s", text(m))
+	}
+	// Only an SSH node with systemd has the timer that undoes a change it
+	// can't confirm; the help mustn't promise that of every node.
+	if !strings.Contains(text(m), "SSH nodes with systemd undo") || !strings.Contains(text(m), "may stay down until the next apply") {
+		t.Errorf("the help doesn't say which nodes undo a change:\n%s", text(m))
+	}
+	// A terminal shows a line only up to its width.
+	for _, line := range strings.Split(text(m), "\n") {
+		if n := utf8.RuneCountInString(line); n > 80 {
+			t.Errorf("a line of %d characters is cut short on an 80-column terminal: %q", n, line)
+		}
 	}
 	result := make(chan tea.Msg, 1)
 	go func() { result <- apply() }()
@@ -295,6 +370,43 @@ func TestCtrlCStopsAnApply(t *testing.T) {
 
 // TestFailedApplyIsNotCalledStopped: an apply that fails by itself still
 // says it failed.
+// TestApplyEndsWithTheProgram: an apply's context comes from the one the
+// dashboard was started with, which "wglink ui" ends on SIGINT and SIGTERM
+// (signal.NotifyContext in the root command). So SIGTERM to the dashboard
+// stops an apply that is running, as it stops "wglink apply", before the
+// program ends; with a context of its own the apply went on.
+func TestApplyEndsWithTheProgram(t *testing.T) {
+	plan := &engine.Plan{Networks: []*engine.NetPlan{{
+		Name: "lab", Iface: "wg-lab", Subnet: netip.MustParsePrefix("10.99.0.0/24"), Port: 51820,
+		Members: []*engine.MemberPlan{{Node: "pve1", Addr: netip.MustParseAddr("10.99.0.1"), Action: engine.Live, Reasons: []string{"add peer nas"}}},
+	}}}
+	f := &fake{report: &engine.Report{Networks: []*engine.NetReport{network("lab", engine.LinkOK)}}, plan: plan}
+	b := &slowApply{fake: f, started: make(chan struct{})}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	var m tea.Model = New(ctx, b, "x", time.Minute, false)
+	m, _ = m.Update(statusMsg{r: f.report, at: time.Now()})
+	m, cmd := press(t, m, char('p'))
+	m = run(t, m, cmd)
+	m, _ = press(t, m, char('a'))
+	_, apply := press(t, m, char('y'))
+	if apply == nil {
+		t.Fatal("no apply")
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- apply() }()
+	<-b.started
+	stop() // what SIGTERM does to the program's context
+	select {
+	case msg := <-result:
+		if r, ok := msg.(applyMsg); !ok || !errors.Is(r.err, context.Canceled) {
+			t.Errorf("the apply ended with %#v; want its context canceled", msg)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the apply went on after the dashboard's context ended")
+	}
+}
+
 func TestFailedApplyIsNotCalledStopped(t *testing.T) {
 	var m tea.Model = New(context.Background(), &fake{report: &engine.Report{}}, "x", time.Minute, false)
 	m, _ = m.Update(applyMsg{log: []string{"pve1: removed wg-old"}, err: errors.New("nas: connection refused")})

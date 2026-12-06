@@ -108,26 +108,35 @@ root. wglink never asks for or stores a password.</p>
 <p>An SSH node's destination is a host or address, <code>user@host</code>,
 <code>ssh://user@host:port</code> or the name of a <code>Host</code> entry in <code>~/.ssh/config</code>. A
 host name or alias, and a user, may hold letters, digits and <code>.</code>, <code>_</code> and
-<code>-</code>, and a user also <code>+</code> and, outside a URI, <code>@</code> (<code>me@example.com@host</code>). An
-IPv6 address is written as it is, with the zone of a link-local one if it
-has one (<code>root@fe80::1%eth0</code>), and not in a URI, where ssh doesn't read it.
+<code>-</code>. A user may also contain <code>+</code> and <code>@</code> (<code>me@example.com@host</code>), outside a
+URI: ssh reads a <code>+</code> in a URI's user as a space. An IPv6 address is
+written as it is, with the zone of a link-local one if it has one
+(<code>root@fe80::1%eth0</code>), and not in a URI, where ssh doesn't read it.
 A port goes in the URI form only, as <code>host:port</code> isn't one ssh reads.
 Nothing else is accepted, so a value can't hold a character that a
 <code>ProxyCommand</code> or <code>Match exec</code> line of your ssh config, which can expand the
 user and host into a shell command, would read as more than a word. A jump
 host, an IPv6 address with a port or a login with other characters belong
 in a <code>Host</code> entry of <code>~/.ssh/config</code>, which the <code>ssh:</code> value then names.
-wglink runs <code>ssh</code> and <code>ssh -G</code> with your own <code>~/.ssh/config</code>; set
-<code>WGLINK_SSH_CONFIG</code> to the path of another file to use that one instead
-(wglink passes it to <code>ssh -F</code>, for every SSH node).</p>
+wglink runs <code>ssh</code> and <code>ssh -G</code> with your own <code>~/.ssh/config</code> and the
+system's <code>/etc/ssh/ssh_config</code>. Set <code>WGLINK_SSH_CONFIG</code> to the path of
+another file to use that one instead of both: wglink passes it to <code>ssh -F</code>,
+for every SSH node, and with <code>-F</code> ssh reads neither of the others. So put
+what you need from <code>/etc/ssh/ssh_config</code> in that file, or end the file with
+a <code>Host *</code> line and <code>Include /etc/ssh/ssh_config</code>, which reads the system
+file after your own entries, as ssh does without <code>-F</code> (an <code>Include</code> under
+another <code>Host</code> line counts for that host only).</p>
 <p>The shared connections' sockets are in a <code>wglink-ssh</code> directory that only you
 can enter: in <code>$XDG_RUNTIME_DIR</code> if that is set, else in your cache directory
 (<code>~/.cache</code>, or <code>~/Library/Caches</code> on a Mac). A socket's path can't be long (104
 bytes on macOS, 108 on Linux), and ssh adds 58 to the directory's, so wglink
-uses a directory only if its own path is at most 45 bytes. If neither fits, as
-with a long home directory and no <code>$XDG_RUNTIME_DIR</code>, it uses
-<code>/tmp/wglink-ssh-UID</code>, with your user number as UID, and refuses one that is a
-link or isn't yours. If none fits it says so, and what to do: set
+uses a directory only if its own path is at most 45 bytes. A directory it
+can't make, or can't keep to you alone (a link, or one that isn't yours), is
+passed over too. If neither fits or can be used, as with a long home
+directory and no <code>$XDG_RUNTIME_DIR</code>, or a <code>$XDG_RUNTIME_DIR</code> you can't
+write, it uses <code>/tmp/wglink-ssh-UID</code>, with your user number as UID, and
+refuses one that is a link or isn't yours. If none fits or can be used, it
+says so, with each directory and why, and what to do: set
 <code>XDG_RUNTIME_DIR</code> to a short directory of yours.</p>
 <p>On a Proxmox host that is already a node, <code>wglink discover</code> lists its
 containers and VMs with their addresses. With <code>--add</code>, it adds the running

@@ -44,7 +44,7 @@ func checkSSHForm(s string) error {
 	host := s
 	if at := strings.LastIndex(s, "@"); at >= 0 {
 		// ssh reads the last @ as the host's, so a user may hold an @.
-		if err := checkSSHUser(s[:at], true); err != nil {
+		if err := checkSSHUser(s[:at], false); err != nil {
 			return err
 		}
 		host = s[at+1:]
@@ -58,7 +58,7 @@ func checkSSHForm(s string) error {
 func checkSSHURI(s string) error {
 	hostport := s
 	if at := strings.LastIndex(s, "@"); at >= 0 {
-		if err := checkSSHUser(s[:at], false); err != nil {
+		if err := checkSSHUser(s[:at], true); err != nil {
 			return err
 		}
 		hostport = s[at+1:]
@@ -76,10 +76,12 @@ func checkSSHURI(s string) error {
 	return nil
 }
 
-// checkSSHUser checks the user before the last @. With atOK it may hold @
-// itself, as in user@example.com@host; a URI's can't, as where its user
-// ends would be unclear.
-func checkSSHUser(user string, atOK bool) error {
+// checkSSHUser checks the user before the last @. Outside a URI it may hold
+// @ itself, as in user@example.com@host, and +. A URI's user can hold
+// neither: where its user ends would be unclear, and ssh URL-decodes it, so
+// a + there is a blank, which a ProxyCommand's %r would hand on as two
+// words (the % of an escape is refused with the other characters).
+func checkSSHUser(user string, inURI bool) error {
 	if user == "" {
 		return errors.New("no user before the @")
 	}
@@ -87,13 +89,17 @@ func checkSSHUser(user string, atOK bool) error {
 		switch {
 		case part == "":
 			return fmt.Errorf("no user name between the @ signs of %q", user)
-		case i > 0 && !atOK:
+		case i > 0 && inURI:
 			return fmt.Errorf("the user %q in a URI must not hold an @", user)
 		case strings.HasPrefix(part, "-"):
 			return fmt.Errorf("the user %q must not start with -", user)
 		}
 		for _, c := range part {
-			if !sshHostChar(c) && c != '+' {
+			switch {
+			case sshHostChar(c):
+			case c == '+' && inURI:
+				return fmt.Errorf("'+' isn't allowed in the user %q of a URI, as ssh reads it as a space there: letters, digits and . _ - only", user)
+			case c != '+':
 				return fmt.Errorf("%q isn't allowed in the user %q: letters, digits and . _ + - only", c, user)
 			}
 		}

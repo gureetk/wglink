@@ -195,27 +195,36 @@ root. wglink never asks for or stores a password.
 An SSH node's destination is a host or address, `user@host`,
 `ssh://user@host:port` or the name of a `Host` entry in `~/.ssh/config`. A
 host name or alias, and a user, may hold letters, digits and `.`, `_` and
-`-`, and a user also `+` and, outside a URI, `@` (`me@example.com@host`). An
-IPv6 address is written as it is, with the zone of a link-local one if it
-has one (`root@fe80::1%eth0`), and not in a URI, where ssh doesn't read it.
+`-`. A user may also contain `+` and `@` (`me@example.com@host`), outside a
+URI: ssh reads a `+` in a URI's user as a space. An IPv6 address is
+written as it is, with the zone of a link-local one if it has one
+(`root@fe80::1%eth0`), and not in a URI, where ssh doesn't read it.
 A port goes in the URI form only, as `host:port` isn't one ssh reads.
 Nothing else is accepted, so a value can't hold a character that a
 `ProxyCommand` or `Match exec` line of your ssh config, which can expand the
 user and host into a shell command, would read as more than a word. A jump
 host, an IPv6 address with a port or a login with other characters belong
 in a `Host` entry of `~/.ssh/config`, which the `ssh:` value then names.
-wglink runs `ssh` and `ssh -G` with your own `~/.ssh/config`; set
-`WGLINK_SSH_CONFIG` to the path of another file to use that one instead
-(wglink passes it to `ssh -F`, for every SSH node).
+wglink runs `ssh` and `ssh -G` with your own `~/.ssh/config` and the
+system's `/etc/ssh/ssh_config`. Set `WGLINK_SSH_CONFIG` to the path of
+another file to use that one instead of both: wglink passes it to `ssh -F`,
+for every SSH node, and with `-F` ssh reads neither of the others. So put
+what you need from `/etc/ssh/ssh_config` in that file, or end the file with
+a `Host *` line and `Include /etc/ssh/ssh_config`, which reads the system
+file after your own entries, as ssh does without `-F` (an `Include` under
+another `Host` line counts for that host only).
 
 The shared connections' sockets are in a `wglink-ssh` directory that only you
 can enter: in `$XDG_RUNTIME_DIR` if that is set, else in your cache directory
 (`~/.cache`, or `~/Library/Caches` on a Mac). A socket's path can't be long (104
 bytes on macOS, 108 on Linux), and ssh adds 58 to the directory's, so wglink
-uses a directory only if its own path is at most 45 bytes. If neither fits, as
-with a long home directory and no `$XDG_RUNTIME_DIR`, it uses
-`/tmp/wglink-ssh-UID`, with your user number as UID, and refuses one that is a
-link or isn't yours. If none fits it says so, and what to do: set
+uses a directory only if its own path is at most 45 bytes. A directory it
+can't make, or can't keep to you alone (a link, or one that isn't yours), is
+passed over too. If neither fits or can be used, as with a long home
+directory and no `$XDG_RUNTIME_DIR`, or a `$XDG_RUNTIME_DIR` you can't
+write, it uses `/tmp/wglink-ssh-UID`, with your user number as UID, and
+refuses one that is a link or isn't yours. If none fits or can be used, it
+says so, with each directory and why, and what to do: set
 `XDG_RUNTIME_DIR` to a short directory of yours.
 
 On a Proxmox host that is already a node, `wglink discover` lists its
@@ -830,6 +839,12 @@ wglink status --json          # stable JSON: states, handshake ages, round trips
 wglink status --net lab       # only some networks
 ```
 
+In a script or a cron job, name the inventory with `--dir` or
+`$WGLINK_DIR` (as in `wglink --dir ~/homelab status --exit-code`). Run in
+the inventory's directory without them, every command prints a line on
+stderr that says which `wglink.yaml` it took (see "The inventory"), and
+cron mails it each time.
+
 In the JSON, a member's `pending` is `armed` or `stale` while a change waits
 for its confirmation, and its `note` says what else is known.
 
@@ -862,10 +877,13 @@ of the nodes gives each node 30 seconds to answer, as `wglink status` does,
 so a node that is down doesn't hold the dashboard up for longer.
 
 `ctrl+c` while an apply runs stops it, as it does `wglink apply`: the step
-that is running is cut off, what was done is recorded, and a node puts back
-a change it couldn't confirm. The dashboard shows what the apply did and
-says it was stopped; plan again to see what is left, and apply goes on from
-there. A second `ctrl+c` leaves the dashboard at once. Other keys do
+that is running is cut off and what was done is recorded. An SSH node with
+systemd puts back a change it couldn't confirm (its timer, step 5 of
+[How it works](#how-it-works)). Exec, local, `pct` and `qm` nodes, and SSH
+nodes without systemd, have no such timer: there, a stop in the middle of a
+restart can leave that interface down until the next apply, as a stopped
+`wglink apply` does. The dashboard shows what the apply did and says it was
+stopped; plan again to see what is left, and apply goes on from there. A second `ctrl+c` leaves the dashboard at once. Other keys do
 nothing while an apply runs. If a form's save is still on its way when you
 close the form with `esc`, its result no longer changes the screen: a
 failure is dropped with the form, and a change that went through is

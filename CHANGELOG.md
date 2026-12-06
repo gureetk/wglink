@@ -187,10 +187,11 @@ Notable changes to wglink. The format follows
   file named `-`.
 - `ssh:` takes only what ssh takes for a user, a host and an alias: a host
   name or address, or the name of a `Host` entry in `~/.ssh/config`, with an
-  optional `user@` before it (letters, digits, `.`, `_` and `-` in a name,
-  `+` also in a user, and `@` in a user, as in `me@example.com@host`), or
-  `ssh://[user@]host[:port]` (not with an IPv6 address, which OpenSSH 9.6
-  doesn't read there; a link-local one may carry its zone, as in
+  optional `user@` before it (letters, digits, `.`, `_` and `-` in a name;
+  a user may also contain `+` and `@`, as in `me@example.com@host`, outside
+  a URI), or `ssh://[user@]host[:port]` (not with an IPv6 address, which
+  OpenSSH 9.6 doesn't read there, and not with a `+` in the user, which ssh
+  reads as a space there; a link-local address may carry its zone, as in
   `root@fe80::1%eth0`). A value starting with `-` was refused before. Any
   printable character was accepted, such as `;`, `$`, `` ` `` and `%`, which
   OpenSSH before 9.6 let a `ProxyCommand` or `Match exec` line of an ssh
@@ -207,7 +208,9 @@ Notable changes to wglink. The format follows
   prefixes run on the machine wglink runs on, with your rights, for `plan`,
   `status` and `ui` as much as for `apply`, and its `ssh:` values are
   expanded by your ssh config. It also documents `WGLINK_SSH_CONFIG`, the
-  file wglink hands `ssh -F` in place of `~/.ssh/config`.
+  file wglink hands `ssh -F` in place of both `~/.ssh/config` and
+  `/etc/ssh/ssh_config`: with `-F`, ssh reads neither, so put what you
+  need from the system file in the named one, or `Include` it.
 
 ### Changed
 
@@ -216,8 +219,12 @@ Notable changes to wglink. The format follows
   stalled apply could be ended only by closing the terminal. The apply's
   context ends, the step that is running is cut off, what was done is
   recorded, and the dashboard shows the apply's log with "Apply stopped by
-  ctrl+c"; plan and apply again go on from there, and a node undoes a change
-  it hadn't confirmed. A second `ctrl+c` leaves the dashboard at once.
+  ctrl+c"; plan and apply again go on from there. An SSH node with systemd
+  undoes a change it hadn't confirmed (its revert timer). Exec, local, `pct`
+  and `qm` nodes, and SSH nodes without systemd, have no timer: a stop in
+  the middle of a restart can leave that interface down until the next
+  apply, as stopping `wglink apply` does. A second `ctrl+c` leaves the
+  dashboard at once.
 - The dashboard's status checks give each node 30 seconds, as `wglink
   status` does. They had the two minutes of plan and apply, so a node that
   was down held each check up that long. `engine.StatusTimeout` is the one
@@ -226,11 +233,15 @@ Notable changes to wglink. The format follows
   than the one named by `--dir` or `$WGLINK_DIR` or the one in
   `~/.config/wglink`, says which file it uses, once, on stderr: "wglink:
   using /path/wglink.yaml from the current directory; its exec: commands
-  run here". A project you downloaded can hold a `wglink.yaml` that
-  outranks your own, and `plan`, `status` and `ui` run its `exec:` prefixes.
-  Standard output, including `--json`, is unchanged; use `--dir` or
-  `$WGLINK_DIR` to leave the notice out. Working in `~/.config/wglink`
-  itself doesn't count as the current directory.
+  run here (--dir or $WGLINK_DIR picks another inventory)". A project you
+  downloaded can hold a `wglink.yaml` that outranks your own, and `plan`,
+  `status` and `ui` run its `exec:` prefixes. Standard output, including
+  `--json`, and the exit status are unchanged; use `--dir` or
+  `$WGLINK_DIR` to leave the notice out. A script or cron job that runs
+  wglink in the inventory's directory and keeps stderr (cron mails it)
+  gets the line on every run; name the inventory with `--dir` or
+  `$WGLINK_DIR` there. Working in `~/.config/wglink` itself doesn't count
+  as the current directory.
 
 - `status --exit-code` also exits 2 when a node can't be reached or a
   member's interface isn't up, not only when a link isn't ok. A network of
@@ -361,7 +372,10 @@ Notable changes to wglink. The format follows
   success, now counts only for the form that was saved and is still open.
   After `esc` a failure is dropped, and a change that went through is
   mentioned on the dashboard; a success used to put the dashboard up over a
-  plan or an apply in progress.
+  plan or an apply in progress. In the same way, `n` and `c` open their
+  form only if the dashboard is still showing when the inventory has been
+  read: `n` and then `p` before that opened the form over the plan, and `n`
+  and then `c` replaced the first form with the second.
 - Editing members kept no member comments. `wglink ip`, `wglink routes`
   and the dashboard's forms turn a list of members into a map when a member
   first gets an address or routes, and built the map from bare names: `wglink
