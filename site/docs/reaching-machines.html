@@ -118,9 +118,14 @@ Nothing else is accepted, so a value can't hold a character that a
 user and host into a shell command, would read as more than a word. A jump
 host, an IPv6 address with a port or a login with other characters belong
 in a <code>Host</code> entry of <code>~/.ssh/config</code>, which the <code>ssh:</code> value then names.
-wglink runs <code>ssh</code> and <code>ssh -G</code> with your own <code>~/.ssh/config</code>; set
-<code>WGLINK_SSH_CONFIG</code> to the path of another file to use that one instead
-(wglink passes it to <code>ssh -F</code>, for every SSH node).</p>
+wglink runs <code>ssh</code> and <code>ssh -G</code> with your own <code>~/.ssh/config</code> and the
+system's <code>/etc/ssh/ssh_config</code>. Set <code>WGLINK_SSH_CONFIG</code> to the path of
+another file to use that one instead of both: wglink passes it to <code>ssh -F</code>,
+for every SSH node, and with <code>-F</code> ssh reads neither of the others. So put
+what you need from <code>/etc/ssh/ssh_config</code> in that file, or end the file with
+a <code>Host *</code> line and <code>Include /etc/ssh/ssh_config</code>, which reads the system
+file after your own entries, as ssh does without <code>-F</code> (an <code>Include</code> under
+another <code>Host</code> line counts for that host only).</p>
 <p>The shared connections' sockets are in a <code>wglink-ssh</code> directory that only you
 can enter: in <code>$XDG_RUNTIME_DIR</code> if that is set, else in your cache directory
 (<code>~/.cache</code>, or <code>~/Library/Caches</code> on a Mac). A socket's path can't be long (104

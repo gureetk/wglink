@@ -205,9 +205,14 @@ Nothing else is accepted, so a value can't hold a character that a
 user and host into a shell command, would read as more than a word. A jump
 host, an IPv6 address with a port or a login with other characters belong
 in a `Host` entry of `~/.ssh/config`, which the `ssh:` value then names.
-wglink runs `ssh` and `ssh -G` with your own `~/.ssh/config`; set
-`WGLINK_SSH_CONFIG` to the path of another file to use that one instead
-(wglink passes it to `ssh -F`, for every SSH node).
+wglink runs `ssh` and `ssh -G` with your own `~/.ssh/config` and the
+system's `/etc/ssh/ssh_config`. Set `WGLINK_SSH_CONFIG` to the path of
+another file to use that one instead of both: wglink passes it to `ssh -F`,
+for every SSH node, and with `-F` ssh reads neither of the others. So put
+what you need from `/etc/ssh/ssh_config` in that file, or end the file with
+a `Host *` line and `Include /etc/ssh/ssh_config`, which reads the system
+file after your own entries, as ssh does without `-F` (an `Include` under
+another `Host` line counts for that host only).
 
 The shared connections' sockets are in a `wglink-ssh` directory that only you
 can enter: in `$XDG_RUNTIME_DIR` if that is set, else in your cache directory

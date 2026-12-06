@@ -208,7 +208,9 @@ Notable changes to wglink. The format follows
   prefixes run on the machine wglink runs on, with your rights, for `plan`,
   `status` and `ui` as much as for `apply`, and its `ssh:` values are
   expanded by your ssh config. It also documents `WGLINK_SSH_CONFIG`, the
-  file wglink hands `ssh -F` in place of `~/.ssh/config`.
+  file wglink hands `ssh -F` in place of both `~/.ssh/config` and
+  `/etc/ssh/ssh_config`: with `-F`, ssh reads neither, so put what you
+  need from the system file in the named one, or `Include` it.
 
 ### Changed
 
