@@ -237,6 +237,10 @@ Notable changes to wglink. The format follows
   one member has no link, so before, its node could be unreachable or its
   interface down and `--exit-code` exited 0; and a node that couldn't be
   reached didn't count where its peer vouched for the link.
+  `status --local --exit-code` also exits 2 for an interface it couldn't
+  read (a name wglink doesn't read, one `wg` can't show, a link that isn't
+  WireGuard) and when `wg` couldn't list the interfaces, so on a node where
+  `wg` can't list them it always does.
 - `status` says when a change an apply made on a member waits for its
   confirmation, as `plan` does: "a change waits for its confirmation" while
   the node's timer runs, "a change wasn't confirmed, and no timer will undo
@@ -365,8 +369,11 @@ Notable changes to wglink. The format follows
   every member was automatic again (`wglink ip lab nas auto`,
   `wglink routes lab nas`, `wglink net leave`), the map went back to a list
   the same way. The comments now go along, and a map stays a map; a
-  member's `{ip, routes}` stays a map while anything is left in it. Moving
-  an address into `{ip: ...}` no longer writes its comment twice.
+  member's `{ip: X, routes: [...]}` goes back to `X` when its routes are
+  cleared, unless it is laid out over lines or has a comment inside, and
+  an address set on a member with routes goes first, as README writes
+  it (`ip` came last). Moving an address into `{ip: ...}` no longer
+  writes its comment twice.
 - A member's `ip` and its routes must be single values, and each of a
   member's keys must be given once: `nas: {ip: [1, 2]}` read as `auto`,
   and `nas: {ip: .10, ip: .11}` as `.11`. Both are errors now, naming the
@@ -382,8 +389,11 @@ Notable changes to wglink. The format follows
 - `status` pinged each link from both ends at once. Through an idle tunnel
   both ends then start a handshake, the two cross and WireGuard drops both,
   so a link that works could read `down` ("no handshake yet, no ping
-  reply"). A link is now pinged from one end, and from the other only if
-  the first can't be reached or has no `ping`.
+  reply"). A link is now pinged from one end, and from the other, after
+  the first is done, only if the first can't be reached, has no `ping` or
+  got no reply, as where only one end can start a handshake (a member
+  with `endpoint: none`). If that end can't be reached the second time,
+  the link's note says so ("nas couldn't be reached again").
 - `status` reported a link under the network's interface name that isn't
   WireGuard as an interface that is up without peers ("nas doesn't list
   pve1 as a peer; run wglink apply", which `apply` refuses). It now says

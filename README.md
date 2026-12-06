@@ -548,7 +548,10 @@ with the subnet's usable addresses. A member that routes subnets is written
 `nas: {ip: ".10", routes: [192.168.50.0/24]}`, where `ip` can be left out.
 Each value is a single value, and each key is given once. The commands
 turn a list into a map when a member first gets an address or routes,
-keeping each member's comments, and leave a map a map from then on.
+keeping each member's comments, and leave a map a map from then on. When a
+member's routes are cleared (`wglink routes lab nas`), `{ip: ".10", routes:
+[...]}` goes back to `".10"`, or to `auto` without an `ip`, unless the
+member's map is laid out over lines or has a comment inside.
 
 Network settings, all optional:
 
@@ -800,9 +803,15 @@ One reachable end is enough to judge a link. Handshake ages are measured with
 the clock of the node that saw them, so clock differences between machines
 don't skew the result. Each node pings before it reads its handshakes, so a
 handshake that a ping brings about counts, also where the peer drops ICMP.
-A link is pinged from one end, and from the other only if the first can't be
-reached or has no `ping`: pings from both ends at once start two handshakes
-that cross, and WireGuard drops both.
+A link is pinged from one end, the member listed first in the network that
+isn't a manual node. The other end pings it after that, in a second round,
+if the first end can't be reached, has no `ping` or gets no reply: where
+only one end can start a handshake, as with a member nobody can dial
+(`--endpoint none`) or a port forward missing on one side, only that end's
+ping gets through. The two ends never ping at once: pings from both at once
+start two handshakes that cross, and WireGuard drops both. If the other end
+can't be reached for the second round, the link's note says so ("nas
+couldn't be reached again").
 
 Each member's line says `up`, `down`, `unreachable`, `not applied yet` or
 `manual`, and what else is known: a link under the network's interface
@@ -833,6 +842,15 @@ digits and `_=+.-`, or a leading `-`) is listed as not read. Where `wg`
 can't list the interfaces, as under Ubuntu 26.04's AppArmor profile with a
 `/run/wireguard`, only those wglink wrote configs for are shown, and status
 says so. It also runs when no `wglink.yaml` is found.
+
+`status --local --exit-code` exits 2 unless every interface is up and read
+and every peer is `ok`: an interface not read, one `wg` can't show, a link
+that isn't WireGuard and an incomplete list each count. So on a node where
+`wg` can't list its interfaces, it always exits 2, as status can't vouch
+for what it can't see. In `status --local --json`, `list_failed` is `true`
+when `wg` couldn't list the interfaces, and each interface has a `pending`
+and a `note` as members do (all three are left out when there is nothing
+to say).
 
 ## Dashboard
 

@@ -103,9 +103,15 @@ link through the tunnel. Each pair gets one of these states:</p>
 the clock of the node that saw them, so clock differences between machines
 don't skew the result. Each node pings before it reads its handshakes, so a
 handshake that a ping brings about counts, also where the peer drops ICMP.
-A link is pinged from one end, and from the other only if the first can't be
-reached or has no <code>ping</code>: pings from both ends at once start two handshakes
-that cross, and WireGuard drops both.</p>
+A link is pinged from one end, the member listed first in the network that
+isn't a manual node. The other end pings it after that, in a second round,
+if the first end can't be reached, has no <code>ping</code> or gets no reply: where
+only one end can start a handshake, as with a member nobody can dial
+(<code>--endpoint none</code>) or a port forward missing on one side, only that end's
+ping gets through. The two ends never ping at once: pings from both at once
+start two handshakes that cross, and WireGuard drops both. If the other end
+can't be reached for the second round, the link's note says so (&quot;nas
+couldn't be reached again&quot;).</p>
 <p>Each member's line says <code>up</code>, <code>down</code>, <code>unreachable</code>, <code>not applied yet</code> or
 <code>manual</code>, and what else is known: a link under the network's interface
 name that isn't WireGuard (<code>down</code>, and its links <code>missing</code>), an interface
@@ -130,6 +136,14 @@ digits and <code>_=+.-</code>, or a leading <code>-</code>) is listed as not rea
 can't list the interfaces, as under Ubuntu 26.04's AppArmor profile with a
 <code>/run/wireguard</code>, only those wglink wrote configs for are shown, and status
 says so. It also runs when no <code>wglink.yaml</code> is found.</p>
+<p><code>status --local --exit-code</code> exits 2 unless every interface is up and read
+and every peer is <code>ok</code>: an interface not read, one <code>wg</code> can't show, a link
+that isn't WireGuard and an incomplete list each count. So on a node where
+<code>wg</code> can't list its interfaces, it always exits 2, as status can't vouch
+for what it can't see. In <code>status --local --json</code>, <code>list_failed</code> is <code>true</code>
+when <code>wg</code> couldn't list the interfaces, and each interface has a <code>pending</code>
+and a <code>note</code> as members do (all three are left out when there is nothing
+to say).</p>
 
 <nav class="pager" aria-label="Previous and next pages">
 <a href="commands.html"><span>Previous</span>Commands</a>

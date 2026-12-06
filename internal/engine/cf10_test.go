@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -219,10 +220,108 @@ func TestStatusAsksAnUnreachableNodeOnce(t *testing.T) {
 	}
 }
 
+// onceRunner answers the first command run through it, and fails the rest
+// as an ssh that can't connect.
+type onceRunner struct {
+	runner.Runner
+	n *atomic.Int32
+}
+
+func (o onceRunner) Run(ctx context.Context, argv []string, stdin []byte) ([]byte, error) {
+	if o.n.Add(1) > 1 {
+		return nil, errors.New("ssh: connect to host nas port 22: Connection timed out")
+	}
+	return o.Runner.Run(ctx, argv, stdin)
+}
+
+// TestStatusSaysWhenTheSecondRoundCantReachANode: a node that answered
+// the first round and can't be reached for the second leaves the links it
+// was to ping saying so. Before, such a link read as not pinged, without
+// a word why (Stage 5 sign-off, optional suggestion 6).
+func TestStatusSaysWhenTheSecondRoundCantReachANode(t *testing.T) {
+	statusLosingNas := func(l *lab, inv string) *Report {
+		s := l.session(inv)
+		s.newRunner = func(n *config.Node) (runner.Runner, error) {
+			if n.Name == "nas" {
+				return onceRunner{l.fakes[n.Name].Runner(), &atomic.Int32{}}, nil
+			}
+			return l.fakes[n.Name].Runner(), nil
+		}
+		r, err := s.Status(ctx, StatusOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	t.Run("first end unreachable", func(t *testing.T) {
+		// pve1 can't be reached; nas and pi are to ping it in the second
+		// round, and nas can't be reached then.
+		l := pingLab(t, threeNet)
+		l.fakes["pve1"].Fail("ssh: connect to host pve1 port 22: Connection refused")
+		r := statusLosingNas(l, threeNet)
+		want := map[string]string{
+			"pve1 nas": "idle last handshake 10m ago, not tested: nas couldn't be reached again",
+			"pve1 pi":  "ok idle, ping 0.4 ms",
+			"nas pi":   "ok idle, ping 0.4 ms", // nas pinged pi in the first round
+		}
+		for _, k := range r.Networks[0].Links {
+			if got := string(k.State) + " " + k.Note; got != want[k.A+" "+k.B] {
+				t.Errorf("%s <-> %s: %q, want %q", k.A, k.B, got, want[k.A+" "+k.B])
+			}
+		}
+		if r.AllOK() {
+			t.Error("AllOK")
+		}
+	})
+	t.Run("first end gets no reply", func(t *testing.T) {
+		l := pingLab(t, labNet)
+		l.fakes["pve1"].WriteStub("pingable", "")
+		k := onlyLink(t, statusLosingNas(l, labNet))
+		if k.State != LinkDown || k.Note != "last handshake 10m ago, no ping reply, and nas couldn't be reached again" {
+			t.Errorf("link: %s %q", k.State, k.Note)
+		}
+	})
+	t.Run("first end without ping", func(t *testing.T) {
+		l := pingLab(t, labNet)
+		l.fakes["pve1"].Uninstall("ping")
+		k := onlyLink(t, statusLosingNas(l, labNet))
+		if k.State != LinkIdle || k.Note != "last handshake 10m ago, not tested: no ping on pve1, and nas couldn't be reached again" {
+			t.Errorf("link: %s %q", k.State, k.Note)
+		}
+	})
+}
+
 // TestStatusPingsFromTheOtherEnd: the other end pings a link if the first
-// can't: it can't be reached, or has no ping. A node asked again is read
-// again, and its first pings still count.
+// can't: it can't be reached, has no ping, or got no reply. A node asked
+// again is read again, and its first pings still count.
 func TestStatusPingsFromTheOtherEnd(t *testing.T) {
+	t.Run("first end gets no reply", func(t *testing.T) {
+		// Only nas can start a handshake with pve1, as when nobody can
+		// dial nas (endpoint none): pve1's ping gets no reply, nas's does,
+		// and then the tunnel works both ways. Before (Stage 5 sign-off,
+		// change 1), only pve1 pinged, and the link read "down".
+		l := pingLab(t, threeNet)
+		l.fakes["pve1"].WriteStub("pingable", "10.99.0.3\n")
+		l.checkAsked(t, l.status(threeNet, StatusOptions{}), map[string]asked{
+			"pve1": {[]string{"10.99.0.2", "10.99.0.3"}, 1},
+			"nas":  {[]string{"10.99.0.1", "10.99.0.3"}, 2},
+			"pi":   {nil, 1},
+		})
+	})
+	t.Run("no reply either way", func(t *testing.T) {
+		// Both ends ping, one after the other, and the link is down.
+		l := pingLab(t, labNet)
+		l.fakes["pve1"].WriteStub("pingable", "")
+		l.fakes["nas"].WriteStub("pingable", "")
+		r := l.status(labNet, StatusOptions{})
+		if k := onlyLink(t, r); k.State != LinkDown || k.Note != "last handshake 10m ago, no ping reply" {
+			t.Errorf("link: %s %q", k.State, k.Note)
+		}
+		l.checkAsked(t, nil, map[string]asked{
+			"pve1": {[]string{"10.99.0.2"}, 1},
+			"nas":  {[]string{"10.99.0.1"}, 2},
+		})
+	})
 	t.Run("first end unreachable", func(t *testing.T) {
 		l := pingLab(t, threeNet)
 		l.fakes["pve1"].Fail("ssh: connect to host pve1 port 22: Connection refused")
@@ -261,6 +360,9 @@ func TestStatusPingsFromTheOtherEnd(t *testing.T) {
 func TestStatusExitCodeCountsNodes(t *testing.T) {
 	solo := base + "  solo: {members: [pve1]}\n"
 	l := newLab(t, "pve1", "nas")
+	if r := l.status(solo, StatusOptions{}); r.AllOK() || r.Networks[0].Members[0].State != MemberNew {
+		t.Errorf("one member, not applied yet: AllOK true:\n%s", statusText(r))
+	}
 	l.apply(solo, Options{})
 	if r := l.status(solo, StatusOptions{}); !r.AllOK() {
 		t.Errorf("one member, up: AllOK false:\n%s", statusText(r))
@@ -290,6 +392,21 @@ func TestStatusExitCodeCountsNodes(t *testing.T) {
 	}
 	if r.AllOK() {
 		t.Errorf("nas unreachable: AllOK true:\n%s", statusText(r))
+	}
+
+	// A manual member can't be asked, so it counts as its peers tell: its
+	// link is ok, and AllOK holds.
+	withManual := withPhone(phoneKey, "pve1, phone")
+	l = newLab(t, "pve1", "nas")
+	l.apply(withManual, Options{})
+	if _, err := l.session(withManual).Export(ctx, "lab", "phone", taken); err != nil {
+		t.Fatal(err)
+	}
+	l.apply(withManual, Options{})
+	l.clock("pve1", 1700000100, 5)
+	r = l.status(withManual, StatusOptions{NoPing: true})
+	if m := r.Networks[0].Members[1]; m.State != MemberManual || onlyLink(t, r).State != LinkOK || !r.AllOK() {
+		t.Errorf("a manual member whose link is ok: AllOK false:\n%s", statusText(r))
 	}
 }
 
@@ -540,6 +657,33 @@ func TestLocalStatusOfALinkThatIsntWireGuard(t *testing.T) {
 	if out := localText(lr); !strings.Contains(out, "interface wg-lab   network lab   10.99.0.1/24   udp/51820   a link that isn't WireGuard\n") ||
 		!strings.Contains(out, "1 interface is down.") || strings.Contains(out, "no peers") {
 		t.Errorf("output:\n%s", out)
+	}
+	if LocalOK(lr) {
+		t.Error("LocalOK with a link that isn't WireGuard")
+	}
+}
+
+// TestLocalStatusWhenWgCantShowAnInterface: status --local --exit-code
+// fails for an interface wg can't show, which is up but whose peers
+// nobody knows, also where wg's list didn't fail.
+func TestLocalStatusWhenWgCantShowAnInterface(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	l.apply(labNet, Options{})
+	f := l.fakes["pve1"]
+	f.WriteStub("cant-list", "")
+	f.SetLink("wg-lab", "tun") // wg can't tell its kind, and can't show it
+	lr := l.localStatus("pve1", false)
+	if r := lr.Ifaces[0]; !r.Up || r.Note != "wg can't show it" || len(r.Peers) != 0 {
+		t.Errorf("wg-lab = %+v", r)
+	}
+	if LocalOK(lr) {
+		t.Error("LocalOK with an interface wg can't show")
+	}
+	// The fake's wg can show what it lists; a real one can fail on one
+	// interface alone, as when it goes while wg lists the others.
+	lr.ListFailed = false
+	if LocalOK(lr) {
+		t.Error("LocalOK with an interface wg can't show, the list complete")
 	}
 }
 

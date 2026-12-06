@@ -277,20 +277,20 @@ func TestSetMemberRoutes(t *testing.T) {
 	if m, _ := inv.Networks["lab"].Member("b"); len(m.Routes) != 1 || m.Routes[0] != lan[0] {
 		t.Errorf("b = %+v", m)
 	}
-	// A pinned address survives; clearing the routes keeps the map, and
-	// an entry with nothing left in it becomes auto (CF-25: they shrank
-	// back to a value and a list).
+	// A pinned address survives, ip first as README writes it; clearing
+	// the routes leaves the address, and an entry with nothing left in it
+	// becomes auto. The map stays a map (CF-25: it shrank back to a list).
 	d.SetMember("lab", "b", mustAddr(t, ".10"))
-	if got := render(t, d); !strings.Contains(got, `b: {routes: [192.168.50.0/24], ip: ".10"}`) {
+	if got := render(t, d); !strings.Contains(got, `b: {ip: ".10", routes: [192.168.50.0/24]}`) {
 		t.Errorf("with an address:\n%s", got)
 	}
 	d.SetMemberRoutes("lab", "b", nil)
-	if got := render(t, d); !strings.Contains(got, "      b: {ip: \".10\"}\n") {
+	if got := render(t, d); !strings.Contains(got, "      b: \".10\"\n") {
 		t.Errorf("routes cleared:\n%s", got)
 	}
 	d.SetMemberRoutes("lab", "a", lan)
 	d.SetMemberRoutes("lab", "a", nil)
-	if got := render(t, d); !strings.Contains(got, "      a: auto\n      b: {ip: \".10\"}\n") {
+	if got := render(t, d); !strings.Contains(got, "      a: auto\n      b: \".10\"\n") {
 		t.Errorf("a's routes set and cleared:\n%s", got)
 	}
 	if err := d.SetMemberRoutes("lab", "ghost", lan); err == nil {
