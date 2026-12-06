@@ -187,10 +187,11 @@ Notable changes to wglink. The format follows
   file named `-`.
 - `ssh:` takes only what ssh takes for a user, a host and an alias: a host
   name or address, or the name of a `Host` entry in `~/.ssh/config`, with an
-  optional `user@` before it (letters, digits, `.`, `_` and `-` in a name,
-  `+` also in a user, and `@` in a user, as in `me@example.com@host`), or
-  `ssh://[user@]host[:port]` (not with an IPv6 address, which OpenSSH 9.6
-  doesn't read there; a link-local one may carry its zone, as in
+  optional `user@` before it (letters, digits, `.`, `_` and `-` in a name;
+  a user may also contain `+` and `@`, as in `me@example.com@host`, outside
+  a URI), or `ssh://[user@]host[:port]` (not with an IPv6 address, which
+  OpenSSH 9.6 doesn't read there, and not with a `+` in the user, which ssh
+  reads as a space there; a link-local address may carry its zone, as in
   `root@fe80::1%eth0`). A value starting with `-` was refused before. Any
   printable character was accepted, such as `;`, `$`, `` ` `` and `%`, which
   OpenSSH before 9.6 let a `ProxyCommand` or `Match exec` line of an ssh

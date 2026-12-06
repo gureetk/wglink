@@ -195,9 +195,10 @@ root. wglink never asks for or stores a password.
 An SSH node's destination is a host or address, `user@host`,
 `ssh://user@host:port` or the name of a `Host` entry in `~/.ssh/config`. A
 host name or alias, and a user, may hold letters, digits and `.`, `_` and
-`-`, and a user also `+` and, outside a URI, `@` (`me@example.com@host`). An
-IPv6 address is written as it is, with the zone of a link-local one if it
-has one (`root@fe80::1%eth0`), and not in a URI, where ssh doesn't read it.
+`-`. A user may also contain `+` and `@` (`me@example.com@host`), outside a
+URI: ssh reads a `+` in a URI's user as a space. An IPv6 address is
+written as it is, with the zone of a link-local one if it has one
+(`root@fe80::1%eth0`), and not in a URI, where ssh doesn't read it.
 A port goes in the URI form only, as `host:port` isn't one ssh reads.
 Nothing else is accepted, so a value can't hold a character that a
 `ProxyCommand` or `Match exec` line of your ssh config, which can expand the
