@@ -42,6 +42,15 @@ networks:
 			t.Errorf("after ip and routes, lacks %q:\n%s", want, got)
 		}
 	}
+	// nas gets routes and loses them: its address is left as it was.
+	wg(t, dir, "routes", "lab", "nas", "192.168.60.0/24")
+	if got := read(); !strings.Contains(got, `nas: {ip: ".10", routes: [192.168.60.0/24]} # storage`) {
+		t.Errorf("after routes for nas:\n%s", got)
+	}
+	wg(t, dir, "routes", "lab", "nas")
+	if got := read(); !strings.Contains(got, "      nas: \".10\" # storage\n") {
+		t.Errorf("after nas's routes cleared:\n%s", got)
+	}
 	wg(t, dir, "routes", "lab", "pi")
 	wg(t, dir, "ip", "lab", "nas", "auto")
 	wg(t, dir, "net", "leave", "lab", "pve1")

@@ -548,7 +548,10 @@ with the subnet's usable addresses. A member that routes subnets is written
 `nas: {ip: ".10", routes: [192.168.50.0/24]}`, where `ip` can be left out.
 Each value is a single value, and each key is given once. The commands
 turn a list into a map when a member first gets an address or routes,
-keeping each member's comments, and leave a map a map from then on.
+keeping each member's comments, and leave a map a map from then on. When a
+member's routes are cleared (`wglink routes lab nas`), `{ip: ".10", routes:
+[...]}` goes back to `".10"`, or to `auto` without an `ip`, unless the
+member's map is laid out over lines or has a comment inside.
 
 Network settings, all optional:
 

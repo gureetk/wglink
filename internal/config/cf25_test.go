@@ -70,12 +70,17 @@ func TestMemberCommentsRoundTrip(t *testing.T) {
 	if err := d.SetMemberRoutes("lab", "nas", nil); err != nil {
 		t.Fatal(err)
 	}
+	got = render(t, d)
+	hasComments(t, "routes cleared", got)
+	if !strings.Contains(got, "      nas: \".10\" # storage\n") {
+		t.Errorf("routes cleared: members:\n%s", got)
+	}
 	if err := d.SetMember("lab", "nas", AddrSpec{}); err != nil {
 		t.Fatal(err)
 	}
 	got = render(t, d)
 	hasComments(t, "routes cleared, ip auto", got)
-	if !strings.Contains(got, "      pve1: auto # the big one\n") || !strings.Contains(got, "nas: {ip: auto} # storage") {
+	if !strings.Contains(got, "      pve1: auto # the big one\n") || !strings.Contains(got, "      nas: auto # storage\n") {
 		t.Errorf("routes cleared, ip auto: members:\n%s", got)
 	}
 
@@ -246,5 +251,67 @@ func TestSetMemberRoutesWithoutMembers(t *testing.T) {
 				}
 			}()
 		}
+	}
+}
+
+// TestClearedRoutesLeaveTheAddress: a member's {ip: X, routes: [...]}
+// whose routes are cleared is written back as X, with the map's comments,
+// when nothing else is in the map: a person writes it that way. A map
+// laid out in blocks, or with a comment inside, stays a map. Before, every
+// such entry stayed {ip: X} (Stage 5 sign-off, optional suggestion 2).
+func TestClearedRoutesLeaveTheAddress(t *testing.T) {
+	for _, c := range []struct{ name, member, want string }{
+		{"flow", "      # the NAS\n      nas: {ip: \".10\", routes: [192.168.50.0/24]} # storage\n", "      # the NAS\n      nas: \".10\" # storage\n"},
+		{"plain host part", "      nas: {ip: .10, routes: [192.168.50.0/24]}\n", "      nas: .10\n"},
+		{"ip last", "      nas: {routes: [192.168.50.0/24], ip: \".20\"}\n", "      nas: \".20\"\n"},
+		{"null ip", "      nas: {ip: ~, routes: [192.168.50.0/24]}\n", "      nas: auto\n"},
+		{"block", "      nas:\n        ip: .10\n        routes: [192.168.50.0/24]\n", "      nas:\n        ip: .10\n"},
+		{"block, a comment inside", "      nas:\n        ip: .10 # pinned\n        routes: [192.168.50.0/24]\n", "      nas:\n        ip: .10 # pinned\n"},
+		// The encoder lays out what is left as it can; the comment stays.
+		{"flow, a comment inside", "      nas: {ip: .10, # pinned\n        routes: [192.168.50.0/24]}\n", "      nas: {ip: .10, # pinned\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, err := ParseDoc([]byte("version: 1\nnodes:\n  pve1: {ssh: pve1}\n  nas: {ssh: nas}\nnetworks:\n  lab:\n    members:\n      pve1: auto\n" + c.member + "    mtu: 1380\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.SetMemberRoutes("lab", "nas", nil); err != nil {
+				t.Fatal(err)
+			}
+			got := render(t, d)
+			if !strings.Contains(got, "      pve1: auto\n"+c.want) || !strings.Contains(got, "    mtu: 1380\n") {
+				t.Errorf("routes cleared:\n%s", got)
+			}
+			inv, err := d.Inventory()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m, _ := inv.Networks["lab"].Member("nas"); len(m.Routes) != 0 || strings.Contains(c.name, "null") != (m.Addr.Kind == AddrAuto) {
+				t.Errorf("nas = %+v", m)
+			}
+		})
+	}
+}
+
+// TestPinnedAddressGoesFirst: an address set on a member that has only
+// routes goes first in its map, as README writes it. Before, it came
+// last: {routes: [...], ip: ".10"}.
+func TestPinnedAddressGoesFirst(t *testing.T) {
+	for _, c := range []struct{ name, member, want string }{
+		{"flow", "      nas: {routes: [192.168.50.0/24]} # storage\n", "      nas: {ip: \".10\", routes: [192.168.50.0/24]} # storage\n"},
+		{"block", "      nas:\n        # for the LAN\n        routes: [192.168.50.0/24]\n", "      nas:\n        ip: \".10\"\n        # for the LAN\n        routes: [192.168.50.0/24]\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, err := ParseDoc([]byte("version: 1\nnodes:\n  nas: {ssh: nas}\nnetworks:\n  lab:\n    members:\n" + c.member))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.SetMember("lab", "nas", mustAddr(t, ".10")); err != nil {
+				t.Fatal(err)
+			}
+			if got := render(t, d); !strings.Contains(got, c.want) {
+				t.Errorf("ip .10:\n%s", got)
+			}
+		})
 	}
 }

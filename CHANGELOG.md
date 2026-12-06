@@ -369,8 +369,11 @@ Notable changes to wglink. The format follows
   every member was automatic again (`wglink ip lab nas auto`,
   `wglink routes lab nas`, `wglink net leave`), the map went back to a list
   the same way. The comments now go along, and a map stays a map; a
-  member's `{ip, routes}` stays a map while anything is left in it. Moving
-  an address into `{ip: ...}` no longer writes its comment twice.
+  member's `{ip: X, routes: [...]}` goes back to `X` when its routes are
+  cleared, unless it is laid out over lines or has a comment inside, and
+  an address set on a member with routes goes first, as README writes
+  it (`ip` came last). Moving an address into `{ip: ...}` no longer
+  writes its comment twice.
 - A member's `ip` and its routes must be single values, and each of a
   member's keys must be given once: `nas: {ip: [1, 2]}` read as `auto`,
   and `nas: {ip: .10, ip: .11}` as `.11`. Both are errors now, naming the

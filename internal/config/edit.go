@@ -167,9 +167,9 @@ func (d *Doc) SetNetworkFields(name string, fields ...Field) error {
 // Members are written in one of two shapes: a list of names, while no
 // member has a setting of its own, or a map of name to setting. wglink
 // turns a list into a map when a member first gets a setting, keeping
-// every comment, and never turns a map back into a list (CF-25); nor a
-// member's {ip, routes} back into a single value while anything is left
-// in it.
+// every comment, and never turns a map back into a list (CF-25). A
+// member's {ip, routes} goes back to its ip when its routes are cleared,
+// as long as nothing in the map would be lost.
 
 // SetMember adds node to the network or changes its address spec.
 func (d *Doc) SetMember(network, node string, addr AddrSpec) error {
@@ -198,6 +198,11 @@ func (d *Doc) SetMember(network, node string, addr AddrSpec) error {
 		return fmt.Errorf("network %s: members must be a list or a map", network)
 	}
 	if v := lookup(members, node); v != nil && v.Kind == yaml.MappingNode {
+		if lookup(v, "ip") == nil {
+			// ip first, as README writes it: {ip: ".10", routes: [...]}.
+			v.Content = append([]*yaml.Node{scalar("ip"), addrNode(addr)}, v.Content...)
+			return nil
+		}
 		setKey(v, "ip", addrNode(addr))
 		return nil
 	}
@@ -207,7 +212,9 @@ func (d *Doc) SetMember(network, node string, addr AddrSpec) error {
 
 // SetMemberRoutes sets the subnets a member routes for the others; none
 // clears them. The member's entry grows into {ip, routes}; cleared, it
-// keeps its ip there, or becomes auto if nothing is left.
+// becomes its ip again (or auto if nothing is left), unless the map holds
+// something that would be lost: a comment inside it, or a block layout a
+// person chose.
 func (d *Doc) SetMemberRoutes(network, node string, routes []netip.Prefix) error {
 	n, err := d.network(network)
 	if err != nil {
@@ -236,10 +243,9 @@ func (d *Doc) SetMemberRoutes(network, node string, routes []netip.Prefix) error
 	if len(routes) == 0 {
 		if v.Kind == yaml.MappingNode {
 			deleteKey(v, "routes")
-			if len(v.Content) == 0 {
-				auto := scalar("auto")
-				auto.HeadComment, auto.LineComment, auto.FootComment = v.HeadComment, v.LineComment, v.FootComment
-				setValue(members, node, auto)
+			if one := onlyIP(v); one != nil {
+				one.HeadComment, one.LineComment, one.FootComment = v.HeadComment, v.LineComment, v.FootComment
+				setValue(members, node, one)
 			}
 		}
 		return nil
@@ -263,6 +269,28 @@ func (d *Doc) SetMemberRoutes(network, node string, routes []netip.Prefix) error
 	}
 	setKey(v, "routes", list)
 	return nil
+}
+
+// onlyIP returns what a member's map of settings comes down to once its
+// routes are gone: auto when it is empty, its ip when that is all a flow
+// map holds and no comment is inside it; nil to keep the map.
+func onlyIP(m *yaml.Node) *yaml.Node {
+	switch {
+	case len(m.Content) == 0:
+		return scalar("auto")
+	case len(m.Content) != 2 || m.Style&yaml.FlowStyle == 0 || m.Content[0].Value != "ip" || m.Content[1].Kind != yaml.ScalarNode:
+		return nil
+	}
+	for _, n := range m.Content {
+		if n.HeadComment != "" || n.LineComment != "" || n.FootComment != "" {
+			return nil
+		}
+	}
+	if isNull(m.Content[1]) {
+		return scalar("auto")
+	}
+	ip := *m.Content[1]
+	return &ip
 }
 
 // addrNode quotes host parts, since a bare .10 would read as a number.
