@@ -344,14 +344,15 @@ wglink connect vps laptop phone --name road --hub vps
 
 Spokes send the whole network's traffic to the hub, which passes it on.
 wglink turns forwarding on for the hub's WireGuard interface alone, not for
-the machine, and changes no firewall or routing setting. But forwarding on
-an interface covers what arrives on it, whatever the hub's routes then do
-with it: it goes to the other spokes, and also to the hub's own LAN or the
-internet, unless a firewall rule on the hub stops it. Where a spoke must not
-reach beyond the hub, add such a rule there. What arrives on the hub's
-other interfaces isn't forwarded because of this. wglink turns the
-forwarding on outside wg-quick, because on Ubuntu 26.04 AppArmor confines
-wg-quick and its `PostUp` hooks can't:
+the machine, and writes no firewall rule. Forwarding on an interface covers
+what arrives on it, and that goes wherever the hub's routes lead: to the
+other spokes, and also to the hub's own LAN or the internet, unless a
+firewall rule on the hub stops it. Where a spoke must not reach beyond the
+hub, add such a rule there. What arrives on the hub's other interfaces isn't
+forwarded because of this.
+
+wglink turns the forwarding on outside wg-quick, because on Ubuntu 26.04
+AppArmor confines wg-quick and its `PostUp` hooks can't:
 - each time wglink starts or restarts the interface;
 - under systemd, each time `wg-quick@IFACE` starts, at boot too, through a
   drop-in that wglink adds,
@@ -1012,14 +1013,14 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    you disabled by hand is enabled again by the next `apply` that writes
    that member (`service: none` leaves systemd out). `wg syncconf` loads
    peers and keys only, so a node takes a live change only over the config
-   the plan compared it with. If the
-   node holds another one by then, because someone edited it or the node
-   undid an earlier change in the meantime (step 5), the node changes
-   nothing, `apply` stops, and the next `plan` starts from what is there.
-   In the same way a node creates an interface only if it still has no
-   config for it. A restart loads the whole config, so it doesn't depend
-   on what was there before; the node still checks, as before, that the
-   config it replaces has wglink's marker or `--adopt` was given.
+   the plan compared it with. If the node holds another one by then,
+   because someone edited it or the node undid an earlier change in the
+   meantime (step 5), the node changes nothing, `apply` stops, and the
+   next `plan` starts from what is there. In the same way a node creates an
+   interface only if it still has no config for it. A restart loads the
+   whole config, so it doesn't depend on what was there before; the node
+   still checks, as before, that the config it replaces has wglink's marker
+   or `--adopt` was given.
 
    `apply` holds the inventory's lock from its first change to its last,
    and each script that changes a node holds a lock on that node while it
