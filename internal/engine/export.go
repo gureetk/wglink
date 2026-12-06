@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -208,7 +209,7 @@ func (s *Session) planExport(ctx context.Context, network, member string, fresh 
 func (s *Session) recordExport(ctx context.Context, e *exporting) error {
 	n, member := e.n, e.member
 	var errs []error
-	for _, peer := range keys(e.psks) {
+	for _, peer := range slices.Sorted(maps.Keys(e.psks)) {
 		nd, err := s.Node(peer)
 		if err == nil {
 			psk := map[string]string{member: e.psks[peer]}

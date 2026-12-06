@@ -507,7 +507,7 @@ func testProbe(t *testing.T, shell []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !f.Have["wg"] || !f.Have["wg-quick"] || f.Systemd || f.Hostname == "" {
+	if !f.Have["wg"] || !f.Have["wg-quick"] || f.Systemd {
 		t.Errorf("facts = %+v", f)
 	}
 	if len(f.Addrs) != 3 || f.Addrs[1].Iface != "eth0" || f.Addrs[1].Prefix.String() != "192.168.1.10/24" {

@@ -34,7 +34,7 @@ func TestParsedTextIsSanitised(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got []string
-			got = append(got, f.Hostname, f.OS)
+			got = append(got, f.OS)
 			for k := range f.Have {
 				got = append(got, k)
 			}

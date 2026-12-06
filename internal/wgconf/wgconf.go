@@ -78,7 +78,7 @@ func Render(i Interface) []byte {
 	var b bytes.Buffer
 	fmt.Fprintln(&b, Marker(i.Network))
 	fmt.Fprintln(&b, "[Interface]")
-	fmt.Fprintf(&b, "Address = %s\n", joinPrefixes(i.Addresses))
+	fmt.Fprintf(&b, "Address = %s\n", JoinPrefixes(i.Addresses))
 	if i.ListenPort != 0 {
 		fmt.Fprintf(&b, "ListenPort = %d\n", i.ListenPort)
 	}
@@ -104,7 +104,7 @@ func Render(i Interface) []byte {
 		if p.PresharedKey {
 			fmt.Fprintf(&b, "PresharedKey = @%s\n", p.Name)
 		}
-		fmt.Fprintf(&b, "AllowedIPs = %s\n", joinPrefixes(p.AllowedIPs))
+		fmt.Fprintf(&b, "AllowedIPs = %s\n", JoinPrefixes(p.AllowedIPs))
 		if p.Endpoint != "" {
 			fmt.Fprintf(&b, "Endpoint = %s\n", p.Endpoint)
 		}
@@ -120,7 +120,8 @@ func (i Interface) HasIPv6() bool {
 	return slices.ContainsFunc(i.Addresses, func(p netip.Prefix) bool { return p.Addr().Is6() })
 }
 
-func joinPrefixes(ps []netip.Prefix) string {
+// JoinPrefixes is ps as a list in the form configs hold it: "a, b".
+func JoinPrefixes(ps []netip.Prefix) string {
 	s := make([]string, len(ps))
 	for i, p := range ps {
 		s[i] = p.String()

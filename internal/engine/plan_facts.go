@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -42,7 +43,7 @@ import (
 func (s *Session) recordedOn(nodeName string, f *node.Facts) map[string]string {
 	out := map[string]string{}
 	keyed := map[string]bool{} // networks whose member's recorded key was found
-	for _, iface := range keys(f.Managed) {
+	for _, iface := range slices.Sorted(maps.Keys(f.Managed)) {
 		network := f.Managed[iface]
 		sn := s.State.Networks[network]
 		if sn == nil {
@@ -53,7 +54,7 @@ func (s *Session) recordedOn(nodeName string, f *node.Facts) map[string]string {
 			out[iface], keyed[network] = network, true
 		}
 	}
-	for _, network := range keys(s.State.Networks) {
+	for _, network := range slices.Sorted(maps.Keys(s.State.Networks)) {
 		sn := s.State.Networks[network]
 		iface := stateIface(network, sn.Iface)
 		marker, managed := f.Managed[iface]
@@ -75,7 +76,7 @@ func (s *Session) recordedOn(nodeName string, f *node.Facts) map[string]string {
 func (s *Session) askOldNames(ctx context.Context, p *Plan) {
 	ask := map[string][]string{}
 	for nodeName, f := range p.facts {
-		for _, iface := range keys(f.Managed) {
+		for _, iface := range slices.Sorted(maps.Keys(f.Managed)) {
 			network := f.Managed[iface]
 			sn := s.State.Networks[network]
 			if sn == nil || f.Ifaces[iface] != nil || !node.Removable(iface) {
@@ -87,7 +88,7 @@ func (s *Session) askOldNames(ctx context.Context, p *Plan) {
 		}
 	}
 	var mu sync.Mutex
-	errs := s.each(ctx, keys(ask), func(ctx context.Context, name string) error {
+	errs := s.each(ctx, slices.Sorted(maps.Keys(ask)), func(ctx context.Context, name string) error {
 		nd, err := s.Node(name)
 		if err != nil {
 			return err
@@ -108,7 +109,7 @@ func (s *Session) askOldNames(ctx context.Context, p *Plan) {
 	// The node answered the first probe a moment ago. Without the second,
 	// its old interface isn't found, and is listed as one this inventory
 	// doesn't record.
-	for _, name := range keys(errs) {
+	for _, name := range slices.Sorted(maps.Keys(errs)) {
 		if p.inNodeScope(name) {
 			p.problem("%v", errs[name])
 		} else {
@@ -126,7 +127,7 @@ func (s *Session) askOldNames(ctx context.Context, p *Plan) {
 func (s *Session) sortConfigs(p *Plan) {
 	p.recorded, p.own, p.others = map[string]map[string]string{}, map[string]map[string]bool{}, map[string][]string{}
 	wanted := s.ownIfaces()
-	for _, nodeName := range keys(p.facts) {
+	for _, nodeName := range slices.Sorted(maps.Keys(p.facts)) {
 		f := p.facts[nodeName]
 		p.recorded[nodeName] = s.recordedOn(nodeName, f)
 		own := map[string]bool{}
@@ -139,7 +140,7 @@ func (s *Session) sortConfigs(p *Plan) {
 			}
 		}
 		p.own[nodeName] = own
-		for _, iface := range keys(f.Managed) {
+		for _, iface := range slices.Sorted(maps.Keys(f.Managed)) {
 			if p.recorded[nodeName][iface] != "" || wanted[nodeName][iface] {
 				continue
 			}

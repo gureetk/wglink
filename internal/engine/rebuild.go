@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -134,7 +135,7 @@ func (s *Session) PlanRebuild(ctx context.Context, networks []string) (*RebuildP
 	}
 	var mu sync.Mutex
 	facts := map[string]*node.Facts{}
-	errs := s.each(ctx, keys(ifaces), func(ctx context.Context, name string) error {
+	errs := s.each(ctx, slices.Sorted(maps.Keys(ifaces)), func(ctx context.Context, name string) error {
 		nd, err := s.Node(name)
 		if err != nil {
 			return err
@@ -150,7 +151,7 @@ func (s *Session) PlanRebuild(ctx context.Context, networks []string) (*RebuildP
 	})
 
 	rp := &RebuildPlan{Unreadable: s.stateErr, nets: map[string]*state.Network{}}
-	for _, name := range keys(errs) {
+	for _, name := range slices.Sorted(maps.Keys(errs)) {
 		rp.Unreachable = append(rp.Unreachable, Unreached{Node: name, Err: errs[name]})
 	}
 	for _, name := range names {
@@ -488,7 +489,7 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 			owners[key] = append(owners[key], m.Name)
 		}
 	}
-	for _, k := range keys(owners) {
+	for _, k := range slices.Sorted(maps.Keys(owners)) {
 		names := owners[k]
 		if len(names) < 2 {
 			continue
@@ -502,7 +503,7 @@ func (s *Session) rebuildNetwork(n *config.Network, facts map[string]*node.Facts
 		}
 		msg := fmt.Sprintf("%s have the same public key", andList(names))
 		if len(dropped) > 0 {
-			msg += fmt.Sprintf(", so rebuild recorded none for %s, as it came from %s peers' configs", andList(dropped), plural(len(dropped), "its", "their"))
+			msg += fmt.Sprintf(", so rebuild recorded none for %s, as it came from %s peers' configs", andList(dropped), Plural(len(dropped), "its", "their"))
 		} else {
 			msg += "; plan will refuse until one of them gets a new key"
 		}
@@ -619,7 +620,7 @@ func votesWith[T comparable](members map[T][]string, one, many string) string {
 	sort.Slice(all, func(i, j int) bool { return all[i].names[0] < all[j].names[0] })
 	parts := make([]string, len(all))
 	for i, v := range all {
-		parts[i] = fmt.Sprintf("%s %s %v", andList(v.names), plural(len(v.names), one, many), v.v)
+		parts[i] = fmt.Sprintf("%s %s %v", andList(v.names), Plural(len(v.names), one, many), v.v)
 	}
 	return strings.Join(parts, ", ")
 }
@@ -656,7 +657,7 @@ type peerView struct {
 // the others. It returns nil if no peer gives the member an address.
 func peersView(name string, configs map[string]wgconf.Interface, subnet netip.Prefix) *peerView {
 	pv := &peerView{keys: map[string][]string{}, addrs: map[netip.Addr][]string{}}
-	for _, owner := range keys(configs) {
+	for _, owner := range slices.Sorted(maps.Keys(configs)) {
 		if owner == name {
 			continue
 		}
@@ -705,10 +706,10 @@ func (pv *peerView) disagreement() string {
 		for i, o := range owners {
 			whose[i] = o + "'s"
 		}
-		return fmt.Sprintf("%s %s it no valid key", andList(whose), plural(len(owners), "config gives", "configs give"))
+		return fmt.Sprintf("%s %s it no valid key", andList(whose), Plural(len(owners), "config gives", "configs give"))
 	}
 	var parts []string
-	groups := keys(pv.keys)
+	groups := slices.Sorted(maps.Keys(pv.keys))
 	sort.Slice(groups, func(i, j int) bool { return pv.keys[groups[i]][0] < pv.keys[groups[j]][0] })
 	for _, k := range groups {
 		owners := pv.keys[k]
@@ -716,7 +717,7 @@ func (pv *peerView) disagreement() string {
 		if k != "" {
 			what = shortKey(k)
 		}
-		parts = append(parts, fmt.Sprintf("%s %s %s", andList(owners), plural(len(owners), "gives", "give"), what))
+		parts = append(parts, fmt.Sprintf("%s %s %s", andList(owners), Plural(len(owners), "gives", "give"), what))
 	}
 	return "its peers' configs disagree about its key: " + strings.Join(parts, ", ")
 }

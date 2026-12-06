@@ -128,7 +128,7 @@ the guest and dialed at its address. Then add them to a network.`,
 				fmt.Fprintln(out, "Nothing new to add.")
 			}
 			if len(skipped) > 0 {
-				fmt.Fprintf(out, "Left out %s; add %s by hand, for example with --ssh.\n", strings.Join(skipped, ", "), plural(len(skipped), "it", "them"))
+				fmt.Fprintf(out, "Left out %s; add %s by hand, for example with --ssh.\n", strings.Join(skipped, ", "), engine.Plural(len(skipped), "it", "them"))
 			}
 			return nil
 		},

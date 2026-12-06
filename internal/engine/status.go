@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -187,7 +188,7 @@ func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, erro
 			return nil
 		}
 	}
-	errs := s.each(ctx, keys(ifaces), ask(pings))
+	errs := s.each(ctx, slices.Sorted(maps.Keys(ifaces)), ask(pings))
 	again := map[string][]node.PingTarget{}
 	for _, sp := range spares {
 		first := got[sp.first]
@@ -198,7 +199,7 @@ func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, erro
 	// A node that can't be reached the second time keeps what it said
 	// the first time, and the links it was to ping say why they weren't.
 	lost := map[string][]node.PingTarget{}
-	for name := range s.each(ctx, keys(again), ask(again)) {
+	for name := range s.each(ctx, slices.Sorted(maps.Keys(again)), ask(again)) {
 		lost[name] = again[name]
 	}
 
@@ -535,7 +536,7 @@ func LocalStatus(ctx context.Context, nd node.Node, ping bool) (*LocalReport, er
 	lr := &LocalReport{ListFailed: st.ListFailed}
 	var targets []node.PingTarget
 	var through []string // the interfaces pinged through, which are read again after the pings
-	for _, name := range keys(st.Ifaces) {
+	for _, name := range slices.Sorted(maps.Keys(st.Ifaces)) {
 		is := st.Ifaces[name]
 		r := &IfaceReport{Name: name, Up: is.Up, Port: is.ListenPort, Pending: is.Pending}
 		switch {

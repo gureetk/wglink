@@ -17,7 +17,6 @@ import (
 
 // Facts is what Probe learns about a node.
 type Facts struct {
-	Hostname string
 	// UID is the user id scripts run as, or -1 if the node didn't report
 	// one that reads as a number, so that only a plain 0 counts as root.
 	UID      int
@@ -181,8 +180,6 @@ func parseProbe(out []byte) (*Facts, error) {
 	var err error
 	for _, d := range parse(out) {
 		switch d.key {
-		case "hostname":
-			f.Hostname = sanitize.Line(d.arg)
 		case "uid":
 			f.UID = parseUID(d.arg)
 		case "os":

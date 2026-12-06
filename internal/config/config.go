@@ -5,11 +5,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -333,10 +334,10 @@ func (inv *Inventory) fill() {
 }
 
 // NodeNames returns node names in sorted order.
-func (inv *Inventory) NodeNames() []string { return sortedKeys(inv.Nodes) }
+func (inv *Inventory) NodeNames() []string { return slices.Sorted(maps.Keys(inv.Nodes)) }
 
 // NetworkNames returns network names in sorted order.
-func (inv *Inventory) NetworkNames() []string { return sortedKeys(inv.Networks) }
+func (inv *Inventory) NetworkNames() []string { return slices.Sorted(maps.Keys(inv.Networks)) }
 
 // NetworksOf returns the sorted names of networks the node belongs to.
 func (inv *Inventory) NetworksOf(node string) []string {
@@ -347,15 +348,6 @@ func (inv *Inventory) NetworksOf(node string) []string {
 		}
 	}
 	return out
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // ErrNotFound is returned, wrapped, when Find finds no wglink.yaml.

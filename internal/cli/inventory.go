@@ -13,6 +13,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/config"
 	"github.com/gureetk/wglink/internal/edit"
+	"github.com/gureetk/wglink/internal/engine"
 	"github.com/gureetk/wglink/internal/sanitize"
 	"github.com/gureetk/wglink/internal/state"
 )
@@ -165,17 +166,10 @@ func table(w io.Writer, header string, rows [][]string) {
 func exactArgs(n int, what string) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if len(args) != n {
-			return fmt.Errorf("want %s, got %d %s", what, len(args), plural(len(args), "argument", "arguments"))
+			return fmt.Errorf("want %s, got %d %s", what, len(args), engine.Plural(len(args), "argument", "arguments"))
 		}
 		return nil
 	}
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
 }
 
 func orDash(s string) string {

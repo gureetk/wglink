@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -222,10 +223,10 @@ func (s *Session) pskReasons(p *Plan, n *config.Network, member string, iface *n
 	}
 	var why []string
 	if len(fresh) > 0 {
-		why = append(why, fmt.Sprintf("new preshared %s with %s", plural(len(fresh), "key", "keys"), andList(fresh)))
+		why = append(why, fmt.Sprintf("new preshared %s with %s", Plural(len(fresh), "key", "keys"), andList(fresh)))
 	}
 	if len(load) > 0 {
-		why = append(why, fmt.Sprintf("load the preshared %s for %s", plural(len(load), "key", "keys"), andList(load)))
+		why = append(why, fmt.Sprintf("load the preshared %s for %s", Plural(len(load), "key", "keys"), andList(load)))
 	}
 	return why
 }
@@ -275,7 +276,7 @@ func (s *Session) storePSKs(ctx context.Context, p *Plan, np *NetPlan, logf Logf
 			give[name][pr[1-i]] = key
 		}
 	}
-	for _, name := range keys(give) {
+	for _, name := range slices.Sorted(maps.Keys(give)) {
 		nd, err := s.Node(name)
 		if err != nil {
 			return err
@@ -283,7 +284,7 @@ func (s *Session) storePSKs(ctx context.Context, p *Plan, np *NetPlan, logf Logf
 		if err := s.timed(ctx, func(ctx context.Context) error { return nd.SetPSKs(ctx, np.Iface, give[name]) }); err != nil {
 			return fmt.Errorf("storing preshared keys on %s: %w", name, err)
 		}
-		logf("%s: stored %d new preshared %s for %s", name, len(give[name]), plural(len(give[name]), "key", "keys"), np.Iface)
+		logf("%s: stored %d new preshared %s for %s", name, len(give[name]), Plural(len(give[name]), "key", "keys"), np.Iface)
 	}
 	return nil
 }

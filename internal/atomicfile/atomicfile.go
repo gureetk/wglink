@@ -28,12 +28,20 @@ func Write(path string, data []byte, perm os.FileMode) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+	return Finish(tmp, path)
+}
+
+// Finish syncs f, a temp file made beside path with os.CreateTemp, closes it
+// and renames it into place. Write does this for data it writes itself; a
+// caller that makes the temp file early, to know the directory takes a file
+// before it starts, writes the data to f and calls Finish.
+func Finish(f *os.File, path string) error {
+	if err := f.Sync(); err != nil {
+		f.Close()
 		return err
 	}
-	if err := tmp.Close(); err != nil {
+	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	return os.Rename(f.Name(), path)
 }

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 )
@@ -12,7 +13,7 @@ import (
 // names a network, not an inventory, and another inventory can have set up
 // interfaces on the same node.
 func (s *Session) planRemovals(p *Plan) {
-	for _, nodeName := range keys(p.facts) {
+	for _, nodeName := range slices.Sorted(maps.Keys(p.facts)) {
 		if !p.inNodeScope(nodeName) {
 			continue
 		}
@@ -23,7 +24,7 @@ func (s *Session) planRemovals(p *Plan) {
 			}
 			p.Removals = append(p.Removals, r)
 		}
-		for _, iface := range keys(p.recorded[nodeName]) {
+		for _, iface := range slices.Sorted(maps.Keys(p.recorded[nodeName])) {
 			network := p.recorded[nodeName][iface]
 			if !p.inNetScope(network) {
 				continue

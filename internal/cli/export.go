@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/gureetk/wglink/internal/atomicfile"
 	"github.com/gureetk/wglink/internal/engine"
 	"github.com/gureetk/wglink/internal/wgconf"
 )
@@ -80,6 +81,8 @@ again.`,
 				}
 			}
 			// Make sure the config has somewhere to go before making a key.
+			// os.CreateTemp makes the file readable by its owner alone, and
+			// atomicfile.Finish moves it into place with that mode.
 			var file *os.File
 			if output != "" {
 				if file, err = os.CreateTemp(filepath.Dir(output), ".wglink-export-*"); err != nil {
@@ -111,8 +114,14 @@ again.`,
 					if _, err := cmd.OutOrStdout().Write(text); err != nil {
 						return fmt.Errorf("couldn't write the config: %w", err)
 					}
-				} else if err := finishPrivate(file, text, output); err != nil {
-					return fmt.Errorf("couldn't write the config to %s: %w", output, err)
+				} else {
+					_, err := file.Write(text)
+					if err == nil {
+						err = atomicfile.Finish(file, output)
+					}
+					if err != nil {
+						return fmt.Errorf("couldn't write the config to %s: %w", output, err)
+					}
 				}
 				delivered = true
 				return nil
@@ -145,11 +154,11 @@ again.`,
 				warnOtherNetworks(errOut, i, network, name, hadKey)
 			}
 			if len(ex.Missing) > 0 {
-				fmt.Fprintf(errOut, "Left out %s, which %s no key yet; run \"wglink apply\", then export again.\n", strings.Join(ex.Missing, ", "), plural(len(ex.Missing), "has", "have"))
+				fmt.Fprintf(errOut, "Left out %s, which %s no key yet; run \"wglink apply\", then export again.\n", strings.Join(ex.Missing, ", "), engine.Plural(len(ex.Missing), "has", "have"))
 			}
 			if len(ex.NoPSK) > 0 {
 				fmt.Fprintf(errOut, "Couldn't reach %s to give %s a preshared key, so the config has none for %s; export again once %s.\n",
-					strings.Join(ex.NoPSK, ", "), plural(len(ex.NoPSK), "it", "them"), plural(len(ex.NoPSK), "it", "them"), plural(len(ex.NoPSK), "it's reachable", "they're reachable"))
+					strings.Join(ex.NoPSK, ", "), engine.Plural(len(ex.NoPSK), "it", "them"), engine.Plural(len(ex.NoPSK), "it", "them"), engine.Plural(len(ex.NoPSK), "it's reachable", "they're reachable"))
 			}
 			if len(ex.PSKs) > 0 && err == nil {
 				fmt.Fprintf(errOut, "Stored new preshared keys for %s on %s.\n", name, strings.Join(slices.Sorted(maps.Keys(ex.PSKs)), ", "))
@@ -183,7 +192,7 @@ func warnOtherNetworks(w io.Writer, i *inventory, network, name string, hadKey b
 	}
 	if hadKey {
 		fmt.Fprintf(w, "%s is also in %s. %s there still %s the old key pair, which stops working once the other members are applied: export %s again with %s, and fill in the private key from this config.\n",
-			name, strings.Join(others, ", "), plural(len(others), "Its config", "Its configs"), plural(len(others), "has", "have"), plural(len(others), "it", "them"), strings.Join(cmds, ", "))
+			name, strings.Join(others, ", "), engine.Plural(len(others), "Its config", "Its configs"), engine.Plural(len(others), "has", "have"), engine.Plural(len(others), "it", "them"), strings.Join(cmds, ", "))
 		return
 	}
 	fmt.Fprintf(w, "%s is also in %s: export %s there too with %s, and fill in the private key from this config.\n",
@@ -221,19 +230,4 @@ func checkOutput(path string) error {
 		what = "is a socket"
 	}
 	return fmt.Errorf("-o %s %s, which wglink would replace with a file holding the private key; give the name of a regular file, or leave -o out to write the config to stdout", path, what)
-}
-
-// finishPrivate writes data to a temp file made by os.CreateTemp, which only
-// its owner can read, and moves it into place.
-func finishPrivate(f *os.File, data []byte, path string) error {
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
 }

@@ -4,7 +4,6 @@
 main() {
 	exec </dev/null
 	out "@probe 1"
-	out "@hostname $(cat /proc/sys/kernel/hostname 2>/dev/null || hostname)"
 	out "@uid $(id -u)"
 	if [ -r /etc/os-release ]; then
 		out "@os $(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')"
