@@ -81,7 +81,10 @@ jobs:
           go-version-file: .go-version
           cache: false # a release builds from scratch
       - name: test
-        run: go test -count=1 ./...
+        # Both builds: the default, and wglink-ui, with the dashboard.
+        run: |
+          go test -count=1 ./...
+          go test -count=1 -tags ui ./...
       - name: build
         run: scripts/release.sh "$TAG"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

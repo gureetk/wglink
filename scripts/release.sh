@@ -3,6 +3,11 @@
 # into dist/, with checksums, third-party licenses and release notes from
 # CHANGELOG.md.
 #
+# Each target has two builds. wglink is the default build, without the
+# dashboard and the modules only it needs. wglink-ui is made with the ui
+# build tag and has the dashboard (wglink ui). The binary is called wglink
+# in both, and the wglink-ui package replaces the wglink one.
+#
 # The build is reproducible: the same commit gives the same files, byte for
 # byte, wherever it is built. Every timestamp is the commit's, names are
 # sorted, owners are root, modes are 0755 or 0644 whatever the checkout's
@@ -78,60 +83,84 @@ nfpm() {
 }
 
 rm -rf dist
-mkdir -p dist/completions
-
-# Shell completions, the same for every target.
-for sh in bash fish zsh; do
-	go run ./cmd/wglink completion "$sh" >"dist/completions/wglink.$sh"
-done
-mv dist/completions/wglink.zsh dist/completions/_wglink
-
-# Licenses of the modules linked into the binary.
+mkdir dist
 go mod download
-for mod in $(GOOS=linux go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' ./cmd/wglink | sort -u); do
-	dir=$(go list -m -f '{{.Dir}}' "${mod%@*}")
-	printf '==== %s ====\n\n' "$mod"
-	for f in "$dir"/LICENSE* "$dir"/NOTICE* "$dir"/COPYING*; do
-		if [ -f "$f" ]; then cat "$f" && echo; fi
-	done
-done >dist/THIRD_PARTY_LICENSES
 
-for target in amd64 arm64 armv7; do
-	goarch=$target goarm=
-	if [ "$target" = armv7 ]; then goarch=arm goarm=7; fi
-	name="wglink_${version}_linux_$target"
-	mkdir "dist/$name"
-	# No paths of this machine and no build id: the binary depends only on
-	# the source and the Go version. GOAMD64 and GOARM64 are Go's defaults,
-	# set in case the environment has others.
-	CGO_ENABLED=0 GOOS=linux GOARCH=$goarch GOARM=$goarm GOAMD64=v1 GOARM64=v8.0 \
-		go build -trimpath -ldflags='-s -w -buildid=' -o "dist/$name/wglink" ./cmd/wglink
-	cp LICENSE README.md CHANGELOG.md dist/THIRD_PARTY_LICENSES "dist/$name/"
-	cp -R dist/completions "dist/$name/"
-	# cp keeps the modes files have in the checkout, and git makes them
-	# under the umask of whoever cloned it: 0600 under umask 077. The
-	# archives and packages get the same modes from any checkout.
-	chmod -R u=rwX,go=rX "dist/$name"
-	# gzip -n leaves out the tar file's name and time.
-	tar -C dist -cf "dist/$name.tar" --format=gnu --sort=name \
-		--owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" "$name"
-	gzip -n "dist/$name.tar"
-	arch=$target
-	if [ "$target" = armv7 ]; then arch=arm7; fi
-	for packager in deb rpm; do
-		VERSION=$version ARCH=$arch DIR="dist/$name" \
-			nfpm package --config packaging/nfpm.yaml --packager "$packager" --target dist/
-	done
-done
+for build in wglink wglink-ui; do
+	# The build tags, the package this build's package replaces, and the
+	# first line of its description.
+	case $build in
+	wglink)
+		tags='' other=wglink-ui
+		summary='Connect Linux machines over WireGuard from one inventory file.'
+		;;
+	wglink-ui)
+		tags=ui other=wglink
+		summary='Connect Linux machines over WireGuard, with a terminal dashboard.'
+		;;
+	esac
 
-# The go command stamps the version from the tag; make sure it did.
-if [ "$(uname -m)" = x86_64 ] && [ "${SNAPSHOT:-}" != 1 ]; then
-	got=$("dist/wglink_${version}_linux_amd64/wglink" version)
-	if [ "$got" != "wglink version $tag" ]; then
-		echo "built binary says \"$got\", want $tag; is the checkout clean and at the tag?" >&2
-		exit 1
+	# Shell completions, the same for every target.
+	mkdir "dist/$build.completions"
+	for sh in bash fish zsh; do
+		go run -tags "$tags" ./cmd/wglink completion "$sh" >"dist/$build.completions/wglink.$sh"
+	done
+	mv "dist/$build.completions/wglink.zsh" "dist/$build.completions/_wglink"
+
+	# Licenses of the modules linked into this build's binary.
+	for mod in $(GOOS=linux go list -deps -tags "$tags" -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' ./cmd/wglink | sort -u); do
+		dir=$(go list -m -f '{{.Dir}}' "${mod%@*}")
+		printf '==== %s ====\n\n' "$mod"
+		for f in "$dir"/LICENSE* "$dir"/NOTICE* "$dir"/COPYING*; do
+			if [ -f "$f" ]; then cat "$f" && echo; fi
+		done
+	done >"dist/$build.THIRD_PARTY_LICENSES"
+
+	for target in amd64 arm64 armv7; do
+		goarch=$target goarm=
+		if [ "$target" = armv7 ]; then goarch=arm goarm=7; fi
+		name="${build}_${version}_linux_$target"
+		mkdir "dist/$name"
+		# No paths of this machine and no build id: the binary depends only
+		# on the source, the tags and the Go version. GOAMD64 and GOARM64
+		# are Go's defaults, set in case the environment has others.
+		CGO_ENABLED=0 GOOS=linux GOARCH=$goarch GOARM=$goarm GOAMD64=v1 GOARM64=v8.0 \
+			go build -tags "$tags" -trimpath -ldflags='-s -w -buildid=' -o "dist/$name/wglink" ./cmd/wglink
+		# The go command records the tags in the binary: make sure each
+		# build has its own.
+		got=$(go version -m "dist/$name/wglink" | sed -n 's/^[[:space:]]*build[[:space:]]*-tags=//p')
+		if [ "$got" != "$tags" ]; then
+			echo "dist/$name/wglink was built with tags \"$got\", want \"$tags\"" >&2
+			exit 1
+		fi
+		cp LICENSE README.md CHANGELOG.md "dist/$name/"
+		cp "dist/$build.THIRD_PARTY_LICENSES" "dist/$name/THIRD_PARTY_LICENSES"
+		cp -R "dist/$build.completions" "dist/$name/completions"
+		# cp keeps the modes files have in the checkout, and git makes them
+		# under the umask of whoever cloned it: 0600 under umask 077. The
+		# archives and packages get the same modes from any checkout.
+		chmod -R u=rwX,go=rX "dist/$name"
+		# gzip -n leaves out the tar file's name and time.
+		tar -C dist -cf "dist/$name.tar" --format=gnu --sort=name \
+			--owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" "$name"
+		gzip -n "dist/$name.tar"
+		arch=$target
+		if [ "$target" = armv7 ]; then arch=arm7; fi
+		for packager in deb rpm; do
+			NAME=$build OTHER=$other SUMMARY=$summary VERSION=$version ARCH=$arch DIR="dist/$name" \
+				nfpm package --config packaging/nfpm.yaml --packager "$packager" --target dist/
+		done
+	done
+
+	# The go command stamps the version from the tag; make sure it did.
+	if [ "$(uname -m)" = x86_64 ] && [ "${SNAPSHOT:-}" != 1 ]; then
+		got=$("dist/${build}_${version}_linux_amd64/wglink" version)
+		if [ "$got" != "wglink version $tag" ]; then
+			echo "built binary says \"$got\", want $tag; is the checkout clean and at the tag?" >&2
+			exit 1
+		fi
 	fi
-fi
+done
 
 (cd dist && sha256sum ./*.tar.gz ./*.deb ./*.rpm | sed 's| \./| |' >SHA256SUMS)
 

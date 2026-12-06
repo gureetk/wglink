@@ -8,6 +8,13 @@ Notable changes to wglink. The format follows
 
 ### Added
 
+- Releases have wglink-ui archives and packages next to wglink's: the build
+  with the dashboard, made with the `ui` build tag, named `wglink-ui` where
+  wglink's files are named `wglink`. Its binary is called `wglink` too. The
+  two packages conflict, and on Debian each replaces the other; on Fedora,
+  `dnf install --allowerasing` swaps them. `SHA256SUMS` and the build
+  provenance attestations cover both builds' files, and both are
+  reproducible.
 - Full docs on the website: every part of the README on its own page, and a
   reference of every command with the help it prints. The pages are made
   from the README and `wglink --help` by `scripts/docgen`, and CI fails if

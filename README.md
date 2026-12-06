@@ -92,11 +92,19 @@ tar -xzf "wglink_${VERSION}_linux_$ARCH.tar.gz"
 sudo install "wglink_${VERSION}_linux_$ARCH/wglink" /usr/local/bin/
 ```
 
+Releases after 0.4.0 also have the same files for **wglink-ui**, the build
+with the dashboard (`wglink ui`), named `wglink-ui` where these are named
+`wglink`: `wglink-ui_${VERSION}-1_amd64.deb`,
+`wglink-ui-${VERSION}-1.x86_64.rpm` and
+`wglink-ui_${VERSION}_linux_$ARCH.tar.gz`. Its binary is called `wglink`
+too, and installing either package removes the other (on Fedora, with
+`sudo dnf install --allowerasing`).
+
 `SHA256SUMS` comes from the same place as the files, so it catches a damaged
 download but not a changed release. Releases after 0.4.0 also come with
-build provenance attestations, for each archive and package and for
-`SHA256SUMS`, signed by GitHub Actions while the release workflow builds
-them. Check one with the [GitHub CLI](https://cli.github.com/) before you
+build provenance attestations, for each archive and package of both
+builds and for `SHA256SUMS`, signed by GitHub Actions while the release
+workflow builds them. Check one with the [GitHub CLI](https://cli.github.com/) before you
 install it; it fails unless this repository's release workflow built that
 very file:
 
@@ -105,6 +113,10 @@ SIGNER=gureetk/wglink/.github/workflows/release.yml
 gh attestation verify "wglink_${VERSION}-1_amd64.deb" --repo gureetk/wglink --signer-workflow "$SIGNER"
 gh attestation verify "wglink-${VERSION}-1.x86_64.rpm" --repo gureetk/wglink --signer-workflow "$SIGNER"
 gh attestation verify "wglink_${VERSION}_linux_$ARCH.tar.gz" --repo gureetk/wglink --signer-workflow "$SIGNER"
+# the same for wglink-ui's files
+gh attestation verify "wglink-ui_${VERSION}-1_amd64.deb" --repo gureetk/wglink --signer-workflow "$SIGNER"
+gh attestation verify "wglink-ui-${VERSION}-1.x86_64.rpm" --repo gureetk/wglink --signer-workflow "$SIGNER"
+gh attestation verify "wglink-ui_${VERSION}_linux_$ARCH.tar.gz" --repo gureetk/wglink --signer-workflow "$SIGNER"
 ```
 
 Or build it with Go 1.26 or newer:
@@ -584,8 +596,9 @@ CI runs them on every pull request, with the runner itself as a systemd node.
 To release, add the version's section to `CHANGELOG.md`, then push a `vX.Y.Z`
 tag, or run the **release** workflow from the Actions tab with the version;
 it then releases the head of the branch you run it on. Either way it tests,
-builds the archives and packages with `scripts/release.sh` without write
-access, attests them, and publishes them from a separate job. A published
+builds the archives and packages of both builds, `wglink` and `wglink-ui`
+(the `ui` build tag), with `scripts/release.sh` without write access,
+attests them, and publishes them from a separate job. A published
 version never changes: the workflow stops if the version has a release
 already or its tag points at another commit, so a bad release is followed by
 a new patch version. The packages come from
