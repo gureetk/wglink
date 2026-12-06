@@ -1,6 +1,13 @@
+//go:build ui
+
 // Package tui is wglink's terminal dashboard: the live state of every
 // network, with plan and apply a key away, and forms to add nodes and
 // connect them.
+//
+// It is built only with the ui build tag, as the wglink-ui build is
+// (go build -tags ui ./cmd/wglink). The default wglink leaves the dashboard
+// and the modules only it needs out of the binary, and its "wglink ui"
+// says where to get the other build.
 package tui
 
 import (

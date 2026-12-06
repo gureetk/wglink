@@ -1,3 +1,5 @@
+//go:build ui
+
 package cli
 
 import (
@@ -14,6 +16,8 @@ import (
 	"github.com/gureetk/wglink/internal/tui"
 )
 
+// newUICmd is "wglink ui" in the wglink-ui build, made with the ui tag.
+// The default build has uistub.go's instead (CF-33).
 func (a *app) newUICmd() *cobra.Command {
 	var every time.Duration
 	cmd := &cobra.Command{
@@ -22,7 +26,11 @@ func (a *app) newUICmd() *cobra.Command {
 		Short:   "Watch your networks live, and plan and apply from a dashboard",
 		Long: `Open a dashboard in the terminal with every network and the health of each
 link, checked again every few seconds. Pick a network to see its plan, and
-apply it after a confirmation, the same as "wglink apply".`,
+apply it after a confirmation, the same as "wglink apply".
+
+The dashboard is in the wglink-ui build of wglink, made with the ui build
+tag. The default build leaves it out, and its "wglink ui" says where to get
+this one.`,
 		GroupID: "run",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

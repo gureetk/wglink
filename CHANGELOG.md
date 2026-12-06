@@ -8,6 +8,20 @@ Notable changes to wglink. The format follows
 
 ### Security
 
+- The dashboard is in a build of its own, wglink-ui. The default `wglink`,
+  which `go install` makes and the `wglink` packages and archives hold,
+  leaves it out, and with it 19 of the 22 modules the binary linked: Bubble
+  Tea and the terminal, clipboard and Unicode modules under it, one of them
+  at an untagged commit. Besides Go's own packages it links cobra, pflag
+  and the YAML library, so a fault or a compromise in a dashboard module
+  no longer runs on a controller that doesn't use the dashboard; the
+  binary is 5.3 MB instead of 7.1. `wglink ui` (and `wglink tui`) in the
+  default build says where to get wglink-ui, the same release's packages
+  and archives, which replace wglink, or
+  `go install -tags ui github.com/gureetk/wglink/cmd/wglink@VERSION`, and
+  exits 1. wglink-ui has every command, and its `wglink ui` is the
+  dashboard as before. Telling whether a file is a terminal, which `apply`
+  needs before it asks, is now wglink's own code.
 - Public keys are checked wherever wglink takes one: from a node's probe and
   status, from `wglink.state.json`, from peers' configs during
   `state rebuild`, and from `wglink.yaml`. A key must be the canonical

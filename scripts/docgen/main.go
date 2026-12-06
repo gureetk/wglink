@@ -318,7 +318,11 @@ func commands(root string) (template.HTML, error) {
 	}
 	defer os.RemoveAll(dir)
 	bin := filepath.Join(dir, "wglink")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/wglink")
+	// The wglink-ui build, so that the reference has the dashboard's own
+	// help. Every other command's is the same in the default build, whose
+	// "wglink ui" only says where to get this one. The tags are given here,
+	// whatever GOFLAGS says, so the pages don't depend on how docgen is run.
+	build := exec.Command("go", "build", "-tags", "ui", "-o", bin, "./cmd/wglink")
 	build.Dir, build.Stderr = root, os.Stderr
 	if err := build.Run(); err != nil {
 		return "", fmt.Errorf("building wglink: %w", err)
@@ -366,11 +370,55 @@ func commands(root string) (template.HTML, error) {
 	if err := walk(nil, ""); err != nil {
 		return "", err
 	}
+	plain := filepath.Join(dir, "wglink-default")
+	build = exec.Command("go", "build", "-tags", "", "-o", plain, "./cmd/wglink")
+	build.Dir, build.Stderr = root, os.Stderr
+	if err := build.Run(); err != nil {
+		return "", fmt.Errorf("building wglink: %w", err)
+	}
+	if err := sameHelp(bin, plain, groups); err != nil {
+		return "", err
+	}
 	var b bytes.Buffer
 	if err := commandsTmpl.Execute(&b, groups); err != nil {
 		return "", err
 	}
 	return template.HTML(b.String()), nil
+}
+
+// sameHelp checks that the reference, made from the wglink-ui build ui,
+// holds for the default build plain: every command but ui prints the same
+// help in both, and so does wglink itself but for ui's line. The default
+// build's ui says where to get the other build.
+func sameHelp(ui, plain string, groups []*group) error {
+	paths := [][]string{nil}
+	for _, g := range groups {
+		for _, c := range g.Commands {
+			if c.Path != "wglink ui" {
+				paths = append(paths, strings.Fields(c.Path)[1:])
+			}
+		}
+	}
+	uiLine := regexp.MustCompile(`(?m)^  ui  .*\n`)
+	for _, path := range paths {
+		var help [2][]byte
+		for i, bin := range []string{ui, plain} {
+			out, err := exec.Command(bin, append(path, "--help")...).Output()
+			if err != nil {
+				return fmt.Errorf("%s %s --help: %w", bin, strings.Join(path, " "), err)
+			}
+			help[i] = uiLine.ReplaceAll(out, nil)
+		}
+		if !bytes.Equal(help[0], help[1]) {
+			return fmt.Errorf("wglink %s --help differs between the wglink-ui build and the default one; only ui's may:\n%s\n----\n%s",
+				strings.Join(path, " "), help[0], help[1])
+		}
+	}
+	out, err := exec.Command(plain, "ui", "--help").Output()
+	if err != nil || !bytes.Contains(out, []byte("wglink-ui build")) {
+		return fmt.Errorf("the default build's wglink ui --help doesn't say where the dashboard is: %v\n%s", err, out)
+	}
+	return nil
 }
 
 var funcs = template.FuncMap{

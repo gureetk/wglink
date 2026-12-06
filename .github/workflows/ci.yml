@@ -12,9 +12,22 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job runs for both builds of wglink (CF-33): "default", the one
+# "go install" and the wglink release binary are, which leaves the
+# dashboard out, and "ui", the wglink-ui build, made with the ui build tag.
+# TAGS holds the leg's tags. Tests of the dashboard are built with the tag
+# and run only in the ui legs; tests of the default build's "wglink ui"
+# only in the default ones.
+
 jobs:
   lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [default, ui]
     runs-on: ubuntu-latest
+    env:
+      TAGS: ${{ matrix.build == 'ui' && 'ui' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,23 +35,33 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: stable
+      # gofmt, go mod tidy, shellcheck and actionlint read every file
+      # whatever the tags, so they run once, in the default leg.
       - name: gofmt
+        if: matrix.build == 'default'
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
       - name: go mod tidy
+        if: matrix.build == 'default'
         run: go mod tidy -diff
       - name: go vet
-        run: go vet -tags integration ./...
+        run: go vet -tags "integration${TAGS:+,$TAGS}" ./...
       - name: staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -tags integration ./...
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -tags "integration${TAGS:+,$TAGS}" ./...
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -tags "$TAGS" ./...
       - name: shellcheck
+        if: matrix.build == 'default'
         run: git ls-files -z '*.sh' | xargs -0 -r shellcheck
       - name: actionlint
+        if: matrix.build == 'default'
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: docs pages match the README
+        # docgen builds both builds itself: the commands reference comes from
+        # wglink-ui, and docgen fails if any other command's help differs in
+        # the default build. So it too runs once.
+        if: matrix.build == 'default'
         run: |
           go -C scripts/docgen mod tidy -diff
           go -C scripts/docgen vet ./...
@@ -55,7 +78,10 @@ jobs:
       fail-fast: false
       matrix:
         go: ["1.26.x", "1.27.x"]
+        build: [default, ui]
     runs-on: ubuntu-latest
+    env:
+      TAGS: ${{ matrix.build == 'ui' && 'ui' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,7 +101,7 @@ jobs:
       - name: go test
         run: |
           status=0
-          go test -race -count=1 ./... > test.log 2>&1 || status=$?
+          go test -race -count=1 -tags "$TAGS" ./... > test.log 2>&1 || status=$?
           cat test.log
           if [ "$status" -ne 0 ]; then
             # Attach the failures to the run so they show on the pull request.
@@ -88,9 +114,14 @@ jobs:
     # The tests again with only busybox's applets on the fake nodes' PATH
     # (sed, awk, grep, coreutils), and busybox's shell for tests that use one
     # shell, as on a busybox-only node such as Alpine. See internal/nodetest.
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [default, ui]
     runs-on: ubuntu-latest
     env:
       WGLINK_TEST_USERLAND: busybox
+      TAGS: ${{ matrix.build == 'ui' && 'ui' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,7 +138,7 @@ jobs:
       - name: go test
         run: |
           status=0
-          go test -race -count=1 ./... > test.log 2>&1 || status=$?
+          go test -race -count=1 -tags "$TAGS" ./... > test.log 2>&1 || status=$?
           cat test.log
           if [ "$status" -ne 0 ]; then
             msg=$(grep -v -e '^ok ' -e '^?  ' test.log | tail -n 150 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
@@ -118,9 +149,16 @@ jobs:
   integration:
     # Real WireGuard: two nodes in network namespaces, one more over SSH, and
     # this runner itself through systemd, locally and over SSH. See
-    # test/integration.
+    # test/integration. The suite builds wglink with its own tags, so the ui
+    # leg tests the wglink-ui binary, with the dashboard in a real terminal.
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [default, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      TAGS: ${{ matrix.build == 'ui' && 'ui' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,7 +177,7 @@ jobs:
           WGLINK_INTEGRATION_HOST: "1"
         run: |
           status=0
-          go test -tags integration -count=1 -json ./test/integration/ > test.json 2> test.err || status=$?
+          go test -tags "integration${TAGS:+,$TAGS}" -count=1 -json ./test/integration/ > test.json 2> test.err || status=$?
           # The same text as go test -v prints, with build errors; lines that
           # aren't JSON are kept.
           jq -Rj 'fromjson? // {Action: "output", Output: (. + "\n")} | select(.Action == "output" or .Action == "build-output") | .Output' test.json > test.log
@@ -168,7 +206,17 @@ jobs:
           exit "$status"
 
   packages:
+    # The ui leg builds the packages from the wglink-ui build; release.sh
+    # here makes one build, with the tags GOFLAGS gives it. In each, the
+    # installed wglink's "ui" must say what that build's says without a
+    # terminal.
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [default, ui]
     runs-on: ubuntu-latest
+    env:
+      UI_SAYS: ${{ matrix.build == 'ui' && 'the dashboard needs a terminal' || 'is in the wglink-ui build' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,18 +225,25 @@ jobs:
         with:
           go-version: stable
       - name: build
+        env:
+          GOFLAGS: ${{ matrix.build == 'ui' && '-tags=ui' || '' }}
         run: |
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
           SNAPSHOT=1 scripts/release.sh v0.0.0
+          go version -m dist/wglink_0.0.0_linux_amd64/wglink
       # Install each package with its recommended dependencies, as users would.
       - name: install on Debian
         run: |
-          docker run --rm -v "$PWD/dist:/dist:ro" debian:stable-slim sh -ec '
+          docker run --rm -e UI_SAYS -v "$PWD/dist:/dist:ro" debian:stable-slim sh -ec '
             apt-get update -qq
             apt-get install -y -qq /dist/wglink_0.0.0-1_amd64.deb >/dev/null
             wglink version
             dpkg -L wglink | grep -qx /usr/share/bash-completion/completions/wglink
-            command -v wg && command -v ssh'
+            command -v wg && command -v ssh
+            wglink --dir /tmp init
+            if wglink --dir /tmp ui </dev/null >/tmp/ui.out 2>&1; then exit 1; fi
+            cat /tmp/ui.out
+            grep -qF "$UI_SAYS" /tmp/ui.out'
       - name: install on Fedora
         # Upgrade first, as on a maintained system. The image's packages lag
         # the repositories: in December 2026 its systemd-libs was older than
@@ -196,9 +251,13 @@ jobs:
         # recommended wireguard-tools without a word (weak dependencies were
         # on). See ubuntu-26.04-ci.md in the hardening plan's notes.
         run: |
-          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -ec '
+          docker run --rm -e UI_SAYS -v "$PWD/dist:/dist:ro" fedora:latest sh -ec '
             dnf upgrade -y -q
             dnf install -y -q /dist/wglink-0.0.0-1.x86_64.rpm
             wglink version
             rpm -ql wglink | grep -qx /usr/share/zsh/site-functions/_wglink
-            command -v wg && command -v ssh'
+            command -v wg && command -v ssh
+            wglink --dir /tmp init
+            if wglink --dir /tmp ui </dev/null >/tmp/ui.out 2>&1; then exit 1; fi
+            cat /tmp/ui.out
+            grep -qF "$UI_SAYS" /tmp/ui.out'

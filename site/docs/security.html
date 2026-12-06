@@ -177,6 +177,13 @@ dashboard. A node can't rewrite the plan above the &quot;Apply these changes?&qu
 question or hide part of it. Messages keep their line breaks; names are
 kept to one line. A message over 16 KiB, or a name over 256 bytes, is cut
 short and ends with <code>[...]</code>.</li>
+<li><strong>Few modules in the binary that reaches your nodes.</strong> Besides Go's own
+packages, <code>wglink</code> links cobra (with its pflag) for the commands and the
+YAML library for <code>wglink.yaml</code>, nothing else. The dashboard and the 19
+modules only it needs, for the terminal, the clipboard and Unicode text,
+are in the wglink-ui build alone (see &quot;Install&quot;), so they don't run on a
+controller that doesn't use the dashboard. <code>go.sum</code> pins every module of
+both builds.</li>
 <li><strong>Your SSH setup, unchanged.</strong> wglink uses your SSH client in batch mode
 with your keys, agent and known hosts, and only ever runs <code>sudo -n</code>.</li>
 <li><strong>Hands off what it didn't set up.</strong> wglink marks the files it writes,

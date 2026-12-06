@@ -1,3 +1,5 @@
+//go:build ui
+
 package tui
 
 import (
