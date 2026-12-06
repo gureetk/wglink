@@ -11,6 +11,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/ipam"
 	"github.com/gureetk/wglink/internal/node"
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // Action is what apply will do to one interface.
@@ -94,6 +95,13 @@ type MemberPlan struct {
 	NewKey  bool // apply creates the node's key first
 	Rotate  bool // the new key replaces one it has
 	Drift   bool // the node's config changed since the last apply
+
+	// For a member apply writes, what the plan found and worked out, so
+	// that apply writes what was planned: was is its interface as the
+	// plan found it, nil if there is none; want is the config it gets,
+	// with a placeholder for each peer key apply makes first (see config).
+	was  *node.Iface
+	want wgconf.Interface
 }
 
 // Removal is an interface wglink wrote that should no longer exist.

@@ -146,6 +146,7 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 		}
 		want := s.desired(ctx, p, n, m.Name)
 		iface := f.Ifaces[np.Iface]
+		mp.want, mp.was = want, iface
 		if iface == nil {
 			iface = &node.Iface{}
 		}
@@ -398,7 +399,8 @@ func notLoaded(iface *node.Iface, sn *state.Network, member string) bool {
 }
 
 // desired renders what member's interface should look like. Peers without
-// a key yet get a placeholder; apply renders again once keys exist.
+// a key yet get a placeholder; apply puts their keys in once they exist
+// (MemberPlan.config).
 func (s *Session) desired(ctx context.Context, p *Plan, n *config.Network, member string) wgconf.Interface {
 	a := p.assigned[n.Name]
 	i := wgconf.Interface{

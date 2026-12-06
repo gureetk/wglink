@@ -30,7 +30,7 @@ func (s *Session) checkRevert(p *Plan) {
 			if s.canRevert(p, mp.Node) {
 				// Said with and without --adopt: it is what --adopt means
 				// here, and the plan is where its user decides.
-				if replacesRunning(p.facts[mp.Node].Ifaces[np.Iface]) {
+				if replacesRunning(mp.was) {
 					p.warn("%s: --adopt replaces the %s that is running there, and that can't be undone: if the change cuts wglink off from %s, its timer takes wglink's %s down again, and the one that ran before doesn't come back, since wglink has no config to start it from",
 						mp.Node, np.Iface, mp.Node, np.Iface)
 				}
