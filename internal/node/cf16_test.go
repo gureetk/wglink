@@ -304,6 +304,86 @@ func TestWriteClearsWhatWasLeft(t *testing.T) {
 	}
 }
 
+// killed kills a script's shell outright, as a kill -9, an OOM kill or a
+// power cut ends it: no trap runs, so its cleanup doesn't either. The
+// command it waits in at the hold goes on once the hold lets it go, and
+// has ended when this returns.
+func killed(t *testing.T, run *nodetest.Run, hold *nodetest.Hold) {
+	t.Helper()
+	run.Signal(syscall.SIGKILL)
+	for start := time.Now(); !run.Ended(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(start) > 20*time.Second {
+			t.Fatal("the shell outlived SIGKILL")
+		}
+	}
+	hold.Release()
+	run.Wait()
+}
+
+// leftOver checks that a file a killed script left in the fake's directory
+// is as that script made it: a regular file of the user the scripts run
+// as, that only that user can read, with a key in it.
+func leftOver(t *testing.T, e *env, name string) {
+	t.Helper()
+	fi, err := os.Lstat(filepath.Join(e.Dir, name))
+	if err != nil {
+		t.Fatalf("the killed script left no %s: %v", name, err)
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+		t.Errorf("%s isn't the scripts' user's: %v", name, fi.Sys())
+	}
+	if m := mode(t, e, name); m != 0o600 {
+		t.Errorf("%s has mode %v, want 0600", name, m)
+	}
+	if kinds(readFile(e.Dir, name)) == "no key" {
+		t.Errorf("%s holds no key", name)
+	}
+}
+
+// TestWriteClearsKeysAKilledScriptLeft (RA6-01): a rotation killed outright
+// while "wg genkey" writes leaves IFACE.key.new, a whole private key that
+// never got to its place, and psk.sh killed before its move leaves
+// IFACE.psk.PEER.new. Before, only those scripts' next runs and a removal
+// deleted them, and an apply with no key to make or store runs neither, so
+// they stayed through every later write. The next write deletes them, and
+// leaves the key in place and the config as they were, root's alone.
+func TestWriteClearsKeysAKilledScriptLeft(t *testing.T) {
+	const psk = "pskpskpskpskpskpskpskpskpskpskpskpskpskpsk0="
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			key := privateKey(e)
+
+			run, hold := rotating(t, e)
+			killed(t, run, hold)
+			leftOver(t, e, "wg-lab.key.new")
+			if privateKey(e) != key {
+				t.Fatal("the killed rotation replaced the key")
+			}
+
+			hold = e.HoldTool("chmod")
+			s := &started{f: e.Fake}
+			Node{Runner: s, Dir: e.Dir, Service: e.n.Service}.SetPSKs(ctx, "wg-lab", map[string]string{"nas": psk})
+			hold.Reached()
+			killed(t, s.run, hold)
+			leftOver(t, e, "wg-lab.psk.nas.new")
+
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51821")}); err != nil {
+				t.Fatal(err)
+			}
+			only(t, e, "wg-lab.conf", "wg-lab.conf.prev", "wg-lab.key")
+			if privateKey(e) != key {
+				t.Error("the write changed the key in place")
+			}
+			for _, f := range files(t, e) {
+				if m := mode(t, e, f); m != 0o600 {
+					t.Errorf("%s has mode %v after the write, want 0600", f, m)
+				}
+			}
+		})
+	}
+}
+
 // TestRemoveDeletesEverything: remove.sh deletes every file wglink makes
 // for the interface, also the ones a script that was killed outright can
 // leave. Before, the stripped configs, the key on its way and the other

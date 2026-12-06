@@ -1148,12 +1148,22 @@ can't hold wglink up.
   someone edited the config on the node.
 - **No keys left on the way.** While a script works, a new key or a config
   with keys in it is in a file beside its place in `/etc/wireguard` for a
-  moment. Each script deletes those files however it ends: at its last
-  line, when a command fails, or when the connection drops or a signal
-  ends it. Each such file is made anew, readable only by root, never
-  written through a file or link that already has its name. Removing an
-  interface deletes every file wglink makes for it, and the config last,
-  so a removal that is cut off can be run again.
+  moment: `IFACE.key.new`, `IFACE.psk.PEER.new`, `IFACE.conf.new`, and the
+  stripped copies `.IFACE.strip` and `.IFACE.strip.raw` that a live change
+  loads; what `wg` and `wg-quick` print, which can quote a key, waits in
+  `.IFACE.err`. Each script deletes those files at its last line, when a
+  command fails, and on HUP, INT, PIPE and TERM, which is how a dropped
+  connection or a stopped wglink ends it. A `kill -9`, an OOM kill or a
+  power cut ends a script before it can: then those files stay, readable
+  only by root, until wglink next writes that interface's config or
+  removes the interface, which deletes them. So does `IFACE.conf.revert`,
+  the copy of the config a change with an undo timer replaced, when the
+  script that sets the timer or confirms the change ends that way. `apply`
+  writes a config only when it has a change for it; `wglink rotate` also
+  deletes a leftover `IFACE.key.new`. Each such file is made anew, readable
+  only by root, never written through a file or link that already has its
+  name. Removing an interface deletes every file wglink makes for it, and
+  the config last, so a removal that is cut off can be run again.
 - **Optional preshared keys.** With `--psk`, wglink makes a key for each
   pair from the operating system's random source and sends it to both
   members over the same connection as the scripts, on standard input. It

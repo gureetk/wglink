@@ -165,6 +165,18 @@ Notable changes to wglink. The format follows
   `exec` node now gets SIGTERM, so that it cleans up, and is killed only if
   it still runs five seconds later. Before, it was killed at once. (Over
   SSH the remote shell gets a hang-up, as before.)
+- A key rotation, or the storing of a preshared key, that is killed
+  outright (`kill -9`, the OOM killer, a power cut) no longer leaves its
+  key on the way, `IFACE.key.new` or `IFACE.psk.PEER.new`, through later
+  applies: the next write of that interface's config deletes it, as it
+  deletes the other files a script killed that way leaves
+  (`IFACE.conf.new`, `.IFACE.strip`, `.IFACE.strip.raw`, `.IFACE.err`).
+  Before, only that interface's next rotation, the next preshared key
+  stored for it, or its removal deleted them, and an apply with no key to
+  make or store does none of those. Nothing can clean up after a script
+  killed outright, so README now says that such a kill leaves those files,
+  readable only by root, until wglink next writes or removes that
+  interface; it said each script deleted them however it ended.
 - Removing an interface deletes its config last. Since wglink removes only
   what a config it wrote marks as its own, a removal that was cut off after
   the config had gone left the key, the preshared keys and a hub's drop-in

@@ -34,6 +34,13 @@ main() {
 	have wg-quick || die "wg-quick is not installed; install wireguard-tools"
 	have wg || die "wg is not installed; install wireguard-tools"
 	node_lock
+	# A key that key.sh or psk.sh had on its way when it was killed
+	# outright, by kill -9, the OOM killer or a power cut, which run no
+	# cleanup. Those scripts delete it however else they end, and run only
+	# when there is a key to make or store, so without this it would stay
+	# until a rotation or a removal. With the lock held, none of them runs.
+	rm -f -- "$key.new"
+	drop_new_psks "$WG_IFACE"
 	check_link
 	[ -s "$key" ] || die "no private key at $key"
 	check_key "$key" "private key"

@@ -107,12 +107,22 @@ key was replaced or dropped, however the key's line was written, if
 someone edited the config on the node.</li>
 <li><strong>No keys left on the way.</strong> While a script works, a new key or a config
 with keys in it is in a file beside its place in <code>/etc/wireguard</code> for a
-moment. Each script deletes those files however it ends: at its last
-line, when a command fails, or when the connection drops or a signal
-ends it. Each such file is made anew, readable only by root, never
-written through a file or link that already has its name. Removing an
-interface deletes every file wglink makes for it, and the config last,
-so a removal that is cut off can be run again.</li>
+moment: <code>IFACE.key.new</code>, <code>IFACE.psk.PEER.new</code>, <code>IFACE.conf.new</code>, and the
+stripped copies <code>.IFACE.strip</code> and <code>.IFACE.strip.raw</code> that a live change
+loads; what <code>wg</code> and <code>wg-quick</code> print, which can quote a key, waits in
+<code>.IFACE.err</code>. Each script deletes those files at its last line, when a
+command fails, and on HUP, INT, PIPE and TERM, which is how a dropped
+connection or a stopped wglink ends it. A <code>kill -9</code>, an OOM kill or a
+power cut ends a script before it can: then those files stay, readable
+only by root, until wglink next writes that interface's config or
+removes the interface, which deletes them. So does <code>IFACE.conf.revert</code>,
+the copy of the config a change with an undo timer replaced, when the
+script that sets the timer or confirms the change ends that way. <code>apply</code>
+writes a config only when it has a change for it; <code>wglink rotate</code> also
+deletes a leftover <code>IFACE.key.new</code>. Each such file is made anew, readable
+only by root, never written through a file or link that already has its
+name. Removing an interface deletes every file wglink makes for it, and
+the config last, so a removal that is cut off can be run again.</li>
 <li><strong>Optional preshared keys.</strong> With <code>--psk</code>, wglink makes a key for each
 pair from the operating system's random source and sends it to both
 members over the same connection as the scripts, on standard input. It
