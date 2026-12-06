@@ -268,6 +268,25 @@ func (l *lab) writeFile(path, text string) {
 	}
 }
 
+// rootWrite writes a file as root, mode 0600, as wglink's files are. The
+// text may hold a key, so it goes through a file of the lab's own and never
+// onto a command line, which root's failure message would print.
+func (l *lab) rootWrite(path, text string) {
+	l.t.Helper()
+	f, err := os.CreateTemp(l.work, "root-write-")
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.WriteString(text); err != nil {
+		l.t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		l.t.Fatal(err)
+	}
+	l.root("install", "-m", "600", f.Name(), path)
+}
+
 // startSSHD starts an sshd for node name on addr:port, as root through run,
 // that lets the lab's key in as root, and waits until it accepts connections.
 func (l *lab) startSSHD(name string, run []string, addr string, port int) *sshServer {
@@ -461,33 +480,88 @@ func (l *lab) on(name string, argv ...string) (string, error) {
 // keyLine finds keys in configs: wglink's own, hand-written or exported.
 var keyLine = regexp.MustCompile(`(?im)^[ \t]*(?:PrivateKey|PresharedKey)[ \t]*=[ \t]*([A-Za-z0-9+/]{43}=)`)
 
+// keyish is anything shaped like a WireGuard key.
+var keyish = regexp.MustCompile(`[A-Za-z0-9+/]{43}=`)
+
+// hideKeys is s with everything shaped like a key hidden, public keys too:
+// for a failure message that shows what wg printed or a config holds. CI
+// logs are public, and the lab's keys stay out of them like any other.
+func hideKeys(s string) string { return keyish.ReplaceAllString(s, "(a key)") }
+
+// output runs a command and returns what it printed on standard output. Its
+// error holds what the command printed on standard error, never what it
+// printed on standard output: for commands that print keys.
+func output(argv ...string) (string, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if msg := strings.TrimSpace(stderr.String()); err != nil && msg != "" {
+		err = fmt.Errorf("%w: %s", err, msg)
+	}
+	return string(out), err
+}
+
+// readFiles is the script collectKeys runs on a node, as root: it prints
+// each regular file in the directory $1 after a line "==> NAME". A file
+// that a node script deletes between the listing and the read is no error:
+// it is left out. For a file it can't read for any other reason it prints
+// cat's error, which names the file, on standard error, reads on, and
+// fails at the end.
+const readFiles = `st=0
+for f in "$1"/* "$1"/.*; do
+	[ -f "$f" ] || continue
+	printf '\n==> %s\n' "${f##*/}"
+	{ err=$(cat -- "$f" 2>&1 >&3); } 3>&1 && continue
+	[ -e "$f" ] || continue
+	printf '%s\n' "$err" >&2
+	st=1
+done
+exit $st`
+
+// nodeKeys returns every private and preshared key in the files of a
+// node's WireGuard directory, in key files and in configs and their
+// copies, each with the first file it is in; with iface set, in that
+// interface's files only. prefix runs the reading as root. Its error names
+// the files it couldn't read and holds nothing it read; the keys of the
+// files it could read come with it.
+func nodeKeys(prefix []string, dir, iface string) (map[string]string, error) {
+	out, err := output(append(slices.Clone(prefix), "sh", "-c", readFiles, "sh", dir)...)
+	keys := map[string]string{}
+	for _, file := range strings.Split(out, "\n==> ")[1:] {
+		fname, body, _ := strings.Cut(file, "\n")
+		if iface != "" && !strings.HasPrefix(fname, iface+".") && !strings.HasPrefix(fname, "."+iface+".") {
+			continue
+		}
+		var found []string
+		if strings.HasSuffix(fname, ".key") || strings.Contains(fname, ".psk.") {
+			found = append(found, strings.TrimSpace(body))
+		}
+		for _, m := range keyLine.FindAllStringSubmatch(body, -1) {
+			found = append(found, m[1])
+		}
+		for _, k := range found {
+			if len(k) == 44 && k != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" && keys[k] == "" {
+				keys[k] = fname
+			}
+		}
+	}
+	return keys, err
+}
+
 // collectKeys records every private and preshared key now on a node: in key
 // files, and in configs and their backups.
 func (l *lab) collectKeys() {
 	l.t.Helper()
 	for _, name := range slices.Sorted(maps.Keys(l.nodes)) {
 		nd := l.nodes[name]
-		out, err := l.tryRoot("sh", "-c", `for f in "$1"/* "$1"/.*; do if [ -f "$f" ]; then printf '\n==> %s\n' "${f##*/}"; cat "$f"; fi; done`, "sh", nd.wgDir)
+		keys, err := nodeKeys(sudo(), nd.wgDir, nd.iface)
 		if err != nil {
-			l.t.Errorf("reading the keys on %s: %v\n%s", name, err, out)
-			continue
+			l.t.Errorf("reading the keys on %s: %v", name, err)
 		}
-		for _, file := range strings.Split(out, "\n==> ")[1:] {
-			fname, body, _ := strings.Cut(file, "\n")
-			if nd.iface != "" && !strings.HasPrefix(fname, nd.iface+".") && !strings.HasPrefix(fname, "."+nd.iface+".") {
-				continue
-			}
-			var found []string
-			if strings.HasSuffix(fname, ".key") || strings.Contains(fname, ".psk.") {
-				found = append(found, strings.TrimSpace(body))
-			}
-			for _, m := range keyLine.FindAllStringSubmatch(body, -1) {
-				found = append(found, m[1])
-			}
-			for _, k := range found {
-				if len(k) == 44 && k != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" && l.keys[k] == "" {
-					l.keys[k] = name + ":" + fname
-				}
+		for k, file := range keys {
+			if l.keys[k] == "" {
+				l.keys[k] = name + ":" + file
 			}
 		}
 	}
@@ -541,9 +615,9 @@ func (l *lab) ping(from, addr string) {
 // nodeFile reads a file in a node's /etc/wireguard.
 func (l *lab) nodeFile(name, file string) string {
 	l.t.Helper()
-	out, err := l.tryRoot("cat", filepath.Join(l.nodes[name].wgDir, file))
+	out, err := output(append(sudo(), "cat", filepath.Join(l.nodes[name].wgDir, file))...)
 	if err != nil {
-		l.t.Fatalf("reading %s on %s: %v\n%s", file, name, err, out)
+		l.t.Fatalf("reading %s on %s: %v", file, name, err)
 	}
 	return out
 }

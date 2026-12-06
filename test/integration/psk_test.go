@@ -29,7 +29,7 @@ func TestPresharedKeys(t *testing.T) {
 		for _, a := range members {
 			for _, b := range members {
 				if a != b && (key(a, b) != key(b, a) || !strings.Contains(live(a), "\t"+key(a, b))) {
-					t.Errorf("%s and %s don't share a loaded key:\n%s\n%s", a, b, live(a), live(b))
+					t.Errorf("%s and %s don't share a loaded key:\n%s\n%s", a, b, hideKeys(live(a)), hideKeys(live(b)))
 				}
 			}
 		}
@@ -37,7 +37,7 @@ func TestPresharedKeys(t *testing.T) {
 	}
 	check()
 	if strings.Contains(live("alpha"), "(none)") {
-		t.Errorf("alpha has a peer without a preshared key:\n%s", live("alpha"))
+		t.Errorf("alpha has a peer without a preshared key:\n%s", hideKeys(live("alpha")))
 	}
 
 	old, kept := key("alpha", "bravo"), key("bravo", "charlie")
@@ -62,7 +62,7 @@ func TestPresharedKeys(t *testing.T) {
 			t.Errorf("%s kept key files: %s", n, out)
 		}
 		if strings.Count(live(n), "(none)") != 2 {
-			t.Errorf("%s still loads preshared keys:\n%s", n, live(n))
+			t.Errorf("%s still loads preshared keys:\n%s", n, hideKeys(live(n)))
 		}
 	}
 	l.pingAll(members, addrs)
