@@ -233,11 +233,15 @@ Notable changes to wglink. The format follows
   than the one named by `--dir` or `$WGLINK_DIR` or the one in
   `~/.config/wglink`, says which file it uses, once, on stderr: "wglink:
   using /path/wglink.yaml from the current directory; its exec: commands
-  run here". A project you downloaded can hold a `wglink.yaml` that
-  outranks your own, and `plan`, `status` and `ui` run its `exec:` prefixes.
-  Standard output, including `--json`, is unchanged; use `--dir` or
-  `$WGLINK_DIR` to leave the notice out. Working in `~/.config/wglink`
-  itself doesn't count as the current directory.
+  run here (--dir or $WGLINK_DIR picks another inventory)". A project you
+  downloaded can hold a `wglink.yaml` that outranks your own, and `plan`,
+  `status` and `ui` run its `exec:` prefixes. Standard output, including
+  `--json`, and the exit status are unchanged; use `--dir` or
+  `$WGLINK_DIR` to leave the notice out. A script or cron job that runs
+  wglink in the inventory's directory and keeps stderr (cron mails it)
+  gets the line on every run; name the inventory with `--dir` or
+  `$WGLINK_DIR` there. Working in `~/.config/wglink` itself doesn't count
+  as the current directory.
 
 - `status --exit-code` also exits 2 when a node can't be reached or a
   member's interface isn't up, not only when a link isn't ok. A network of

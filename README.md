@@ -836,6 +836,12 @@ wglink status --json          # stable JSON: states, handshake ages, round trips
 wglink status --net lab       # only some networks
 ```
 
+In a script or a cron job, name the inventory with `--dir` or
+`$WGLINK_DIR` (as in `wglink --dir ~/homelab status --exit-code`). Run in
+the inventory's directory without them, every command prints a line on
+stderr that says which `wglink.yaml` it took (see "The inventory"), and
+cron mails it each time.
+
 In the JSON, a member's `pending` is `armed` or `stale` while a change waits
 for its confirmation, and its `note` says what else is known.
 
