@@ -311,14 +311,19 @@ everything as it was, so the export can just be run again.
 An exported config holds the device's private key, so keep it out of git
 if the inventory's directory is a repository: `wglink init` writes a
 `.gitignore` there that lists `*.conf` (and the state file's backups and
-the lock file), and leaves `wglink.yaml` and `wglink.state.json` to git. A
+the lock file), and leaves `wglink.yaml` and `wglink.state.json` to git.
+`*.conf` also takes the file `-o` writes the config to first (below). A
 directory that already has a `.gitignore` keeps it as it is; add those
 lines to it, or write the config somewhere else with `-o`.
 
-`-o` writes a new file that only you can read and moves it into place. A
-path that is already there must be a regular file: `export` refuses a
-symlink, a FIFO or a device (`-o /dev/stdout` included), which the move
-would replace with a file holding the private key. Leave `-o` out, or give
+`-o` writes a new file that only you can read,
+`.wglink-export-NUMBER.conf` beside the path, and moves it into place.
+Stopping `export` with Ctrl+C or `kill` leaves no such file; if it is
+killed outright in between (`kill -9`, the OOM killer, a power cut), the
+file stays, with the private key in it, until you delete it. A path that
+is already there must be a regular file: `export` refuses a symlink, a
+FIFO or a device (`-o /dev/stdout` included), which the move would
+replace with a file holding the private key. Leave `-o` out, or give
 `-o -`, to print the config.
 
 A device has one key pair for all its networks. When an export makes it a

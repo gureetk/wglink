@@ -211,6 +211,15 @@ Notable changes to wglink. The format follows
   `/dev/stdout` itself, and `-o /dev/null` replaced `/dev/null`. Leave `-o`
   out, or give `-o -`, to write the config to stdout. Before, `-o -` wrote a
   file named `-`.
+- The file `wglink export -o` writes the config to before it moves it into
+  place is now `.wglink-export-NUMBER.conf`, beside the path, so the
+  `*.conf` line of the `.gitignore` that `wglink init` writes keeps it out
+  of git. It holds the device's private key and preshared keys, and an
+  export killed outright between the write and the move (`kill -9`, the
+  OOM killer, a power cut) leaves it there. Named `.wglink-export-NUMBER`,
+  it escaped that `.gitignore`, and `git add -A` in an inventory kept in
+  git took it. Ctrl+C and `kill` stop `export` without leaving it, as
+  before.
 - `ssh:` takes only what ssh takes for a user, a host and an alias: a host
   name or address, or the name of a `Host` entry in `~/.ssh/config`, with an
   optional `user@` before it (letters, digits, `.`, `_` and `-` in a name;
@@ -393,7 +402,8 @@ Notable changes to wglink. The format follows
 - `wglink init` writes a `.gitignore` that lists `*.conf` and
   `wglink.state.json*.bak` as well as the lock file, so an exported config
   (with a device's private key), which the README has the user write into
-  the inventory's directory, and the state file's backups aren't committed
+  the inventory's directory, the file `export -o` writes first and a
+  killed export can leave, and the state file's backups aren't committed
   with it. A directory that already has a `.gitignore` keeps it, as before.
 - Writing `wglink.yaml` or the state file never leaves it wider than 0644:
   a file that keeps its mode when rewritten (a file made private stays

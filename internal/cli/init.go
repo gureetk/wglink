@@ -16,8 +16,10 @@ import (
 // gitignore is the .gitignore init writes beside a new inventory: the lock,
 // the backups state rebuild makes of the state file, and exported configs,
 // which hold a device's private key and which the README has the user write
-// into this directory (export -o phone.conf). wglink.yaml and the state
-// file are what a repository is for, so they stay out of it.
+// into this directory (export -o phone.conf). "*.conf" also takes the file
+// export writes a config to before it moves it into place (exportTemp),
+// which a kill -9 leaves. wglink.yaml and the state file are what a
+// repository is for, so they stay out of it.
 const gitignore = `.wglink.state.json.lock
 wglink.state.json*.bak
 # Configs from "wglink export" hold a private key.

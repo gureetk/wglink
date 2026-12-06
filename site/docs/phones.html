@@ -90,13 +90,18 @@ everything as it was, so the export can just be run again.</p>
 <p>An exported config holds the device's private key, so keep it out of git
 if the inventory's directory is a repository: <code>wglink init</code> writes a
 <code>.gitignore</code> there that lists <code>*.conf</code> (and the state file's backups and
-the lock file), and leaves <code>wglink.yaml</code> and <code>wglink.state.json</code> to git. A
+the lock file), and leaves <code>wglink.yaml</code> and <code>wglink.state.json</code> to git.
+<code>*.conf</code> also takes the file <code>-o</code> writes the config to first (below). A
 directory that already has a <code>.gitignore</code> keeps it as it is; add those
 lines to it, or write the config somewhere else with <code>-o</code>.</p>
-<p><code>-o</code> writes a new file that only you can read and moves it into place. A
-path that is already there must be a regular file: <code>export</code> refuses a
-symlink, a FIFO or a device (<code>-o /dev/stdout</code> included), which the move
-would replace with a file holding the private key. Leave <code>-o</code> out, or give
+<p><code>-o</code> writes a new file that only you can read,
+<code>.wglink-export-NUMBER.conf</code> beside the path, and moves it into place.
+Stopping <code>export</code> with Ctrl+C or <code>kill</code> leaves no such file; if it is
+killed outright in between (<code>kill -9</code>, the OOM killer, a power cut), the
+file stays, with the private key in it, until you delete it. A path that
+is already there must be a regular file: <code>export</code> refuses a symlink, a
+FIFO or a device (<code>-o /dev/stdout</code> included), which the move would
+replace with a file holding the private key. Leave <code>-o</code> out, or give
 <code>-o -</code>, to print the config.</p>
 <p>A device has one key pair for all its networks. When an export makes it a
 new one, its configs for its other networks need the new private key too:
