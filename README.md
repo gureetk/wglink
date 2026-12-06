@@ -800,9 +800,13 @@ One reachable end is enough to judge a link. Handshake ages are measured with
 the clock of the node that saw them, so clock differences between machines
 don't skew the result. Each node pings before it reads its handshakes, so a
 handshake that a ping brings about counts, also where the peer drops ICMP.
-A link is pinged from one end, and from the other only if the first can't be
-reached or has no `ping`: pings from both ends at once start two handshakes
-that cross, and WireGuard drops both.
+A link is pinged from one end, the member listed first in the network that
+isn't a manual node. The other end pings it after that, in a second round,
+if the first end can't be reached, has no `ping` or gets no reply: where
+only one end can start a handshake, as with a member nobody can dial
+(`--endpoint none`) or a port forward missing on one side, only that end's
+ping gets through. The two ends never ping at once: pings from both at once
+start two handshakes that cross, and WireGuard drops both.
 
 Each member's line says `up`, `down`, `unreachable`, `not applied yet` or
 `manual`, and what else is known: a link under the network's interface

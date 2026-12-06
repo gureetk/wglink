@@ -220,9 +220,36 @@ func TestStatusAsksAnUnreachableNodeOnce(t *testing.T) {
 }
 
 // TestStatusPingsFromTheOtherEnd: the other end pings a link if the first
-// can't: it can't be reached, or has no ping. A node asked again is read
-// again, and its first pings still count.
+// can't: it can't be reached, has no ping, or got no reply. A node asked
+// again is read again, and its first pings still count.
 func TestStatusPingsFromTheOtherEnd(t *testing.T) {
+	t.Run("first end gets no reply", func(t *testing.T) {
+		// Only nas can start a handshake with pve1, as when nobody can
+		// dial nas (endpoint none): pve1's ping gets no reply, nas's does,
+		// and then the tunnel works both ways. Before (Stage 5 sign-off,
+		// change 1), only pve1 pinged, and the link read "down".
+		l := pingLab(t, threeNet)
+		l.fakes["pve1"].WriteStub("pingable", "10.99.0.3\n")
+		l.checkAsked(t, l.status(threeNet, StatusOptions{}), map[string]asked{
+			"pve1": {[]string{"10.99.0.2", "10.99.0.3"}, 1},
+			"nas":  {[]string{"10.99.0.1", "10.99.0.3"}, 2},
+			"pi":   {nil, 1},
+		})
+	})
+	t.Run("no reply either way", func(t *testing.T) {
+		// Both ends ping, one after the other, and the link is down.
+		l := pingLab(t, labNet)
+		l.fakes["pve1"].WriteStub("pingable", "")
+		l.fakes["nas"].WriteStub("pingable", "")
+		r := l.status(labNet, StatusOptions{})
+		if k := onlyLink(t, r); k.State != LinkDown || k.Note != "last handshake 10m ago, no ping reply" {
+			t.Errorf("link: %s %q", k.State, k.Note)
+		}
+		l.checkAsked(t, nil, map[string]asked{
+			"pve1": {[]string{"10.99.0.2"}, 1},
+			"nas":  {[]string{"10.99.0.1"}, 2},
+		})
+	})
 	t.Run("first end unreachable", func(t *testing.T) {
 		l := pingLab(t, threeNet)
 		l.fakes["pve1"].Fail("ssh: connect to host pve1 port 22: Connection refused")

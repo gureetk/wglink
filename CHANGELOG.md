@@ -382,8 +382,10 @@ Notable changes to wglink. The format follows
 - `status` pinged each link from both ends at once. Through an idle tunnel
   both ends then start a handshake, the two cross and WireGuard drops both,
   so a link that works could read `down` ("no handshake yet, no ping
-  reply"). A link is now pinged from one end, and from the other only if
-  the first can't be reached or has no `ping`.
+  reply"). A link is now pinged from one end, and from the other, after
+  the first is done, only if the first can't be reached, has no `ping` or
+  got no reply, as where only one end can start a handshake (a member
+  with `endpoint: none`).
 - `status` reported a link under the network's interface name that isn't
   WireGuard as an interface that is up without peers ("nas doesn't list
   pve1 as a peer; run wglink apply", which `apply` refuses). It now says

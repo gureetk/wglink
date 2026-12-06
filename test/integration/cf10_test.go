@@ -137,4 +137,23 @@ func TestStatusWithRealTools(t *testing.T) {
 			t.Errorf("status --local on bravo:\n%s", local)
 		}
 	})
+
+	t.Run("a member nobody can dial", func(t *testing.T) {
+		l := l.in(t)
+		// charlie is behind NAT (endpoint none, no keepalive), after alpha
+		// in member order: after both restart, only charlie can start a
+		// handshake. alpha pings first and gets no reply; charlie pings in
+		// a second round and gets one. Before (Stage 5 sign-off, change 1),
+		// only alpha pinged: "down  no handshake yet, no ping reply", and
+		// --exit-code 2, for a link that works.
+		nd := l.netnsNode("charlie", 3)
+		l.wglink("node", "add", "charlie", "--exec", nd.run[0], "--endpoint", "none", "--service", "none")
+		l.wglink("connect", "alpha", "charlie", "--name", "nat")
+		l.wglink("apply", "--yes")
+		l.restart("wg-nat", "alpha", "charlie")
+		out, err := l.tryWglink("status", "--exit-code", "--net", "nat")
+		if code := exitCode(err); code != 0 || !strings.Contains(out, "alpha <-> charlie  ok  handshake ") || !strings.Contains(out, ", ping ") {
+			t.Errorf("status --exit-code = %d:\n%s", code, out)
+		}
+	})
 }

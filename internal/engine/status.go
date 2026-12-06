@@ -136,7 +136,11 @@ func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, erro
 		// keeps one handshake per peer, so each end drops the answer to
 		// its own, both pings go unanswered and a link that works reads
 		// "down" (WireGuard tries again 5 s later). The other end pings
-		// only if the first can't: it isn't reached or has no ping.
+		// in a second round, after the first end's pings are done, if the
+		// first isn't reached, has no ping or got no reply: where only one
+		// end can start a handshake, as with a member nobody can dial
+		// (endpoint none) or a port forward missing on one side, only that
+		// end's ping gets through.
 		for i, a := range n.Members {
 			for _, b := range n.Members[i+1:] {
 				if !n.Linked(a.Name, b.Name) {
@@ -152,7 +156,7 @@ func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, erro
 					pings[ends[0].from] = append(pings[ends[0].from], ends[0].to)
 				}
 				if len(ends) > 1 {
-					ends[1].first = ends[0].from
+					ends[1].first, ends[1].firstTo = ends[0].from, ends[0].to
 					spares = append(spares, ends[1])
 				}
 			}
@@ -186,7 +190,8 @@ func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, erro
 	errs := s.each(ctx, keys(ifaces), ask(pings))
 	again := map[string][]node.PingTarget{}
 	for _, sp := range spares {
-		if first := got[sp.first]; (first == nil || first.NoPing) && got[sp.from] != nil {
+		first := got[sp.first]
+		if got[sp.from] != nil && (first == nil || first.NoPing || !first.Pings[sp.firstTo].OK) {
 			again[sp.from] = append(again[sp.from], sp.to)
 		}
 	}
@@ -202,10 +207,10 @@ func (s *Session) Status(ctx context.Context, opts StatusOptions) (*Report, erro
 }
 
 // sparePing is a ping from the end of a link that pings only if the other
-// end, first, couldn't.
+// end, first, couldn't, or got no reply to its ping at firstTo.
 type sparePing struct {
 	from, first string
-	to          node.PingTarget
+	to, firstTo node.PingTarget
 }
 
 // liveIface is the interface name last applied, which is what's running.
