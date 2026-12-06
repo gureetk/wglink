@@ -288,6 +288,9 @@ func TestStatusPingsFromTheOtherEnd(t *testing.T) {
 func TestStatusExitCodeCountsNodes(t *testing.T) {
 	solo := base + "  solo: {members: [pve1]}\n"
 	l := newLab(t, "pve1", "nas")
+	if r := l.status(solo, StatusOptions{}); r.AllOK() || r.Networks[0].Members[0].State != MemberNew {
+		t.Errorf("one member, not applied yet: AllOK true:\n%s", statusText(r))
+	}
 	l.apply(solo, Options{})
 	if r := l.status(solo, StatusOptions{}); !r.AllOK() {
 		t.Errorf("one member, up: AllOK false:\n%s", statusText(r))
@@ -317,6 +320,21 @@ func TestStatusExitCodeCountsNodes(t *testing.T) {
 	}
 	if r.AllOK() {
 		t.Errorf("nas unreachable: AllOK true:\n%s", statusText(r))
+	}
+
+	// A manual member can't be asked, so it counts as its peers tell: its
+	// link is ok, and AllOK holds.
+	withManual := withPhone(phoneKey, "pve1, phone")
+	l = newLab(t, "pve1", "nas")
+	l.apply(withManual, Options{})
+	if _, err := l.session(withManual).Export(ctx, "lab", "phone", taken); err != nil {
+		t.Fatal(err)
+	}
+	l.apply(withManual, Options{})
+	l.clock("pve1", 1700000100, 5)
+	r = l.status(withManual, StatusOptions{NoPing: true})
+	if m := r.Networks[0].Members[1]; m.State != MemberManual || onlyLink(t, r).State != LinkOK || !r.AllOK() {
+		t.Errorf("a manual member whose link is ok: AllOK false:\n%s", statusText(r))
 	}
 }
 
@@ -567,6 +585,33 @@ func TestLocalStatusOfALinkThatIsntWireGuard(t *testing.T) {
 	if out := localText(lr); !strings.Contains(out, "interface wg-lab   network lab   10.99.0.1/24   udp/51820   a link that isn't WireGuard\n") ||
 		!strings.Contains(out, "1 interface is down.") || strings.Contains(out, "no peers") {
 		t.Errorf("output:\n%s", out)
+	}
+	if LocalOK(lr) {
+		t.Error("LocalOK with a link that isn't WireGuard")
+	}
+}
+
+// TestLocalStatusWhenWgCantShowAnInterface: status --local --exit-code
+// fails for an interface wg can't show, which is up but whose peers
+// nobody knows, also where wg's list didn't fail.
+func TestLocalStatusWhenWgCantShowAnInterface(t *testing.T) {
+	l := newLab(t, "pve1", "nas")
+	l.apply(labNet, Options{})
+	f := l.fakes["pve1"]
+	f.WriteStub("cant-list", "")
+	f.SetLink("wg-lab", "tun") // wg can't tell its kind, and can't show it
+	lr := l.localStatus("pve1", false)
+	if r := lr.Ifaces[0]; !r.Up || r.Note != "wg can't show it" || len(r.Peers) != 0 {
+		t.Errorf("wg-lab = %+v", r)
+	}
+	if LocalOK(lr) {
+		t.Error("LocalOK with an interface wg can't show")
+	}
+	// The fake's wg can show what it lists; a real one can fail on one
+	// interface alone, as when it goes while wg lists the others.
+	lr.ListFailed = false
+	if LocalOK(lr) {
+		t.Error("LocalOK with an interface wg can't show, the list complete")
 	}
 }
 
