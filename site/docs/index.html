@@ -111,7 +111,8 @@ address, port or MTU, restart an interface.</li>
 <li><strong>Health at a glance.</strong> <code>status</code> judges every link from handshakes and pings
 through the tunnel. It prints JSON for scripts, gives exit codes for
 monitoring, and has <code>--local</code> mode for checking one machine by itself.
-<code>wglink ui</code> keeps it all on screen, with plan and apply a key away.</li>
+<code>wglink ui</code> keeps it all on screen, with plan and apply a key away (in
+the wglink-ui build).</li>
 <li><strong>Agentless.</strong> wglink sends small POSIX <code>sh</code> scripts over stdin to the
 machines it manages. They need only <code>wireguard-tools</code>, and nothing of
 wglink's stays running on them.</li>

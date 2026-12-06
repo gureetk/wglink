@@ -18,6 +18,11 @@ import (
 // bin is the wglink binary under test.
 var bin string
 
+// binTags are the build tags bin is built with: those of this test
+// binary, so that "go test -tags integration,ui" tests the wglink-ui
+// build and "-tags integration" the default one (CF-33).
+var binTags string
+
 func TestMain(m *testing.M) {
 	if os.Getenv("WGLINK_INTEGRATION") != "1" {
 		fmt.Println("skipping: these tests change this machine; set WGLINK_INTEGRATION=1 to run them")
@@ -29,7 +34,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	bin = filepath.Join(dir, "wglink")
-	build := exec.Command("go", "build", "-o", bin, "github.com/gureetk/wglink/cmd/wglink")
+	build := exec.Command("go", "build", "-tags", binTags, "-o", bin, "github.com/gureetk/wglink/cmd/wglink")
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "building wglink:", err)

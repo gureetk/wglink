@@ -89,6 +89,20 @@ sudo install &quot;wglink_${VERSION}_linux_$ARCH/wglink&quot; /usr/local/bin/
 <p>Or build it with Go 1.26 or newer:</p>
 <pre><code class="language-sh">go install github.com/gureetk/wglink/cmd/wglink@latest
 </code></pre>
+<p>The dashboard, <code>wglink ui</code>, is in a build of its own, <strong>wglink-ui</strong>. The
+<code>wglink</code> packages and archives and <code>go install</code> above leave it out, so the
+binary that reaches your nodes links only cobra and the YAML library
+besides Go's own packages; the modules only the dashboard needs are in
+wglink-ui alone. In the default build, <code>wglink ui</code> says where to get the
+other one. wglink-ui has every command, and its binary is called <code>wglink</code>
+too, so install one or the other. Releases after v0.4.0 have wglink-ui
+packages and archives next to wglink's, named <code>wglink-ui</code> where those are
+named <code>wglink</code> (<code>wglink-ui_${VERSION}-1_amd64.deb</code>,
+<code>wglink-ui-${VERSION}-1.x86_64.rpm</code>,
+<code>wglink-ui_${VERSION}_linux_$ARCH.tar.gz</code>); the package replaces the
+<code>wglink</code> package. With Go, the <code>ui</code> build tag makes it:</p>
+<pre><code class="language-sh">go install -tags ui github.com/gureetk/wglink/cmd/wglink@latest
+</code></pre>
 <p>wglink runs on one machine, the <em>controller</em>, which can be one of the nodes
 too. Every node needs:</p>
 <ul>

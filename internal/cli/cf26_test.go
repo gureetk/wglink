@@ -43,7 +43,7 @@ var cf26Commands = [][]string{
 	{"status", "--json"},          // status
 	{"state", "rebuild", "--yes"}, // state
 	{"net", "create", "labx"},     // edit
-	{"ui"},                        // open, then the terminal check
+	// and in the wglink-ui build "ui" (cf26_ui_test.go)
 }
 
 func TestWorkingDirectoryInventoryIsNamed(t *testing.T) {

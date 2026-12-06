@@ -68,15 +68,21 @@
 <main class="article">
 <h1>Development</h1>
 <pre><code class="language-sh">go test ./...          # unit tests; node scripts run under dash, bash and busybox if present
-go vet ./...
+go test -tags ui ./... # the same for the wglink-ui build, with the dashboard's tests
+go vet ./... &amp;&amp; go vet -tags ui ./...
 </code></pre>
+<p>The dashboard's code builds only with the <code>ui</code> tag, and the default
+build's <code>wglink ui</code> without it (<code>internal/cli/uistub.go</code>); a test checks
+which modules each build links.</p>
 <p>The integration tests in <code>test/integration</code> build the binary and run it
 against real WireGuard interfaces in network namespaces. They change the
 machine they run on, so they need root (or passwordless sudo) and an explicit
 opt-in:</p>
 <pre><code class="language-sh">WGLINK_INTEGRATION=1 go test -tags integration -v ./test/integration/
+WGLINK_INTEGRATION=1 go test -tags integration,ui -v ./test/integration/  # wglink-ui
 </code></pre>
-<p>CI runs them on every pull request, with the runner itself as a systemd node.</p>
+<p>CI runs them on every pull request, with the runner itself as a systemd
+node. Each CI job runs for both builds.</p>
 <p>To release, add the version's section to <code>CHANGELOG.md</code>, then push a <code>vX.Y.Z</code>
 tag, or run the <strong>release</strong> workflow from the Actions tab with the version
 (and, optionally, a commit). Either way it tests, builds the archives and
@@ -139,7 +145,7 @@ GitHub Pages whenever it changes on <code>main</code>.</p>
 </tr>
 <tr>
 <td><code>internal/tui</code></td>
-<td>the <code>wglink ui</code> dashboard</td>
+<td>the <code>wglink ui</code> dashboard, built only with the <code>ui</code> tag</td>
 </tr>
 </tbody>
 </table>

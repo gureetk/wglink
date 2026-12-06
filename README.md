@@ -54,7 +54,8 @@ All 3 links are ok.
 - **Health at a glance.** `status` judges every link from handshakes and pings
   through the tunnel. It prints JSON for scripts, gives exit codes for
   monitoring, and has `--local` mode for checking one machine by itself.
-  `wglink ui` keeps it all on screen, with plan and apply a key away.
+  `wglink ui` keeps it all on screen, with plan and apply a key away (in
+  the wglink-ui build).
 - **Agentless.** wglink sends small POSIX `sh` scripts over stdin to the
   machines it manages. They need only `wireguard-tools`, and nothing of
   wglink's stays running on them.
@@ -95,6 +96,23 @@ Or build it with Go 1.26 or newer:
 
 ```sh
 go install github.com/gureetk/wglink/cmd/wglink@latest
+```
+
+The dashboard, `wglink ui`, is in a build of its own, **wglink-ui**. The
+`wglink` packages and archives and `go install` above leave it out, so the
+binary that reaches your nodes links only cobra and the YAML library
+besides Go's own packages; the modules only the dashboard needs are in
+wglink-ui alone. In the default build, `wglink ui` says where to get the
+other one. wglink-ui has every command, and its binary is called `wglink`
+too, so install one or the other. Releases after v0.4.0 have wglink-ui
+packages and archives next to wglink's, named `wglink-ui` where those are
+named `wglink` (`wglink-ui_${VERSION}-1_amd64.deb`,
+`wglink-ui-${VERSION}-1.x86_64.rpm`,
+`wglink-ui_${VERSION}_linux_$ARCH.tar.gz`); the package replaces the
+`wglink` package. With Go, the `ui` build tag makes it:
+
+```sh
+go install -tags ui github.com/gureetk/wglink/cmd/wglink@latest
 ```
 
 wglink runs on one machine, the *controller*, which can be one of the nodes
@@ -869,6 +887,9 @@ to say).
 
 ## Dashboard
 
+The dashboard is in the wglink-ui build (see [Install](#install)); the
+default build's `wglink ui` says where to get it.
+
 `wglink ui` opens a dashboard in the terminal with every network and the
 health of its links, checked again every 10 seconds (`--every` changes
 that). Pick a network with the arrow keys, press `p` to see its plan, and
@@ -1134,6 +1155,13 @@ can't hold wglink up.
   question or hide part of it. Messages keep their line breaks; names are
   kept to one line. A message over 16 KiB, or a name over 256 bytes, is cut
   short and ends with `[...]`.
+- **Few modules in the binary that reaches your nodes.** Besides Go's own
+  packages, `wglink` links cobra (with its pflag) for the commands and the
+  YAML library for `wglink.yaml`, nothing else. The dashboard and the 19
+  modules only it needs, for the terminal, the clipboard and Unicode text,
+  are in the wglink-ui build alone (see "Install"), so they don't run on a
+  controller that doesn't use the dashboard. `go.sum` pins every module of
+  both builds.
 - **Your SSH setup, unchanged.** wglink uses your SSH client in batch mode
   with your keys, agent and known hosts, and only ever runs `sudo -n`.
 - **Hands off what it didn't set up.** wglink marks the files it writes,
@@ -1177,8 +1205,13 @@ can't hold wglink up.
 
 ```sh
 go test ./...          # unit tests; node scripts run under dash, bash and busybox if present
-go vet ./...
+go test -tags ui ./... # the same for the wglink-ui build, with the dashboard's tests
+go vet ./... && go vet -tags ui ./...
 ```
+
+The dashboard's code builds only with the `ui` tag, and the default
+build's `wglink ui` without it (`internal/cli/uistub.go`); a test checks
+which modules each build links.
 
 The integration tests in `test/integration` build the binary and run it
 against real WireGuard interfaces in network namespaces. They change the
@@ -1187,9 +1220,11 @@ opt-in:
 
 ```sh
 WGLINK_INTEGRATION=1 go test -tags integration -v ./test/integration/
+WGLINK_INTEGRATION=1 go test -tags integration,ui -v ./test/integration/  # wglink-ui
 ```
 
-CI runs them on every pull request, with the runner itself as a systemd node.
+CI runs them on every pull request, with the runner itself as a systemd
+node. Each CI job runs for both builds.
 
 To release, add the version's section to `CHANGELOG.md`, then push a `vX.Y.Z`
 tag, or run the **release** workflow from the Actions tab with the version
@@ -1217,7 +1252,7 @@ GitHub Pages whenever it changes on `main`.
 | `internal/runner` | local, SSH, exec, `pct` and guest agent transports |
 | `internal/wgconf` | rendering, parsing and comparing `wg-quick` configs |
 | `internal/state` | `wglink.state.json` |
-| `internal/tui` | the `wglink ui` dashboard |
+| `internal/tui` | the `wglink ui` dashboard, built only with the `ui` tag |
 
 ## Roadmap
 

@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/gureetk/wglink/internal/engine"
@@ -219,12 +218,4 @@ func confirm(in io.Reader, out io.Writer, question string) (bool, error) {
 func style(w io.Writer) engine.Style {
 	f, ok := w.(*os.File)
 	return engine.Style{Color: ok && isTerminal(f) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"}
-}
-
-// isTerminal reports whether f is a terminal. A character device isn't
-// enough: /dev/null is one, and a command run from cron or CI with its
-// input from there would ask, read the end of the file and take it as
-// "no" where it should stop and name --yes.
-func isTerminal(f *os.File) bool {
-	return term.IsTerminal(f.Fd())
 }
