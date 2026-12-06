@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -319,6 +320,12 @@ func TestCtrlCStopsAnApply(t *testing.T) {
 	// can't confirm; the help mustn't promise that of every node.
 	if !strings.Contains(text(m), "SSH nodes with systemd undo") || !strings.Contains(text(m), "may stay down until the next apply") {
 		t.Errorf("the help doesn't say which nodes undo a change:\n%s", text(m))
+	}
+	// A terminal shows a line only up to its width.
+	for _, line := range strings.Split(text(m), "\n") {
+		if n := utf8.RuneCountInString(line); n > 80 {
+			t.Errorf("a line of %d characters is cut short on an 80-column terminal: %q", n, line)
+		}
 	}
 	result := make(chan tea.Msg, 1)
 	go func() { result <- apply() }()

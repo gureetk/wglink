@@ -469,7 +469,7 @@ func (m Model) View() tea.View {
 			body, help = m.spin.View()+" Stopping "+sanitize.Line(m.network)+"…", "Waiting for the step that is running to end. ctrl+c again quits at once."
 			break
 		}
-		body, help = m.spin.View()+" Applying "+sanitize.Line(m.network)+"…", "ctrl+c stops it. SSH nodes with systemd undo a change they can't confirm; on other nodes an interface may stay down until the next apply."
+		body, help = m.spin.View()+" Applying "+sanitize.Line(m.network)+"…", "ctrl+c stops it. Only SSH nodes with systemd undo a change they can't confirm;\non other nodes an interface may stay down until the next apply."
 	case done:
 		body, help = m.vp.View(), "any key: back to the dashboard"
 	case addingNode, connecting:
