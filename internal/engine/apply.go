@@ -15,6 +15,8 @@ type Logf func(format string, args ...any)
 
 // Apply makes the nodes match the plan. It stops at the first failure;
 // everything done before that is recorded, so running apply again resumes.
+// It drops a member from the state file only with a removal the plan
+// lists, so a plan that --node or --net narrows shows all it forgets.
 //
 // It holds the inventory's lock from its first step to its last, and
 // before the first it checks that wglink.yaml and the state file are still
@@ -148,7 +150,6 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 
 	// Phase 2: configs, one node at a time, now that every key is known.
 	for _, np := range p.Networks {
-		n := s.Inv.Networks[np.Name]
 		sn := s.State.Net(np.Name)
 		if np.New6 {
 			logf("network %s: picked IPv6 subnet %s at random", np.Name, np.Subnet6)
@@ -205,12 +206,11 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 				return err
 			}
 		}
-		for _, name := range sn.MemberNames() {
-			if _, ok := n.Member(name); !ok && !s.stillPresent(p, name, np.Name) {
-				delete(sn.Members, name)
-			}
-		}
 	}
+	// A former member's record went with its removal above, if the plan
+	// lists one. The others stay: a node that wasn't reached, and one that
+	// --node leaves out, keep theirs until a plan that includes them
+	// lists them (planRemovals, planForgets).
 	s.pruneState(p)
 	return s.SaveState()
 }
@@ -320,25 +320,6 @@ func (s *Session) undoes(np *NetPlan, mp *MemberPlan) string {
 // from.
 func replacesRunning(was *node.Iface) bool {
 	return was != nil && was.Conf == node.ConfNone && was.Up && was.Link == node.LinkWireGuard
-}
-
-// stillPresent reports whether a former member of a network still has its
-// interface for it, under whatever name, in which case its state stays
-// until a removal runs: only what the state file records is removed.
-func (s *Session) stillPresent(p *Plan, nodeName, network string) bool {
-	if s.manual(nodeName) {
-		return false
-	}
-	if p.facts[nodeName] != nil {
-		for _, recorded := range p.recorded[nodeName] {
-			if recorded == network {
-				return true
-			}
-		}
-		return false
-	}
-	_, inInv := s.Inv.Nodes[nodeName]
-	return inInv
 }
 
 // pruneState drops networks that are gone from wglink.yaml and have no members left.

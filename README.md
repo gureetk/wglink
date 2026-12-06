@@ -497,7 +497,9 @@ interface is already gone from its node, as when the connection dropped
 after the node had removed it and before `apply` heard back. `apply`
 forgets those members without running anything on the node, and a network
 deleted from `wglink.yaml` leaves the state file with its last member. A
-node that can't be reached keeps its record until it can.
+node that can't be reached keeps its record until it can, and one that
+`--node` leaves out keeps it until a run that includes it: `apply` forgets
+only what its plan lists.
 
 ```
 remove

@@ -367,6 +367,12 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- `apply --node` dropped from the state file a member that its plan didn't
+  list: one that had left a network, on a node that `--node` left out,
+  when that node had nothing of the network any more or was a manual node.
+  `apply` now forgets a member only where its plan lists it, so such a
+  member keeps its record until a plan that includes its node, such as one
+  without `--node`, lists it as "forget only".
 - SSH nodes work when the directory for ssh's shared connections is too
   long. Their sockets went to `wglink-ssh` in `$XDG_RUNTIME_DIR`, or in the
   cache directory when that wasn't set, and a Unix socket's path is limited:
