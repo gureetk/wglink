@@ -236,6 +236,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cancel, m.stopping = nil, false
 		return m.finish(log, msg.err != nil), nil
 	case formMsg:
+		// n and c ask for a form from the dashboard. If the user has gone
+		// on before the inventory is read, to a plan or into a form the
+		// other key (or the same one) opened, the reply is late: it opens
+		// nothing, and a failure has nothing to say it on.
+		if m.screen != dashboard {
+			return m, nil
+		}
 		if msg.err != nil {
 			m.note = "Couldn't read the inventory: " + sanitize.Text(msg.err.Error())
 			return m, nil

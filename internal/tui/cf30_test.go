@@ -151,6 +151,69 @@ func TestLateFormResultsChangeNoScreen(t *testing.T) {
 	}
 }
 
+// TestLateFormOpeningChangesNoScreen: n and c read the inventory before
+// their form opens, and the user can go on before the read is back: p
+// starts a plan, or the other key (or the same one again) asks for a form
+// too. The reply opens a form only on the dashboard it was asked from; it
+// doesn't open one over the plan, or replace the form the user is typing
+// in, and a failed read says nothing elsewhere.
+func TestLateFormOpeningChangesNoScreen(t *testing.T) {
+	report := &engine.Report{Networks: []*engine.NetReport{network("lab", engine.LinkOK)}}
+
+	t.Run("plan started", func(t *testing.T) {
+		f := newFake(t, inventory)
+		f.plan = &engine.Plan{}
+		m := dashboardWith(t, f, report)
+		m, open := press(t, m, char('n'))
+		m, plan := press(t, m, char('p'))
+		if m.(Model).screen != planning || open == nil || plan == nil {
+			t.Fatalf("not planning:\n%s", text(m))
+		}
+		for name, msg := range map[string]tea.Msg{
+			"the node form's read": open(),
+			"the connect form's":   formMsg{screen: connecting, inv: &config.Inventory{}},
+			"a failed read":        formMsg{screen: addingNode, err: errors.New("wglink.yaml: no such file")},
+		} {
+			m2, cmd := feed(t, m, msg)
+			if got := m2.(Model); got.screen != planning || got.form != nil || got.note != "" || cmd != nil {
+				t.Errorf("%s while planning: screen %d (planning is %d), form %v, note %q, cmd %v", name, got.screen, planning, got.form != nil, got.note, cmd != nil)
+			}
+		}
+		// The plan still arrives for the screen it was started on.
+		if m = run(t, m, plan); m.(Model).screen != reviewing {
+			t.Errorf("after the plan:\n%s", text(m))
+		}
+	})
+
+	for _, tc := range []struct{ name, second string }{
+		{"then c", "c"},
+		{"then n again", "n"},
+	} {
+		t.Run("n "+tc.name, func(t *testing.T) {
+			m := dashboardWith(t, newFake(t, inventory), report)
+			m, first := press(t, m, char('n'))
+			m, second := press(t, m, char(rune(tc.second[0])))
+			if first == nil || second == nil {
+				t.Fatal("no read for a form")
+			}
+			m, _ = feed(t, m, first())
+			form := m.(Model).form
+			if m.(Model).screen != addingNode || form == nil {
+				t.Fatalf("the first read didn't open the node form:\n%s", text(m))
+			}
+			m = typeText(m, "ct101")
+			m2, cmd := feed(t, m, second())
+			got := m2.(Model)
+			if got.screen != addingNode || got.form != form || cmd != nil {
+				t.Fatalf("the second read moved the form: screen %d (adding a node is %d), same form %v, cmd %v\n%s", got.screen, addingNode, got.form == form, cmd != nil, text(m2))
+			}
+			if name := got.form.text("name"); name != "ct101" {
+				t.Errorf("the name typed is now %q", name)
+			}
+		})
+	}
+}
+
 // TestLateResultOfAnotherFormLeavesTheOpenOne: the user closed the first
 // form while it saved and opened another. The first one's result, an error
 // or a success, is not for the form that is open.

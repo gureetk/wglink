@@ -372,7 +372,10 @@ Notable changes to wglink. The format follows
   success, now counts only for the form that was saved and is still open.
   After `esc` a failure is dropped, and a change that went through is
   mentioned on the dashboard; a success used to put the dashboard up over a
-  plan or an apply in progress.
+  plan or an apply in progress. In the same way, `n` and `c` open their
+  form only if the dashboard is still showing when the inventory has been
+  read: `n` and then `p` before that opened the form over the plan, and `n`
+  and then `c` replaced the first form with the second.
 - Editing members kept no member comments. `wglink ip`, `wglink routes`
   and the dashboard's forms turn a list of members into a map when a member
   first gets an address or routes, and built the map from bare names: `wglink
