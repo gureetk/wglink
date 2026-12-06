@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/gureetk/wglink/internal/node"
 	"github.com/gureetk/wglink/internal/wgconf"
@@ -168,8 +169,7 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 				}
 				continue
 			}
-			want := s.desired(ctx, p, n, mp.Node)
-			text := wgconf.Render(want)
+			text := wgconf.Render(mp.config(p.keys[np.Name]))
 			sm := sn.Member(mp.Node)
 			sm.IP, sm.PubKey = mp.Addr, p.keys[np.Name][mp.Node]
 			if mp.Action == Keep {
@@ -183,7 +183,7 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 			if err := s.SaveState(); err != nil {
 				return err
 			}
-			if err := s.write(ctx, p, np, mp, want, text, logf); err != nil {
+			if err := s.write(ctx, p, np, mp, text, logf); err != nil {
 				var stale *node.StaleError
 				if errors.As(err, &stale) && !had[[2]string{np.Name, mp.Node}] {
 					// The node refused the write because it isn't as the
@@ -215,8 +215,23 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 	return s.SaveState()
 }
 
+// config is the config apply writes for a member: the one the plan worked
+// out, with each peer's public key from keys, the network's keys as apply
+// has them once it has made the new ones. A peer the plan gave a
+// placeholder has its new key there; every other peer's is the plan's.
+func (mp *MemberPlan) config(keys map[string]string) wgconf.Interface {
+	want := mp.want
+	want.Peers = slices.Clone(want.Peers)
+	for i, peer := range want.Peers {
+		if key := keys[peer.Name]; key != "" {
+			want.Peers[i].PublicKey = key
+		}
+	}
+	return want
+}
+
 // write installs one member's config and checks the node kept it intact.
-func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPlan, want wgconf.Interface, text []byte, logf Logf) error {
+func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPlan, text []byte, logf Logf) error {
 	nd, err := s.Node(mp.Node)
 	if err != nil {
 		return err
@@ -224,21 +239,15 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 	mode := wgconf.Restart
 	var have []byte
 	if mp.Action == Live {
-		// The plan used placeholders for new keys; check again with the real ones.
-		if iface := p.facts[mp.Node].Ifaces[np.Iface]; iface != nil {
-			if had, err := wgconf.Parse(iface.Config); err == nil {
-				if change, _ := wgconf.Compare(had, want); change != wgconf.Restart {
-					// Live is right only over the config the plan saw.
-					// The node may hold another by now, as when its timer
-					// undid a change in the meantime, so it gets the one
-					// the plan saw and refuses the write over any other.
-					mode, have = wgconf.Live, iface.Config
-				}
-			}
-		}
+		// The plan compared the config there with this one, and a new key
+		// changes only a peer: wg syncconf loads it. Live is right only
+		// over the config the plan saw. The node may hold another by now,
+		// as when its timer undid a change in the meantime, so it gets the
+		// one the plan saw and refuses the write over any other.
+		mode, have = wgconf.Live, mp.was.Config
 	}
 	w := node.Write{Iface: np.Iface, Config: text, Mode: mode, Have: have, Adopt: p.opts.Adopt, KeepPSKs: p.keptPSKs(np.Name, mp.Node)}
-	if f := p.facts[mp.Node]; f != nil && (f.Ifaces[np.Iface] == nil || f.Ifaces[np.Iface].Conf == node.ConfNone) {
+	if mp.was == nil || mp.was.Conf == node.ConfNone {
 		// The plan found no config there. One that is there by now, as
 		// from another inventory that manages the node, is one the plan
 		// never saw and never asked --adopt or the state file about, so
@@ -274,13 +283,10 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 		// A new connection proves the change didn't cut wglink off.
 		check := node.Node{Runner: fresh, Dir: nd.Dir, Service: nd.Service}
 		if err := s.timed(ctx, func(ctx context.Context) error { return check.Confirm(ctx, np.Iface) }); err != nil {
-			return fmt.Errorf("couldn't confirm the change to %s on %s, so %s: %w", np.Iface, mp.Node, s.undoes(p, np, mp), err)
+			return fmt.Errorf("couldn't confirm the change to %s on %s, so %s: %w", np.Iface, mp.Node, s.undoes(np, mp), err)
 		}
 	}
 	verb := map[Action]string{Create: "created", Live: "updated live", Restart: "restarted", Start: "started"}[mp.Action]
-	if mode == wgconf.Restart && mp.Action == Live {
-		verb = "restarted"
-	}
 	logf("%s: %s %s", mp.Node, verb, np.Iface)
 	return nil
 }
@@ -290,11 +296,8 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 // change replaced, which the plan saw: the timer can put a config back,
 // but for a change that made the interface's config it can only take the
 // interface down again.
-func (s *Session) undoes(p *Plan, np *NetPlan, mp *MemberPlan) string {
-	var was *node.Iface
-	if f := p.facts[mp.Node]; f != nil {
-		was = f.Ifaces[np.Iface]
-	}
+func (s *Session) undoes(np *NetPlan, mp *MemberPlan) string {
+	was := mp.was
 	switch {
 	case was != nil && was.Pending != node.NotPending:
 		// The node goes by the first change that wasn't confirmed, which
