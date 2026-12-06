@@ -110,7 +110,9 @@ interface is already gone from its node, as when the connection dropped
 after the node had removed it and before <code>apply</code> heard back. <code>apply</code>
 forgets those members without running anything on the node, and a network
 deleted from <code>wglink.yaml</code> leaves the state file with its last member. A
-node that can't be reached keeps its record until it can.</p>
+node that can't be reached keeps its record until it can, and one that
+<code>--node</code> leaves out keeps it until a run that includes it: <code>apply</code> forgets
+only what its plan lists.</p>
 <pre><code>remove
   - nas wg-old   network removed from wglink.yaml; its config is no longer on nas (forget only)
 
