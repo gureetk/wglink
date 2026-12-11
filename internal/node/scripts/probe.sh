@@ -41,7 +41,7 @@ main() {
 		if [ -f "$f" ] && is_managed "$f"; then
 			name=${f##*/}
 			name=${name%.conf}
-			out "@managed $name $(sed -n '1s/^# Managed by wglink (network \([a-z0-9-]*\)).*/\1/p' -- "$f")"
+			out "@managed $name $(sed -n -- '1s/^# Managed by wglink (network \([a-z0-9-]*\)).*/\1/p' "$f")"
 			# A link of that name that wg doesn't list isn't the config's
 			# interface: removing the config leaves the link as it is.
 			case $name in

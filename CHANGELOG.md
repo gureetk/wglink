@@ -14,10 +14,11 @@ Notable changes to wglink. The format follows
   Tea and the terminal, clipboard and Unicode modules under it, one of them
   at an untagged commit. Besides Go's own packages it links cobra, pflag
   and the YAML library, so a fault or a compromise in a dashboard module
-  no longer runs on a controller that doesn't use the dashboard; the
-  binary is 5.3 MB instead of 7.1. `wglink ui` (and `wglink tui`) in the
-  default build says where to get wglink-ui, the same release's packages
-  and archives, which replace wglink, or
+  no longer runs on a controller that doesn't use the dashboard, and the
+  binary is about 1.8 MB smaller (with Go 1.27.4, the release's toolchain,
+  wglink is 5.7 MB and wglink-ui 7.5 MB). `wglink ui` (and `wglink tui`)
+  in the default build says where to get wglink-ui, the same release's
+  packages and archives, which replace wglink, or
   `go install -tags ui github.com/gureetk/wglink/cmd/wglink@VERSION`, and
   exits 1. wglink-ui has every command, and its `wglink ui` is the
   dashboard as before. Telling whether a file is a terminal, which `apply`
@@ -312,12 +313,14 @@ Notable changes to wglink. The format follows
   error, that it can't lock the inventory.
 - `state rebuild` shows what it found before it saves, and asks first if it
   couldn't reach a node or couldn't read the state file; `--yes` saves
-  without asking, and without a terminal the command stops unless `--yes`
-  is given. Its output lists each unreachable node with the reason, says
-  "the state file" for a member that kept its record, and "new to the
-  state file" for a member it recorded from its config while the state
-  file records the network without it: on a node two inventories share,
-  that config can be the other's.
+  without asking. In those two cases, without a terminal, it stops and saves
+  nothing unless `--yes` is given. When every node answered and the state
+  file could be read, or there is none, it has nothing to ask and saves,
+  with a terminal or without. Its output lists each unreachable node with
+  the reason, says "the state file" for a member that kept its record, and
+  "new to the state file" for a member it recorded from its config while the
+  state file records the network without it: on a node two inventories
+  share, that config can be the other's.
 - `state rebuild` keeps the file it replaces as
   `wglink.state.json.TIME.bak`, with the time in UTC, such as
   `wglink.state.json.20261205T143012Z.bak`, with the file's permissions,
@@ -412,6 +415,17 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- Node scripts no longer run with the shell options of a node's
+  environment. Where a node's `sh` is bash and its environment exports
+  `SHELLOPTS`, bash turns on the options named there before a script's
+  first line: with `xtrace` or `verbose` the script, with the private and
+  preshared keys it writes into a config, went to the node's stderr, which
+  wglink shows when a script fails; with `noclobber` writing a hub failed
+  at its forwarding setting; with `allexport` each variable a script set,
+  its preshared keys among them, went into the environment of the programs
+  it ran. Every script now turns off `noglob`, `noclobber`, `xtrace`,
+  `verbose` and `allexport` first. `wg-quick`, a program of its own, still
+  takes `SHELLOPTS` from the environment where `sh` is dash or busybox.
 - `apply --node` dropped from the state file a member that its plan didn't
   list: one that had left a network, on a node that `--node` left out,
   when that node had nothing of the network any more or was a manual node.
@@ -495,7 +509,9 @@ Notable changes to wglink. The format follows
   `state rebuild` asked, read the end of the file as "no", said
   "Nothing changed." or "Nothing saved." and exited 0, and `wglink ui`
   started. They now stop with an error that names `--yes`, as they did
-  with input from a pipe.
+  with input from a pipe. (`state rebuild` asks only when it couldn't
+  reach a node or read the state file; otherwise it saves without asking,
+  as before.)
 - One inventory no longer removes or rewrites what another inventory set up
   on a node they share. wglink's marker names a network, not an inventory,
   and wglink went by the marker alone:

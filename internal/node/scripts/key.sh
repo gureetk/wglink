@@ -17,7 +17,9 @@ main() {
 		mv -f -- "$key.new" "$key"
 		out "@created"
 	fi
-	chmod 600 -- "$key"
+	# "--" before the mode: with POSIXLY_CORRECT set, GNU and busybox chmod
+	# read no option after their first operand, and "600 --" names a file.
+	chmod -- 600 "$key"
 	out "@pub $(wg pubkey <"$key")"
 }
 
