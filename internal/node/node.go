@@ -88,10 +88,19 @@ func build(name string, vars map[string]string) ([]byte, error) {
 		return nil, err
 	}
 	var b bytes.Buffer
+	// Where sh is bash and the node's environment exports SHELLOPTS, bash
+	// turns on the options it names before the first line. These five
+	// change what a script does: noglob finds no file by a pattern,
+	// noclobber can't replace a file with ">", xtrace and verbose print the
+	// script and the keys it handles on stderr, and allexport puts every
+	// variable it sets into the environment of the programs it runs. dash
+	// and busybox sh take the line too. It comes before the variables, so
+	// that neither verbose nor xtrace prints them.
+	//
 	// SSH passes the controller's locale on, and in a UTF-8 one GNU sed and
 	// awk don't match "." against a byte that isn't UTF-8, so a mask would
 	// miss a line. The C locale reads bytes.
-	b.WriteString("set -eu\numask 077\nLC_ALL=C\nexport LC_ALL\n")
+	b.WriteString("set -eu\nset +f +C +x +v +a\numask 077\nLC_ALL=C\nexport LC_ALL\n")
 	keys := make([]string, 0, len(vars))
 	for k := range vars {
 		keys = append(keys, k)

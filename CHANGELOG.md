@@ -412,6 +412,17 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- Node scripts no longer run with the shell options of a node's
+  environment. Where a node's `sh` is bash and its environment exports
+  `SHELLOPTS`, bash turns on the options named there before a script's
+  first line: with `xtrace` or `verbose` the script, with the private and
+  preshared keys it writes into a config, went to the node's stderr, which
+  wglink shows when a script fails; with `noclobber` writing a hub failed
+  at its forwarding setting; with `allexport` each variable a script set,
+  its preshared keys among them, went into the environment of the programs
+  it ran. Every script now turns off `noglob`, `noclobber`, `xtrace`,
+  `verbose` and `allexport` first. `wg-quick`, a program of its own, still
+  takes `SHELLOPTS` from the environment where `sh` is dash or busybox.
 - `apply --node` dropped from the state file a member that its plan didn't
   list: one that had left a network, on a node that `--node` left out,
   when that node had nothing of the network any more or was a manual node.
