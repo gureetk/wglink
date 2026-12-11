@@ -13,7 +13,7 @@ main() {
 		# A new file, never one that is there already.
 		rm -f -- "$f.new"
 		printf '%s\n' "${pk#*=}" >"$f.new"
-		chmod 600 -- "$f.new"
+		chmod -- 600 "$f.new" # "--" first, as in key.sh
 		mv -f -- "$f.new" "$f"
 	done
 	out "@stored"
