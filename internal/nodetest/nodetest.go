@@ -65,7 +65,8 @@ func Userlands() []string {
 // waits once it has printed the key ("wg-genkey"), "wg syncconf" before it
 // reads the config ("wg-syncconf"), "wg-quick down" once the hooks have
 // printed and before the link goes ("wg-quick-down"), and "pvesh get"
-// before it answers ("pvesh").
+// before it answers ("pvesh"). It can also have a stub kill the script
+// that calls it (Fake.KillAt).
 //
 // Like the real tools, wg pubkey refuses a damaged key without quoting it,
 // while wg syncconf and wg-quick up quote the value they can't read (Stage
@@ -89,6 +90,7 @@ pubkey)
 	fi
 	printf '%s\n' "$in" | head -n 1 | tr -d ' \t\r' | sed 's/^priv/pub0/' ;;
 syncconf) ` + holdLine("wg-syncconf") + `
+	` + killLine("syncconf") + `
 	stub-wg-read "$3" >&2 || exit 1; cp "$3" "$STUB/synced.$2" ;;
 show)
 	# With $STUB/cant-list, wg can't list interfaces, as where AppArmor
@@ -166,7 +168,8 @@ up)
 		exit 1
 	fi
 	mkdir -p "$STUB/up" "$STUB_SYSCTL/net/ipv4/conf/$2" "$STUB_SYSCTL/net/ipv6/conf/$2"
-	touch "$STUB/up/$2"
+	# What wg-quick sets on the link from the config (Fake.Link).
+	{ grep -e '^Address = ' -e '^MTU = ' -e '^ListenPort = ' "$STUB_WGDIR/$2.conf" || :; } > "$STUB/up/$2"
 	echo 0 > "$STUB_SYSCTL/net/ipv4/conf/$2/forwarding"
 	echo 0 > "$STUB_SYSCTL/net/ipv6/conf/$2/force_forwarding"
 	if [ -z "$STUB_QUIET" ] && [ -e "$STUB/hook-says" ]; then cat "$STUB/hook-says"; fi
@@ -239,6 +242,7 @@ show)
 		echo "Job=$(cat "$STUB/job.$unit" 2>/dev/null)" ;;
 	esac ;;
 restart|start)
+	` + killLine("restart") + `
 	if [ -e "$STUB/refuse-start" ]; then
 		echo "Job for $unit failed. See \"systemctl status $unit\" for details." >&2
 		exit 1
@@ -268,6 +272,7 @@ restart|start)
 	touch "$STUB/active/$unit"
 	cat "$STUB/loaded/$unit.d"/*.conf 2>/dev/null | sed -n 's/^ExecStartPost=-\{0,1\}//p' |
 		while IFS= read -r cmd; do eval "$cmd" || true; done
+	` + killLine("restarted") + `
 	if [ -e "$STUB/fail" ]; then
 		echo "$id journal: handshake failed" >> "$STUB/journal"
 		exit 1
@@ -912,6 +917,24 @@ func holdLine(name string) string {
 	return `if [ -p "$STUB/hold.` + name + `" ]; then : > "$STUB/held.` + name + `"; cat "$STUB/hold.` + name + `" > /dev/null 2>&1; fi`
 }
 
+// killLine is the shell line that kills the script calling the stub
+// outright, with SIGKILL, at the point name, if a test armed it there
+// (KillAt). At "restart" and "syncconf" the stub then ends without doing
+// anything, at "restarted" once the unit has started.
+func killLine(name string) string {
+	return `if [ "$(cat "$STUB/kill-at" 2>/dev/null)" = ` + name + ` ]; then rm -f "$STUB/kill-at"; kill -KILL "$PPID"; ` +
+		map[bool]string{true: ":", false: "exit 1"}[name == "restarted"] + `; fi`
+}
+
+// KillAt arms one kill -9 of the next script that gets to point on the
+// fake, as the OOM killer or a power cut ends a script, with no trap run:
+// "restart", when it asks systemctl to start or restart a unit, before
+// anything starts; "restarted", once the unit has started; "syncconf", when
+// it runs "wg syncconf", before anything is loaded. The script is the
+// stub's caller: arm it just before the script that is to die, since a
+// test's own Systemctl call would be the caller too.
+func (f *Fake) KillAt(point string) { f.WriteStub("kill-at", point+"\n") }
+
 // A Hold stops a fake's script at one point until the test lets it go, so
 // that a test can run something else in a window that is otherwise a few
 // milliseconds wide.
@@ -1025,6 +1048,15 @@ func (f *Fake) SetLink(name, kind string) {
 func (f *Fake) Up(name string) bool {
 	_, err := os.Stat(filepath.Join(f.Stub, "up", name))
 	return err == nil
+}
+
+// Link returns the Address, MTU and ListenPort lines of the config that
+// wg-quick up last brought the interface up with: what the link runs, as
+// far as "wg syncconf" doesn't change it (it never changes the first two).
+// Empty while the link is down, or for one SetUp or SetLink made.
+func (f *Fake) Link(iface string) string {
+	b, _ := os.ReadFile(filepath.Join(f.Stub, "up", iface))
+	return string(b)
 }
 
 // Enabled reports whether systemd would start the interface's unit at boot.

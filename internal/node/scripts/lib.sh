@@ -278,6 +278,27 @@ pending_state() {
 	fi
 }
 
+# pending_load NAME prints how far write.sh got with loading the config of
+# such a change, as it notes it in the change's pending file: "loaded" once
+# it has loaded it, "live" while it hasn't yet and the write is a live one,
+# which a live load finishes. It prints nothing otherwise: for a change cut
+# off before its load, and for a pending file an older wglink wrote, which
+# lists peers alone. Only .NAME.pending itself counts, not the names a
+# write or the timer's script gives it while they hold the change, and only
+# a line that is one of the two words, exactly; tr makes sure that no NUL
+# byte has grep take the file for binary data, which it may split at bytes
+# that aren't text.
+pending_load() {
+	case $1 in *[!a-zA-Z0-9_-]*) return 0 ;; esac
+	f="$WG_DIR/.$1.pending"
+	[ -f "$f" ] || return 0
+	if tr '\000' '\001' <"$f" | grep -qxF -- @loaded; then
+		out loaded
+	elif tr '\000' '\001' <"$f" | grep -qxF -- @live; then
+		out live
+	fi
+}
+
 # check_key FILE WHAT refuses a key file wg can't read, naming the file
 # but not what is in it. wg quotes a key it can't read when it reads a
 # config ("Key is not the correct length or format: `KEY'"), so a damaged
@@ -331,14 +352,15 @@ hide_keys() {
 # CMD runs without descriptor 9, which holds this script's lock on WG_DIR
 # (node_lock): a program CMD leaves running, as wg-quick leaves
 # wireguard-go or a hook leaves a daemon, would keep the lock with it, and
-# no wglink script could change this node until that program ended.
+# no wglink script could change this node until that program ended. Nor
+# with descriptor 8, which write.sh holds open on a pending file.
 keyless() {
 	errf="$WG_DIR/.$WG_IFACE.err"
 	rm -f -- "$errf"
 	if (
 		unset LOG_LEVEL
 		exec "$@"
-	) >"$errf" 2>&1 9>&-; then rc=0; else rc=$?; fi
+	) >"$errf" 2>&1 8>&- 9>&-; then rc=0; else rc=$?; fi
 	hide_keys <"$errf" >&2 || true
 	rm -f -- "$errf"
 	return "$rc"

@@ -73,6 +73,7 @@ main() {
 	mv -f -- "$conf.new" "$conf"
 	if use_systemd; then set_dropin "$(dropin_text)"; fi
 	load
+	note_loaded
 	forward
 	# The config holds the preshared keys it uses. Files for any others go
 	# now, or with a timer once the change is confirmed: the config the
@@ -82,6 +83,22 @@ main() {
 	fi
 	out "@section config"
 	public "$conf" | raw
+}
+
+# note_loaded notes in the pending file, with a line "@loaded", that the
+# config of the change that waits there is loaded, once load has returned.
+# The probe reports it, and wglink settles such a change with a live write;
+# one the note is missing from is restarted, since the interface may still
+# run the config from before: a write cut off between putting the config in
+# place and loading it leaves no note. The note goes through descriptor 8,
+# which arm_revert opened on the file before it was in place, so it never
+# makes a pending file: if the timer's script has taken the change by then,
+# the note goes to its file, which it deletes.
+note_loaded() {
+	if [ "$WG_REVERT" -gt 0 ]; then
+		out "@loaded" >&8
+		exec 8>&-
+	fi
 }
 
 # unused_psks prints the peers that have a preshared key file which
@@ -350,7 +367,9 @@ zero_unset() {
 # however many writes it takes. Only the timer starts over.
 #
 # The pending file lists the peers whose preshared key files this change
-# stops using; confirm.sh deletes those files.
+# stops using; confirm.sh deletes those files. A line "@live" says the
+# write is a live one, and note_loaded adds "@loaded" once the config is
+# loaded; neither can be a peer's name.
 arm_revert() {
 	timer=$WG_REVERT_UNIT
 	if [ -z "$waiting" ]; then
@@ -364,7 +383,10 @@ arm_revert() {
 		fi
 	fi
 	systemctl reset-failed "$timer.timer" "$timer.service" 2>/dev/null || true
-	out "$unused" >"$mine"
+	# Descriptor 8 stays open on the file for note_loaded.
+	exec 8>"$mine"
+	out "$unused" >&8
+	if [ "$WG_MODE" = live ]; then out "@live" >&8; fi
 	mv -f -- "$mine" "$pending"
 	# Named in full: systemd-run names the timer after the service.
 	if ! systemd-run --quiet --collect --unit="$timer.service" --on-active="${WG_REVERT}s" \

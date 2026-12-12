@@ -39,7 +39,8 @@ settle() {
 	mine="$WG_DIR/.$WG_IFACE.confirming"
 	if [ -f "$conf.revert" ]; then settle_backup "$conf.revert" "$conf" "$conf.prev"; fi
 	# The pending file lists the peers whose key files the change stopped
-	# using, one name a line, as write.sh found them.
+	# using, one name a line, as write.sh found them. Its lines "@live" and
+	# "@loaded" (see write.sh's arm_revert) are no peer's name.
 	while read -r peer; do
 		case $peer in '' | *[!a-z0-9-]*) continue ;; esac
 		rm -f -- "$WG_DIR/$WG_IFACE.psk.$peer"
