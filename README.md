@@ -1214,7 +1214,11 @@ can't hold wglink up.
   start, a node sends the journal lines of that start alone, not earlier
   ones, where `wg-quick` logged the hooks of a config wglink didn't write.
   The node scripts run in the C locale, so a byte that isn't UTF-8 can't
-  make them miss a line.
+  make them miss a line. They turn off the shell options a node's
+  `SHELLOPTS` can turn on before their first line (`noglob`, `noclobber`,
+  `xtrace`, `verbose`, `allexport`, `pipefail`), and run `wg-quick`
+  without `SHELLOPTS` and `BASH_ENV`: it is a bash script, and under
+  `xtrace` it would print the config it reads, private key and all.
 - **Damaged key files refused, not quoted.** `wg` quotes a key it can't read
   in its error message. Before a node puts its private key and preshared
   keys into a config, it checks each file with `wg pubkey`, which never
