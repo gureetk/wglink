@@ -415,6 +415,24 @@ Notable changes to wglink. The format follows
 
 ### Fixed
 
+- A change that waits for its confirmation is settled with a live write
+  only if its config was loaded. When an `apply` was cut off on a node
+  with an undo timer, by a kill, the OOM killer or a power cut, between
+  putting the new config in place and loading it, the next `plan` inside
+  the minute found the new config in the file and settled the change
+  with a live write ("settle a change that wasn't confirmed (live)"). A
+  live write loads peers and keys, not an address or the MTU: the
+  interface kept the ones from before, the state file recorded the new
+  config, and every later `plan` and `status` said all was up to date.
+  The node now notes in `/etc/wireguard/.IFACE.pending` (lines `@live`
+  and `@loaded`) whether the write was a live one and when its load is
+  done, the probe reports it, and `plan` restarts a waiting change whose
+  interface is up and that isn't noted as loaded, saying that the node
+  doesn't record that config as loaded. A change that was loaded, as
+  after a confirmation that failed, or a live one, is settled live as
+  before. A change left by an earlier wglink, whose file has no such
+  line, is restarted. Nodes without a timer are as before: there the
+  state file tells such a config apart.
 - Node scripts no longer run with the shell options of a node's
   environment. Where a node's `sh` is bash and its environment exports
   `SHELLOPTS`, bash turns on the options named there before a script's
@@ -647,7 +665,10 @@ Notable changes to wglink. The format follows
     recorded the config as applied while the timer went on to undo it. The
     probe now reports a change that waits, and `plan` warns about it and
     plans to write that member again ("settle a change that wasn't
-    confirmed"), which sets a new timer and confirms. If the node restarted
+    confirmed"), which sets a new timer and confirms: live if the node
+    noted the change's config as loaded, or the change was a live one, and
+    with a restart otherwise (see the entry on a write cut off before its
+    load, under Fixed). If the node restarted
     meanwhile, the timer is gone and the change stays; `plan` says that the
     change is unconfirmed until an `apply` settles it. A config that waits
     is no longer reported as edited by hand.
@@ -685,7 +706,11 @@ Notable changes to wglink. The format follows
     file. The node now compares its config with the one the plan saw,
     changes nothing if they differ, and `apply` stops and says to plan
     again. Before, a config edited between `plan` and `apply` was
-    overwritten and loaded live, whatever the edit had changed.
+    overwritten and loaded live, whatever the edit had changed. The file
+    alone doesn't say what the interface runs, though: after a write cut
+    off before its load, the next `plan` saw the new config in the file and
+    settled it live, with the same result. That case is now restarted (see
+    the entry on a write cut off before its load, under Fixed).
   - When a write failed after the timer was set, as when the new config
     didn't load, or the node reported another config than it was sent, the
     error said nothing of the timer. It now says that the node undoes the

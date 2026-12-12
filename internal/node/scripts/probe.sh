@@ -105,6 +105,8 @@ probe_iface() {
 	# undone since, or that the timer's script hasn't finished undoing.
 	if p=$(pending_state "$1") && [ -n "$p" ]; then
 		out "@pending $p"
+		# Whether the interface runs that change's config.
+		if l=$(pending_load "$1") && [ -n "$l" ]; then out "@pendingload $l"; fi
 	fi
 	# Preshared keys, by hash: in their files, and as the config has them.
 	if have sha256sum; then

@@ -1095,9 +1095,16 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
    the preshared key files the new config stopped using. While a change
    waits, `plan` and `status` say so, and `plan` writes that member again even if its
    config already matches: an `apply` inside the minute sets the timer
-   anew and confirms, which settles the change. If the timer runs out
+   anew and confirms, which settles the change. The node notes in the
+   change's file once its config is loaded, and `plan` settles the change
+   live only then, or if the change was a live one. Otherwise it restarts
+   the interface, which may still run the config from before, as after an
+   apply that was cut off between putting the config in place and loading
+   it: a live write loads no address or MTU. If the timer runs out
    before that `apply` gets to write, the node is back on the old config
-   and refuses the write; plan again. If that one can't be
+   and refuses a live write; plan again. A restart goes ahead over it and
+   loads the new config. While the timer is still undoing the change, the
+   node refuses any write; plan again in a moment. If that one can't be
    confirmed either, the timer still goes back to the last config that was
    confirmed, however many tries lie in between. The timer doesn't outlive
    a restart of the node: a change that waited then stays, and `plan` says

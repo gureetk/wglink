@@ -94,6 +94,27 @@ const (
 	PendingStale
 )
 
+// PendingLoad says whether the config of a change that waits (Pending) is
+// what its interface runs, as Write notes it in the change's pending file
+// on the node.
+type PendingLoad int
+
+const (
+	// NotLoaded: nothing says the config was loaded. A write cut off
+	// between putting the config in place and loading it leaves it so, as
+	// does one cut off before it noted the load, and a pending file that an
+	// older wglink wrote or that holds anything else reads this way too.
+	// The interface may still run the config from before the change.
+	NotLoaded PendingLoad = iota
+	// Loaded: the write loaded the config it put in place, and then its
+	// confirmation failed or it was cut off.
+	Loaded
+	// LoadsLive: not loaded, but the write was a live one, planned over
+	// the config before it: loading this one live brings the interface to
+	// it.
+	LoadsLive
+)
+
 // Iface is what Probe saw for one interface.
 type Iface struct {
 	Conf   ConfState
@@ -131,6 +152,8 @@ type Iface struct {
 	// Pending: the config on the node is one an apply wrote and couldn't
 	// confirm.
 	Pending Pending
+	// PendingLoad: for a change that waits, whether its config was loaded.
+	PendingLoad PendingLoad
 	// Forwarding says, by address family ("ipv4", "ipv6"), whether the
 	// interface forwards what arrives on it, as the node read it from the
 	// files Write turns a hub's forwarding on with. A family missing here is
@@ -273,6 +296,12 @@ func parseProbe(out []byte) (*Facts, error) {
 		case "forwarding":
 			if cur != nil {
 				setForwarding(cur.Forwarding, d.arg)
+			}
+		case "pendingload":
+			// Anything but the two words reads as not loaded, for which
+			// the plan restarts.
+			if cur != nil {
+				cur.PendingLoad = map[string]PendingLoad{"loaded": Loaded, "live": LoadsLive}[d.arg]
 			}
 		case "confpub":
 			if cur != nil {
