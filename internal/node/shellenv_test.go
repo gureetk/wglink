@@ -1,6 +1,8 @@
 package node
 
 import (
+	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,7 +146,7 @@ func TestScriptsWithSHELLOPTS(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub.Forward = true
-	for _, opt := range []string{"noglob", "noclobber", "xtrace", "verbose", "allexport"} {
+	for _, opt := range []string{"noglob", "noclobber", "xtrace", "verbose", "allexport", "pipefail"} {
 		t.Run(opt, func(t *testing.T) {
 			// SHELLOPTS is set for bash alone: the fake's exec wrapper may
 			// itself be bash, for which SHELLOPTS can't be exported.
@@ -384,6 +386,81 @@ func TestWgQuickGetsNeitherVariable(t *testing.T) {
 			}
 			if len(got) > 0 {
 				t.Errorf("wg-quick was started with:\n%s", got)
+			}
+		})
+	}
+}
+
+// bigConfig renders a config of more than 120,000 bytes, far more than a
+// pipe holds (64 KiB on Linux), for 1,000 peers of which the first psks
+// have a preshared key.
+func bigConfig(t *testing.T, psks int) []byte {
+	t.Helper()
+	i := wgconf.Interface{Network: "lab", Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.1/16")}, ListenPort: 51820}
+	for n := range 1000 {
+		i.Peers = append(i.Peers, wgconf.Peer{
+			Name: fmt.Sprintf("p%04d", n), PublicKey: fmt.Sprintf("pub%039dA=", n+2), PresharedKey: n < psks,
+			AllowedIPs: []netip.Prefix{netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 99, byte((n + 2) / 256), byte((n + 2) % 256)}), 32)},
+			Endpoint:   fmt.Sprintf("p%04d.example.lan:51820", n),
+		})
+	}
+	config := wgconf.Render(i)
+	if len(config) < 120000 {
+		t.Fatalf("the config has %d bytes", len(config))
+	}
+	return config
+}
+
+// TestPresharedKeysWithPipefail: where sh is bash and the node's
+// environment exports SHELLOPTS=pipefail, a pipeline fails when any of
+// its commands does. A write without a timer deletes the preshared key
+// files its config doesn't use, and asked of each file whether the config
+// uses it with "! printf CONFIG | grep -q LINE": grep stops at the first
+// line that matches, and printf, which still has more of a config bigger
+// than a pipe holds to write, is ended by SIGPIPE. With pipefail that
+// made the pipeline fail, the peer count as unused, and its key file go
+// while the config still used it. The header turns pipefail off.
+func TestPresharedKeysWithPipefail(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	const psks = 20
+	config := bigConfig(t, psks)
+	for name, shell := range map[string][]string{
+		"bash":       {"env", "SHELLOPTS=pipefail", bash, "--posix"},
+		"bash as sh": shellsWith(t, "SHELLOPTS=pipefail")["bash as sh"],
+	} {
+		t.Run(name, func(t *testing.T) {
+			nodetest.NeedStubbedIP(t, shell)
+			f := nodetest.New(t, shell, 0)
+			n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
+			if _, _, err := n.EnsureKey(ctx, "wg-lab"); err != nil {
+				t.Fatalf("key: %v", err)
+			}
+			// The first peers' keys, whose lines grep finds early in the
+			// config, and one of a peer the config no longer has.
+			for p := range psks {
+				f.WriteFile(fmt.Sprintf("wg-lab.psk.p%04d", p), secret(fmt.Sprint("psk ", p))+"\n")
+			}
+			f.WriteFile("wg-lab.psk.gone", secret("psk gone")+"\n")
+			// A start, then a restart.
+			for _, what := range []string{"start", "restart"} {
+				if _, err := n.Write(ctx, Write{Iface: "wg-lab", Config: config, Mode: wgconf.Restart}); err != nil {
+					t.Fatalf("%s: %v", what, err)
+				}
+				var gone []string
+				for p := range psks {
+					if _, err := os.Stat(filepath.Join(f.Dir, fmt.Sprintf("wg-lab.psk.p%04d", p))); err != nil {
+						gone = append(gone, fmt.Sprintf("p%04d", p))
+					}
+				}
+				if len(gone) > 0 {
+					t.Fatalf("the %s deleted the preshared key files of %d peers its config uses: %v", what, len(gone), gone)
+				}
+				if _, err := os.Stat(filepath.Join(f.Dir, "wg-lab.psk.gone")); err == nil {
+					t.Errorf("the %s kept the preshared key file that its config doesn't use", what)
+				}
 			}
 		})
 	}

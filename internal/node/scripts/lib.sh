@@ -1,7 +1,8 @@
 # shellcheck shell=sh
 # Helpers shared by every node script. wglink prepends "set -eu", "set +f
-# +C +x +v +a" (whatever SHELLOPTS turned on), a umask of 077, LC_ALL=C and
-# the WG_* variables, then calls main.
+# +C +x +v +a" and "set +o pipefail" where the shell has it (whatever
+# SHELLOPTS turned on), a umask of 077, LC_ALL=C and the WG_* variables,
+# then calls main.
 
 out() { printf '%s\n' "$*"; }
 

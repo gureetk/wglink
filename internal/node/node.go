@@ -97,10 +97,20 @@ func build(name string, vars map[string]string) ([]byte, error) {
 	// and busybox sh take the line too. It comes before the variables, so
 	// that neither verbose nor xtrace prints them.
 	//
+	// pipefail, too, changes what a script does: a pipeline fails when any
+	// command in it fails, as when grep -q has found its line and stopped
+	// reading, and SIGPIPE ends the command that writes to it. The test
+	// "! printf … | grep -q" in write.sh then took a peer's preshared key
+	// for unused once the config was bigger than a pipe holds, and its
+	// file was deleted. dash doesn't know the option, and a plain "set +o
+	// pipefail" would end the script there, so the third line tries it in
+	// a subshell first; busybox sh knows it where it was built with bash's
+	// features. Neither verbose nor xtrace is on by then.
+	//
 	// SSH passes the controller's locale on, and in a UTF-8 one GNU sed and
 	// awk don't match "." against a byte that isn't UTF-8, so a mask would
 	// miss a line. The C locale reads bytes.
-	b.WriteString("set -eu\nset +f +C +x +v +a\numask 077\nLC_ALL=C\nexport LC_ALL\n")
+	b.WriteString("set -eu\nset +f +C +x +v +a\nif (set +o pipefail) 2>/dev/null; then set +o pipefail; fi\numask 077\nLC_ALL=C\nexport LC_ALL\n")
 	keys := make([]string, 0, len(vars))
 	for k := range vars {
 		keys = append(keys, k)
