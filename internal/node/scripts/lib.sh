@@ -238,6 +238,17 @@ forward_file() {
 	esac
 }
 
+# forward turns on forwarding for WG_IFACE, a hub's interface that is up,
+# for the address families in WG_FORWARD: write.sh after each start it
+# makes, and forward.sh for a hub that something else started.
+forward() {
+	for family in $WG_FORWARD; do
+		f=$(forward_file "$family" "$WG_IFACE")
+		if [ "$family" = ipv6 ] && [ ! -e "$f" ]; then continue; fi
+		echo 1 >"$f" || die "couldn't turn on forwarding for $WG_IFACE"
+	done
+}
+
 # forwarding IFACE PREFIX prints "PREFIX FAMILY STATE" for each address
 # family that this node can forward on IFACE alone, from the file that
 # turns it on (forward_file): STATE is 1 if IFACE forwards that family, 0 if

@@ -294,13 +294,7 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 		return nil, fmt.Errorf("config for %s: %w", w.Iface, err)
 	}
 	// A hub's interface forwards: the node turns it on outside wg-quick.
-	forward := ""
-	if i.Forward && !i.ForwardHooks {
-		forward = "ipv4"
-		if i.HasIPv6() {
-			forward += " ipv6"
-		}
-	}
+	forward := strings.Join(ForwardFamilies(i), " ")
 	mode := "restart"
 	if w.Mode == wgconf.Live {
 		mode = "live"
@@ -351,6 +345,62 @@ func (n Node) Write(ctx context.Context, w Write) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s: write of %s printed no config", n.Runner, w.Iface)
+}
+
+// ForwardFamilies lists the address families the node turns forwarding on
+// for, outside wg-quick, on an interface with config i: for a hub's config,
+// "ipv4", and "ipv6" if it has an IPv6 address. None for any other config,
+// and none for one whose PostUp lines have wg-quick turn it on (an export,
+// or a hub that wglink 0.4 or earlier set up). Write, Forward, plan and
+// status go by it.
+func ForwardFamilies(i wgconf.Interface) []string {
+	switch {
+	case !i.Forward || i.ForwardHooks:
+		return nil
+	case i.HasIPv6():
+		return []string{"ipv4", "ipv6"}
+	}
+	return []string{"ipv4"}
+}
+
+// Forward turns on forwarding for iface, a hub's interface that is up, for
+// the address families its config gives it (ForwardFamilies), as Write does
+// after each start: for a hub that something other than wglink started,
+// such as "wg-quick up" by hand on a node without systemd. It changes
+// nothing else on the node: no file, unit or timer. Turning forwarding on
+// changes no address, route, port or key, so it can't cut wglink off from
+// the node, and nothing arms a timer to undo it.
+//
+// config is the config wglink wrote there, as Write takes it, and have is
+// the same config in the public form Probe sent it in. The node acts only
+// if it still holds have and iface is up as a WireGuard interface, and
+// otherwise changes nothing; the error is then a *StaleError.
+func (n Node) Forward(ctx context.Context, iface string, config, have []byte) error {
+	if err := checkNewIface(iface); err != nil {
+		return err
+	}
+	i, err := checkConfig(config)
+	if err != nil {
+		return fmt.Errorf("config for %s: %w", iface, err)
+	}
+	families := ForwardFamilies(i)
+	if len(families) == 0 {
+		return fmt.Errorf("config for %s: not a hub's, so there is no forwarding to turn on", iface)
+	}
+	// Have is the node's own text on its way back to it, as in Write.
+	if len(have) == 0 || !bytes.Equal(wgconf.Public(have), have) || wgconf.Hash(have) != wgconf.Hash(config) {
+		return fmt.Errorf("config for %s: turning on forwarding needs the config the node reported, in the form wglink's scripts send one in, and the same as the one wglink would write", iface)
+	}
+	out, err := n.run(ctx, "forward", map[string]string{"WG_IFACE": iface, "WG_FORWARD": strings.Join(families, " "), "WG_HAVE": string(have)})
+	if err != nil {
+		for _, d := range parse(out) {
+			if d.key == "stale" {
+				return &StaleError{Err: err}
+			}
+		}
+		return err
+	}
+	return finished(out, "forwarded", "%s: turning on forwarding for %s didn't finish", n.Runner, iface)
 }
 
 // checkConfig is the last check before a config goes to a node, where root

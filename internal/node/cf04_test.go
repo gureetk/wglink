@@ -102,6 +102,11 @@ var changers = []struct {
 		return n.SetPSKs(ctx, "wg-lab", map[string]string{"nas": "pskpskpskpskpskpskpskpskpskpskpskpskpskpsk0="})
 	}},
 	{"confirm", func(n Node) error { return n.Confirm(ctx, "wg-lab") }},
+	// The config there is no hub's, so where it runs, it stops at once
+	// after the lock (StaleError).
+	{"forward", func(n Node) error {
+		return n.Forward(ctx, "wg-lab", renderedHub(false), wgconf.Public(renderedHub(false)))
+	}},
 }
 
 // TestOneScriptAtATimeOnANode: while one script is in the middle of a
@@ -429,7 +434,11 @@ func TestAFlockThatCannotLock(t *testing.T) {
 					if c.name == "remove" {
 						continue
 					}
-					if err := c.run(e.n); err != nil {
+					err := c.run(e.n)
+					if stale := (*StaleError)(nil); c.name == "forward" && errors.As(err, &stale) {
+						err = nil // past the lock, at the check of the config
+					}
+					if err != nil {
 						t.Errorf("%s where flock can't lock: %v", c.name, err)
 					}
 				}

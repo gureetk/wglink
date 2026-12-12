@@ -65,6 +65,24 @@ func TestScriptsWithPOSIXLYCORRECT(t *testing.T) {
 			if lab := facts.Ifaces["wg-lab"]; lab == nil || lab.Conf != ConfManaged || lab.PSKFile["nas"] == "" {
 				t.Errorf("probe: wg-lab = %+v", lab)
 			}
+			// A hub started again without wglink, and wglink turning its
+			// forwarding on (F-01).
+			hub := renderedHub(false)
+			have, err := n.Write(ctx, Write{Iface: "wg-lab", Config: hub})
+			if err != nil {
+				t.Fatalf("write a hub: %v", err)
+			}
+			f.WgQuick("down", "wg-lab")
+			f.WgQuick("up", "wg-lab")
+			if facts, err := n.Probe(ctx, []string{"wg-lab"}); err != nil || facts.Ifaces["wg-lab"].Forwarding["ipv4"] != ForwardOff {
+				t.Errorf("probe of the hub: %v", err)
+			}
+			if err := n.Forward(ctx, "wg-lab", hub, have); err != nil {
+				t.Fatalf("forward: %v", err)
+			}
+			if got := f.Forwarding("wg-lab", "ipv4"); got != "1" {
+				t.Errorf("hub's forwarding after forward = %q", got)
+			}
 			noStderr(t, f)
 		})
 	}
@@ -159,6 +177,16 @@ func TestScriptsWithSHELLOPTS(t *testing.T) {
 			}
 			if lab := facts.Ifaces["wg-lab"]; facts.Managed["wg-lab"] != "lab" || lab == nil || lab.Conf != ConfManaged || lab.PSKFile["nas"] == "" {
 				t.Errorf("probe: managed %v, wg-lab = %+v", facts.Managed, lab)
+			}
+			// Started again without wglink, the hub forwards nothing until
+			// wglink turns it on (F-01).
+			f.WgQuick("down", "wg-lab")
+			f.WgQuick("up", "wg-lab")
+			if err := n.Forward(ctx, "wg-lab", wgconf.Render(hub), facts.Ifaces["wg-lab"].Config); err != nil {
+				t.Fatalf("forward: %v", err)
+			}
+			if got := f.Forwarding("wg-lab", "ipv4"); got != "1" {
+				t.Errorf("hub's forwarding after forward = %q", got)
 			}
 			if _, err := n.Remove(ctx, "wg-lab"); err != nil {
 				t.Fatalf("remove: %v", err)

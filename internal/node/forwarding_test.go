@@ -1,12 +1,21 @@
 package node
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/gureetk/wglink/internal/nodetest"
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // F-01 of the final check: a hub that something other than wglink started,
@@ -241,5 +250,327 @@ func TestProbeForwardingOfReservedNames(t *testing.T) {
 	}
 	if got := facts.Ifaces["wg-lab"].Forwarding; got["ipv4"] != ForwardOff || got["ipv6"] != ForwardOff {
 		t.Errorf("wg-lab: %v", got)
+	}
+}
+
+// nodeFiles is what turning on forwarding must leave as it is: every file
+// in the fake's config directory and in its systemd units' directory, by
+// path, with its mode and content.
+func nodeFiles(t *testing.T, f *nodetest.Fake) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, root := range []string{f.Dir, f.Units} {
+		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			data := ""
+			if !d.IsDir() {
+				b, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				data = string(b)
+			}
+			out[path] = info.Mode().String() + " " + data
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// startedByHand is a hub on a fake node without systemd: wglink wrote and
+// started it, with forwarding on, and then something else took it down and
+// up again ("wg-quick down", "wg-quick up", as by hand or an rc script),
+// which left forwarding off. It returns the Node and the config as Probe
+// sends it.
+func startedByHand(t *testing.T, f *nodetest.Fake, hub []byte) (Node, []byte) {
+	t.Helper()
+	n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
+	if _, _, err := n.EnsureKey(ctx, "wg-lab"); err != nil {
+		t.Fatal(err)
+	}
+	have, err := n.Write(ctx, Write{Iface: "wg-lab", Config: hub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Forwarding("wg-lab", "ipv4") != "1" {
+		t.Fatalf("the write didn't turn forwarding on: %q", f.Forwarding("wg-lab", "ipv4"))
+	}
+	f.WgQuick("down", "wg-lab")
+	f.WgQuick("up", "wg-lab")
+	if got4, got6 := f.Forwarding("wg-lab", "ipv4"), f.Forwarding("wg-lab", "ipv6"); got4 != "0" || got6 != "0" {
+		t.Fatalf("after a start by hand: forwarding %q, IPv6 %q", got4, got6)
+	}
+	return n, have
+}
+
+// changing lists the stub calls in log that change something on a node:
+// every call but "wg show" and "systemctl show"/"is-active"/"is-enabled".
+func changing(log string) []string {
+	var out []string
+	for _, call := range strings.Split(strings.TrimSpace(log), "\n") {
+		switch {
+		case call == "", strings.HasPrefix(call, "wg show "),
+			strings.HasPrefix(call, "systemctl show "), strings.HasPrefix(call, "systemctl is-"):
+		default:
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+// TestForward: Forward turns on a hub's forwarding that a start without
+// wglink left off, for IPv4 and, for a hub with an IPv6 address, IPv6, and
+// changes nothing else: no file in the config directory (config, key,
+// backups) or of systemd's, no command that changes anything but the two
+// sysctls. A second run does nothing new. The node's lock is free again
+// once it is done.
+func TestForward(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		for _, userland := range nodetest.Userlands() {
+			for _, ipv6 := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/ipv6=%v", name, userland, ipv6), func(t *testing.T) {
+					nodetest.NeedStubs(t, shell)
+					nodetest.NeedStubbedIP(t, shell)
+					f := nodetest.NewIn(t, shell, 0, userland)
+					f.LockWait(0)
+					hub := renderedHub(ipv6)
+					n, have := startedByHand(t, f, hub)
+					before, log := nodeFiles(t, f), f.Log()
+
+					if err := n.Forward(ctx, "wg-lab", hub, have); err != nil {
+						t.Fatal(err)
+					}
+					want6 := map[bool]string{false: "0", true: "1"}[ipv6]
+					if got4, got6 := f.Forwarding("wg-lab", "ipv4"), f.Forwarding("wg-lab", "ipv6"); got4 != "1" || got6 != want6 {
+						t.Errorf("forwarding %q, IPv6 %q; want 1, %s", got4, got6, want6)
+					}
+					if now := nodeFiles(t, f); !maps.Equal(now, before) {
+						t.Errorf("files changed:\nbefore %v\nafter  %v", before, now)
+					}
+					if ran := changing(strings.TrimPrefix(f.Log(), log)); len(ran) > 0 {
+						t.Errorf("ran commands that change things: %q", ran)
+					}
+					facts, err := n.Probe(ctx, []string{"wg-lab"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := facts.Ifaces["wg-lab"].Forwarding["ipv4"]; got != ForwardOn {
+						t.Errorf("probe after: %v", got)
+					}
+
+					// Again, at once (the lock is free): nothing new.
+					if err := n.Forward(ctx, "wg-lab", hub, have); err != nil {
+						t.Fatalf("a second time: %v", err)
+					}
+					if now := nodeFiles(t, f); !maps.Equal(now, before) {
+						t.Errorf("files changed the second time")
+					}
+					if got4, got6 := f.Forwarding("wg-lab", "ipv4"), f.Forwarding("wg-lab", "ipv6"); got4 != "1" || got6 != want6 {
+						t.Errorf("the second time: forwarding %q, IPv6 %q", got4, got6)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestForwardOnlyAsPlanned: the node turns forwarding on only while it
+// holds the config wglink planned from and the interface is up as a
+// WireGuard interface. Otherwise it says the node isn't as planned
+// (StaleError) and changes nothing.
+func TestForwardOnlyAsPlanned(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			nodetest.NeedStubs(t, shell)
+			nodetest.NeedStubbedIP(t, shell)
+			hub := renderedHub(false)
+			for _, c := range []struct {
+				name string
+				prep func(f *nodetest.Fake)
+			}{
+				{"config edited since", func(f *nodetest.Fake) {
+					f.WriteFile("wg-lab.conf", strings.Replace(readFile(f.Dir, "wg-lab.conf"), "51820", "51821", 1))
+				}},
+				{"config gone", func(f *nodetest.Fake) { os.Remove(filepath.Join(f.Dir, "wg-lab.conf")) }},
+				{"interface down", func(f *nodetest.Fake) { f.WgQuick("down", "wg-lab") }},
+				{"a link of another kind", func(f *nodetest.Fake) { f.SetLink("wg-lab", "bridge") }},
+			} {
+				t.Run(c.name, func(t *testing.T) {
+					f := nodetest.New(t, shell, 0)
+					n, have := startedByHand(t, f, hub)
+					c.prep(f)
+					fwd := f.Forwarding("wg-lab", "ipv4")
+					before, log := nodeFiles(t, f), f.Log()
+					err := n.Forward(ctx, "wg-lab", hub, have)
+					var stale *StaleError
+					if !errors.As(err, &stale) {
+						t.Errorf("err = %v, want a StaleError", err)
+					}
+					if got := f.Forwarding("wg-lab", "ipv4"); got != fwd {
+						t.Errorf("forwarding %q, was %q", got, fwd)
+					}
+					if now := nodeFiles(t, f); !maps.Equal(now, before) {
+						t.Errorf("files changed")
+					}
+					if ran := changing(strings.TrimPrefix(f.Log(), log)); len(ran) > 0 {
+						t.Errorf("ran %q", ran)
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestForwardRefuses: what Forward is given is checked before anything
+// runs on the node: a name wglink creates, a hub's config in the form it
+// writes, and the node's config in the form the probe sends, the same one.
+func TestForwardRefuses(t *testing.T) {
+	hub := renderedHub(false)
+	have := wgconf.Public(hub)
+	hooks, _ := wgconf.Parse(hub)
+	hooks.ForwardHooks = true
+	for _, c := range []struct {
+		name         string
+		iface        string
+		config, have []byte
+	}{
+		{"not a hub", "wg-lab", rendered(false), wgconf.Public(rendered(false))},
+		{"a hub whose PostUp lines turn it on", "wg-lab", wgconf.Render(hooks), wgconf.Public(wgconf.Render(hooks))},
+		{"all", "all", hub, have},
+		{"default", "default", hub, have},
+		{"a leading hyphen", "-wg", hub, have},
+		{"a dot", "wg.lab", hub, have},
+		{"no config reported", "wg-lab", hub, nil},
+		{"a reported config not in the public form", "wg-lab", hub, append([]byte("PrivateKey = x\n"), have...)},
+		{"another config reported", "wg-lab", hub, wgconf.Public(renderedHub(true))},
+		{"a config not in wglink's form", "wg-lab", append(slices.Clone(hub), "PostUp = true\n"...), have},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ran := false
+			n := Node{Runner: runnerFunc(func() { ran = true }), Service: "none"}
+			if err := n.Forward(ctx, c.iface, c.config, c.have); err == nil {
+				t.Error("took it")
+			}
+			if ran {
+				t.Error("ran a script")
+			}
+		})
+	}
+}
+
+// runnerFunc is a runner that only notes that it was asked to run.
+type runnerFunc func()
+
+func (r runnerFunc) Run(context.Context, []string, []byte) ([]byte, error) {
+	r()
+	return nil, errors.New("not run")
+}
+
+func (r runnerFunc) String() string { return "test" }
+
+// TestForwardKilled: a kill -9 in the middle leaves nothing to clean up,
+// since the script writes no file, and nothing locked once what it was
+// running has ended; the next run turns forwarding on.
+func TestForwardKilled(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			nodetest.NeedStubs(t, shell)
+			nodetest.NeedStubbedIP(t, shell)
+			f := nodetest.New(t, shell, 0)
+			needFlock(t, &env{Fake: f})
+			hub := renderedHub(false)
+			n, have := startedByHand(t, f, hub)
+			f.LockWait(0)
+			before := nodeFiles(t, f)
+			// Held in awk, which reads the config there (public), with the
+			// lock taken.
+			hold := f.HoldTool("awk")
+			s := &started{f: f}
+			Node{Runner: s, Dir: f.Dir, Service: "none"}.Forward(ctx, "wg-lab", hub, have)
+			hold.Reached()
+			s.run.Signal(syscall.SIGKILL)
+			for start := time.Now(); !s.run.Ended(); time.Sleep(5 * time.Millisecond) {
+				if time.Since(start) > 20*time.Second {
+					t.Fatal("the shell outlived SIGKILL")
+				}
+			}
+			hold.Release()
+			s.run.Wait()
+			if now := nodeFiles(t, f); !maps.Equal(now, before) {
+				t.Errorf("files changed")
+			}
+			if got := f.Forwarding("wg-lab", "ipv4"); got != "0" {
+				t.Errorf("forwarding %q", got)
+			}
+			// The killed shell's awk ends a moment after the hold lets it go.
+			var err error
+			for start := time.Now(); time.Since(start) < 20*time.Second; time.Sleep(20 * time.Millisecond) {
+				if err = n.Forward(ctx, "wg-lab", hub, have); err == nil {
+					break
+				}
+			}
+			if err != nil || f.Forwarding("wg-lab", "ipv4") != "1" {
+				t.Errorf("the next run: %v, forwarding %q", err, f.Forwarding("wg-lab", "ipv4"))
+			}
+		})
+	}
+}
+
+// TestForwardBesideAWaitingChange: a change that waits for its
+// confirmation stays as it is, pending file, backup, script and timer, and
+// the timer still undoes it (CF-05, CF-06). Plan settles such a change
+// with a write, which turns forwarding on itself; this is for a change
+// that came between plan and apply.
+func TestForwardBesideAWaitingChange(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			nodetest.NeedStubs(t, shell)
+			nodetest.NeedStubbedIP(t, shell)
+			e := setup(t, shell, "systemd")
+			e.n.EnsureKey(ctx, "wg-lab")
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: renderedHub(false)}); err != nil {
+				t.Fatal(err)
+			}
+			confirmed := readFile(e.Dir, "wg-lab.conf")
+			hub := bytes.Replace(renderedHub(false), []byte("51820"), []byte("51821"), 1)
+			have, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: hub, Revert: time.Minute})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Turned off by someone since.
+			put(t, filepath.Join(e.Sysctl, "net/ipv4/conf/wg-lab/forwarding"), "0\n")
+			before := nodeFiles(t, e.Fake)
+			if pendingOf(t, e) != PendingArmed || !e.Timer("wg-lab") {
+				t.Fatal("no change waits")
+			}
+			if err := e.n.Forward(ctx, "wg-lab", hub, have); err != nil {
+				t.Fatal(err)
+			}
+			if e.Forwarding("wg-lab", "ipv4") != "1" {
+				t.Error("forwarding is off")
+			}
+			if now := nodeFiles(t, e.Fake); !maps.Equal(now, before) {
+				t.Errorf("files changed")
+			}
+			if pendingOf(t, e) != PendingArmed || !e.Timer("wg-lab") {
+				t.Error("the change no longer waits, or its timer is gone")
+			}
+			e.FireRevert("wg-lab")
+			if got := readFile(e.Dir, "wg-lab.conf"); got != confirmed {
+				t.Errorf("the timer didn't put the confirmed config back:\n%s", got)
+			}
+			if pendingOf(t, e) != NotPending || e.Forwarding("wg-lab", "ipv4") != "1" {
+				t.Errorf("after the timer: %v, forwarding %q", pendingOf(t, e), e.Forwarding("wg-lab", "ipv4"))
+			}
+		})
 	}
 }

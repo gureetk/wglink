@@ -279,15 +279,6 @@ restart() {
 	systemctl restart "$1"
 }
 
-# forward turns on forwarding for a hub's interface, which is up by now.
-forward() {
-	for family in $WG_FORWARD; do
-		f=$(forward_file "$family" "$WG_IFACE")
-		if [ "$family" = ipv6 ] && [ ! -e "$f" ]; then continue; fi
-		echo 1 >"$f" || die "couldn't turn on forwarding for $WG_IFACE"
-	done
-}
-
 # dropin_text prints the drop-in that has systemd turn on a hub's forwarding
 # each time wg-quick@IFACE starts, as forward does. Systemd runs it outside
 # wg-quick, so AppArmor's profile for wg-quick doesn't apply. "-" keeps the
