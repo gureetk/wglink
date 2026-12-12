@@ -291,3 +291,37 @@ func TestParsePendingLoad(t *testing.T) {
 		}
 	}
 }
+
+// TestNoteAfterTheTimer: the note never makes a pending file. A write that
+// gets to its note after the timer's script has taken its change and
+// undone it, as when the write is held up for longer than the timer runs,
+// leaves nothing that says a change waits: the note goes to the file the
+// script took, which the script deleted. A note written to the pending
+// file by its name would make one, and the next plan would settle a change
+// that no longer exists.
+func TestNoteAfterTheTimer(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			e := confirmedAt(t, shell, "51820")
+			hold := e.Hold("wg-syncconf")
+			done := make(chan error, 1)
+			go func() {
+				_, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: liveChange("51820"), Mode: wgconf.Live, Revert: time.Minute})
+				done <- err
+			}()
+			hold.Reached()
+			e.FireRevert("wg-lab")
+			hold.Release()
+			<-done
+			if _, err := os.Stat(filepath.Join(e.Dir, ".wg-lab.pending")); err == nil {
+				t.Errorf("a pending file is left, which says: %q", readFile(e.Dir, ".wg-lab.pending"))
+			}
+			if p, l := loadOf(t, e); p != NotPending || l != NotLoaded {
+				t.Errorf("pending %v, load %v; want none", p, l)
+			}
+			if left := leftovers(e); len(left) > 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
