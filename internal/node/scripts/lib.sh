@@ -402,12 +402,23 @@ hide_keys() {
 # wireguard-go or a hook leaves a daemon, would keep the lock with it, and
 # no wglink script could change this node until that program ended. Nor
 # with descriptor 8, which write.sh holds open on a pending file.
+#
+# CMD runs without SHELLOPTS and BASH_ENV, which this script's environment
+# has when the node's has. wg-quick is a bash script: bash turns on the
+# options SHELLOPTS names, and runs the file BASH_ENV names, before its
+# first line, and with xtrace on, as from SHELLOPTS=xtrace or a "set -x"
+# in that file, it prints each line of the config it reads, the private
+# key with it. The header turns this script's own options off, but bash
+# alone keeps an exported SHELLOPTS in step with them, and dash and busybox
+# sh pass it on as it came. env is a program, so it takes them out also
+# where bash keeps SHELLOPTS read-only and "unset" fails. write.sh starts
+# "wg-quick strip" the same way.
 keyless() {
 	errf="$WG_DIR/.$WG_IFACE.err"
 	rm -f -- "$errf"
 	if (
 		unset LOG_LEVEL
-		exec "$@"
+		exec env -u SHELLOPTS -u BASH_ENV "$@"
 	) >"$errf" 2>&1 8>&- 9>&-; then rc=0; else rc=$?; fi
 	hide_keys <"$errf" >&2 || true
 	rm -f -- "$errf"

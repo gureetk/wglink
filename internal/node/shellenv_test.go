@@ -212,3 +212,179 @@ func TestScriptsWithSHELLOPTS(t *testing.T) {
 		})
 	}
 }
+
+// shellsWith returns nodetest.Shells and bash as a node runs it whose
+// /bin/sh is bash, started as "sh", each with env and the variables set
+// in front, for the script's shell alone: the fake's exec wrapper may
+// itself be bash, for which SHELLOPTS can't be exported. Each shell is
+// named by its full path, which env finds also where the fake's PATH has
+// only busybox's applets.
+func shellsWith(t *testing.T, set ...string) map[string][]string {
+	t.Helper()
+	shells := nodetest.Shells(t)
+	if bash, err := exec.LookPath("bash"); err == nil {
+		sh := filepath.Join(t.TempDir(), "sh")
+		if err := os.Symlink(bash, sh); err != nil {
+			t.Fatal(err)
+		}
+		shells["bash as sh"] = []string{sh}
+	}
+	out := map[string][]string{}
+	for name, shell := range shells {
+		path, err := exec.LookPath(shell[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = slices.Concat([]string{"env"}, set, []string{path}, shell[1:])
+	}
+	return out
+}
+
+// wgQuickInBash stands in for wg-quick on a fake node as the real one is:
+// a bash script that reads its config line by line into variables, as its
+// parse_options does for each command it runs, the private key with the
+// rest. bash turns on the options SHELLOPTS names and runs the file
+// BASH_ENV names before a script's first line, and with xtrace on it
+// prints each of those assignments on stderr. The fake notes in
+// $STUB/wg-quick.env which of the two variables it was started with, then
+// hands on to the fake's own wg-quick.
+const wgQuickInBash = `#!/bin/bash
+tr '\000' '\n' </proc/$$/environ | grep -E '^(SHELLOPTS|BASH_ENV)=' >>"$STUB/wg-quick.env"
+conf=$STUB_WGDIR/$2.conf
+if [[ -f $conf ]]; then
+	while IFS= read -r line || [[ -n $line ]]; do
+		stripped=${line%%\#*}
+		key=${stripped%%=*}
+		value=${stripped#*=}
+		key=${key//[[:space:]]/}
+		value=${value//[[:space:]]/}
+		if [[ ${key,,} == privatekey ]]; then private_key=$value; fi
+	done <"$conf"
+fi
+exec wg-quick.wrapped "$@"
+`
+
+// throughWgQuick takes a node without systemd, whose wg-quick is
+// wgQuickInBash, through every way a script runs wg-quick: a start (up),
+// a live write (strip), a restart (down, up), a live write that fails at wg
+// syncconf and a restart that fails at wg-quick up, both because wg
+// refuses the private key, a start, and a removal (down). It returns the
+// errors of the two writes that fail.
+func throughWgQuick(t *testing.T, shell []string) (*nodetest.Fake, []error) {
+	t.Helper()
+	nodetest.NeedStubbedIP(t, shell)
+	f := nodetest.New(t, shell, 0)
+	f.WrapTool("wg-quick", wgQuickInBash)
+	// Through the exec wrapper, which keeps what each script printed: the
+	// fake fails the test for a key in any of it, on either stream.
+	n := Node{Runner: runner.Exec{Prefix: f.Exec()}, Dir: f.Dir, Service: "none"}
+	if _, _, err := n.EnsureKey(ctx, "wg-lab"); err != nil {
+		t.Fatalf("key: %v", err)
+	}
+	write := func(mode wgconf.Change) error {
+		_, err := n.Write(ctx, Write{Iface: "wg-lab", Config: rendered(false), Mode: mode})
+		return err
+	}
+	for _, w := range []struct {
+		what string
+		mode wgconf.Change
+	}{{"start", wgconf.Restart}, {"live write", wgconf.Live}, {"restart", wgconf.Restart}} {
+		if err := write(w.mode); err != nil {
+			t.Fatalf("%s: %v", w.what, err)
+		}
+	}
+	// wg refuses the private key, and quotes it, which hide_keys hides.
+	f.WriteStub("wg-refuses", "key")
+	var errs []error
+	for _, w := range []struct {
+		what string
+		mode wgconf.Change
+	}{{"live write", wgconf.Live}, {"restart", wgconf.Restart}} {
+		err := write(w.mode)
+		if err == nil || !strings.Contains(err.Error(), "Key is not the correct length or format (wglink hid the value)") {
+			t.Fatalf("%s where wg refuses the key: %v", w.what, err)
+		}
+		errs = append(errs, err)
+	}
+	if err := os.Remove(filepath.Join(f.Stub, "wg-refuses")); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(wgconf.Restart); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, err := n.Remove(ctx, "wg-lab"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	// up, strip, down, up, strip, down, up (which fails), up, down.
+	var ran []string
+	for _, line := range strings.Split(f.Log(), "\n") {
+		if verb, ok := strings.CutPrefix(line, "wg-quick "); ok {
+			ran = append(ran, strings.Fields(verb)[0])
+		}
+	}
+	if got, want := strings.Join(ran, " "), "up strip down up strip down up up down"; got != want {
+		t.Errorf("wg-quick ran %q, want %q", got, want)
+	}
+	return f, errs
+}
+
+// TestWgQuickWithoutTheNodesShellOptions: wg-quick is a bash script, and
+// bash takes options from SHELLOPTS, and runs the file BASH_ENV names, out
+// of the environment it is started in, whoever starts it. The header of a
+// script can turn SHELLOPTS's options off for wg-quick only where sh is
+// bash (bash keeps an exported SHELLOPTS in step with its options), and
+// BASH_ENV not at all. So on a node whose environment has SHELLOPTS=xtrace,
+// with dash or busybox as sh, or a BASH_ENV file that runs "set -x", with
+// any sh, wg-quick printed each line of the config it read, the private
+// key with it, on stderr, from where it reached the controller in the
+// error of a write that failed. Each script runs wg-quick without both.
+func TestWgQuickWithoutTheNodesShellOptions(t *testing.T) {
+	trace := filepath.Join(t.TempDir(), "trace.sh")
+	if err := os.WriteFile(trace, []byte("set -x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash for wg-quick")
+	}
+	for _, set := range []string{"SHELLOPTS=xtrace", "BASH_ENV=" + trace} {
+		variable, _, _ := strings.Cut(set, "=")
+		for name, shell := range shellsWith(t, set) {
+			t.Run(name+"/"+variable, func(t *testing.T) {
+				// The fake checks every script's stdout and stderr for a
+				// key by itself (CheckLeaks), once the test is over.
+				_, errs := throughWgQuick(t, shell)
+				for _, err := range errs {
+					if msg := err.Error(); strings.Contains(msg, "priv0") || strings.Contains(msg, "PrivateKey") {
+						t.Errorf("the error of a write that failed shows the private key:\n%s", msg)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestWgQuickGetsNeitherVariable: the scripts start wg-quick without
+// SHELLOPTS and BASH_ENV, also where the header has turned xtrace off and
+// bash as sh passes on a SHELLOPTS that no longer has it: wg-quick takes
+// nothing from either.
+func TestWgQuickGetsNeitherVariable(t *testing.T) {
+	trace := filepath.Join(t.TempDir(), "trace.sh")
+	if err := os.WriteFile(trace, []byte("set -x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash for wg-quick")
+	}
+	for name, shell := range shellsWith(t, "SHELLOPTS=xtrace", "BASH_ENV="+trace) {
+		t.Run(name, func(t *testing.T) {
+			f, _ := throughWgQuick(t, shell)
+			got, err := os.ReadFile(filepath.Join(f.Stub, "wg-quick.env"))
+			if err != nil {
+				t.Fatalf("wg-quick noted nothing: %v", err)
+			}
+			if len(got) > 0 {
+				t.Errorf("wg-quick was started with:\n%s", got)
+			}
+		})
+	}
+}
