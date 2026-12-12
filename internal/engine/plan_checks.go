@@ -28,6 +28,10 @@ func (s *Session) checkRevert(p *Plan) {
 			case Keep, Skip, Export:
 				continue
 			}
+			if mp.forwardOnly {
+				// Turning forwarding on can't cut wglink off; nothing undoes it.
+				continue
+			}
 			if _, confirm := s.confirmer(mp.Node); !confirm {
 				continue
 			}
@@ -65,9 +69,10 @@ func (s *Session) canRevert(p *Plan, name string) bool {
 //
 // It looks at the changes to an interface that exists (Live and Restart): a
 // new interface, or one that is down, has no connection running through it
-// yet. Only a host that is an address counts, as ssh -G gives it: a name
-// might resolve into the tunnel, but looking names up is not the plan's
-// business. A subnet that is changing counts under the state file's old
+// yet; nor does turning a hub's forwarding on alone, which changes no
+// address, route or key. Only a host that is an address counts, as ssh -G
+// gives it: a name might resolve into the tunnel, but looking names up is
+// not the plan's business. A subnet that is changing counts under the state file's old
 // value as well as the new one.
 func (s *Session) checkSSHPath(ctx context.Context, p *Plan) {
 	type change struct {
@@ -78,7 +83,7 @@ func (s *Session) checkSSHPath(ctx context.Context, p *Plan) {
 	var ssh []string
 	for _, np := range p.Networks {
 		for _, mp := range np.Members {
-			if mp.Action != Live && mp.Action != Restart {
+			if mp.Action != Live && mp.Action != Restart || mp.forwardOnly {
 				continue
 			}
 			if _, isSSH := s.confirmer(mp.Node); isSSH {

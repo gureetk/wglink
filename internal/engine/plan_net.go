@@ -243,8 +243,45 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 				mp.Action = Live
 			}
 		}
+		if off := forwardReason(want, iface); off != "" {
+			// A write turns forwarding on too, after its load; with nothing
+			// else to change, apply only turns it on.
+			mp.Reasons = append(mp.Reasons, off)
+			if mp.Action == Keep {
+				mp.Action, mp.forwardOnly = Live, true
+			}
+		}
 	}
 	return np
+}
+
+// forwardReason says that a hub's interface doesn't forward, as when
+// something other than wglink started it: an rc script, or "wg-quick up"
+// by hand, where no drop-in of wglink's runs. want is the member's config,
+// which says whether it is a hub and which address families it forwards,
+// as for a write (node.ForwardFamilies); iface is what the probe found.
+// Only an interface that is up as a WireGuard interface, and whose
+// forwarding the probe read as off, counts: one that is down gets started,
+// which turns forwarding on with it, and a value the probe couldn't read
+// is nothing to do.
+func forwardReason(want wgconf.Interface, iface *node.Iface) string {
+	if !iface.Up || iface.Link != node.LinkWireGuard {
+		return ""
+	}
+	families := node.ForwardFamilies(want)
+	var off []string
+	for _, family := range families {
+		if iface.Forwarding[family] == node.ForwardOff {
+			off = append(off, family)
+		}
+	}
+	switch {
+	case len(off) == 0:
+		return ""
+	case len(off) < len(families):
+		return map[string]string{"ipv4": "IPv4", "ipv6": "IPv6"}[off[0]] + " forwarding is off, turn it on"
+	}
+	return "forwarding is off, turn it on"
 }
 
 // checkSameKeys makes two members with one public key a problem. Each other
