@@ -146,7 +146,11 @@ the interface's own. Of an interface's forwarding, a node sends only
 start, a node sends the journal lines of that start alone, not earlier
 ones, where <code>wg-quick</code> logged the hooks of a config wglink didn't write.
 The node scripts run in the C locale, so a byte that isn't UTF-8 can't
-make them miss a line.</li>
+make them miss a line. They turn off the shell options a node's
+<code>SHELLOPTS</code> can turn on before their first line (<code>noglob</code>, <code>noclobber</code>,
+<code>xtrace</code>, <code>verbose</code>, <code>allexport</code>, <code>pipefail</code>), and run <code>wg-quick</code>
+without <code>SHELLOPTS</code> and <code>BASH_ENV</code>: it is a bash script, and under
+<code>xtrace</code> it would print the config it reads, private key and all.</li>
 <li><strong>Damaged key files refused, not quoted.</strong> <code>wg</code> quotes a key it can't read
 in its error message. Before a node puts its private key and preshared
 keys into a config, it checks each file with <code>wg pubkey</code>, which never

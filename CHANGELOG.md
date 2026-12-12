@@ -442,8 +442,23 @@ Notable changes to wglink. The format follows
   at its forwarding setting; with `allexport` each variable a script set,
   its preshared keys among them, went into the environment of the programs
   it ran. Every script now turns off `noglob`, `noclobber`, `xtrace`,
-  `verbose` and `allexport` first. `wg-quick`, a program of its own, still
-  takes `SHELLOPTS` from the environment where `sh` is dash or busybox.
+  `verbose` and `allexport` first, and `pipefail` (next entry).
+- `wg-quick` no longer prints a node's private key when the node's
+  environment turns on bash's tracing, and a large config no longer loses
+  a preshared key file it uses. `wg-quick` is a bash script, and bash
+  turns on the options `SHELLOPTS` names, and runs the file `BASH_ENV`
+  names, before its first line, whatever started it. With `xtrace` in
+  `SHELLOPTS` where `sh` is dash or busybox (where it is bash, the change
+  above turns it off for `wg-quick` too), or `set -x` in a `BASH_ENV` file
+  on any node, `wg-quick` printed each line of the config it read, the
+  private key with it, on the node's stderr, which wglink shows when the
+  write then fails. wglink now runs `wg-quick` without either variable.
+  Where `sh` is bash and `SHELLOPTS` has `pipefail`, a write (or, with an
+  undo timer, its confirmation) could delete the preshared key file of a
+  peer its config still uses, once the config was bigger than a pipe
+  holds (64 kB on Linux, some hundreds of peers), and the next write
+  stopped with "no preshared key for PEER". Every script now turns
+  `pipefail` off where the shell has it.
 - `apply --node` dropped from the state file a member that its plan didn't
   list: one that had left a network, on a node that `--node` left out,
   when that node had nothing of the network any more or was a manual node.
@@ -761,11 +776,12 @@ Notable changes to wglink. The format follows
   under systemd a drop-in for `wg-quick@IFACE` turns it on each time the
   unit starts. A hub's config marks it with a comment instead, and the next
   `apply` moves older hubs over live. A manual hub's exported config keeps
-  the `PostUp` lines. On a node without systemd, or with `service: none`,
-  a start that wglink doesn't make, such as `wg-quick up` by hand or an rc
-  script at boot, leaves the hub's forwarding off, as the hook no longer
-  turns it on; `plan` and `status` show that, and `apply` turns it on
-  (next entry).
+  the `PostUp` lines. A start that neither wglink nor that unit makes,
+  such as `wg-quick up` by hand on any node or an rc script at boot on a
+  node without systemd, leaves the hub's forwarding off, as the hook no
+  longer turns it on (with `service: none` wglink writes no drop-in, so a
+  start by systemd does the same); `plan` and `status` show that, and
+  `apply` turns it on (next entry).
 - A hub whose interface something other than wglink started, as above, ran
   without forwarding, so its spokes couldn't reach each other, while `plan`
   said "Everything is up to date", `status --exit-code` found every link

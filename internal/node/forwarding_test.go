@@ -660,3 +660,42 @@ func TestForwardBesideAWaitingChange(t *testing.T) {
 		})
 	}
 }
+
+// TestForwardScriptRefusesReservedNames: forward.sh refuses "all",
+// "default" and "interfaces" by its own check, before it takes the lock or
+// asks wg anything. "all" and "default" are Linux's sysctl directories for
+// the whole machine: forwarding turned on there is turned on for every
+// interface, or for each one made from then on. Forward refuses those
+// names before any script runs (checkNewIface), so this runs the script
+// itself, on a fake where it would otherwise go through: a WireGuard link
+// of that name is up, with the config wglink planned from.
+func TestForwardScriptRefusesReservedNames(t *testing.T) {
+	hub := renderedHub(true)
+	for name, shell := range nodetest.Shells(t) {
+		for _, iface := range []string{"all", "default", "interfaces"} {
+			t.Run(name+"/"+iface, func(t *testing.T) {
+				nodetest.NeedStubbedIP(t, shell)
+				f := nodetest.New(t, shell, 0)
+				f.SetUp(iface, false)
+				f.WriteFile(iface+".conf", string(hub))
+				n := Node{Runner: f.Runner(), Dir: f.Dir, Service: "none"}
+				before := f.Log()
+				out, err := n.run(ctx, "forward", map[string]string{"WG_IFACE": iface, "WG_FORWARD": "ipv4 ipv6", "WG_HAVE": string(wgconf.Public(hub))})
+				if err == nil || !strings.Contains(err.Error(), "invalid interface name") {
+					t.Errorf("forward.sh for %s: %v, want it refused as an invalid interface name", iface, err)
+				}
+				if len(out) > 0 {
+					t.Errorf("forward.sh for %s printed %q", iface, out)
+				}
+				for _, family := range []string{"ipv4", "ipv6"} {
+					if got := f.Forwarding(iface, family); got != "0" {
+						t.Errorf("%s's %s forwarding = %q, want 0 as it was", iface, family, got)
+					}
+				}
+				if log := f.Log(); log != before {
+					t.Errorf("forward.sh for %s ran:\n%s", iface, log[len(before):])
+				}
+			})
+		}
+	}
+}

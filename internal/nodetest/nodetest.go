@@ -769,6 +769,18 @@ func (f *Fake) SetTool(name, script string) {
 	}
 }
 
+// WrapTool puts a script in place of a tool on the fake, as SetTool does,
+// and keeps the tool it replaces, a stub or a script that SetTool put
+// there, on the fake's PATH as NAME.wrapped, for the script to hand on to.
+func (f *Fake) WrapTool(name, script string) {
+	f.t.Helper()
+	tool := filepath.Join(f.bin, name)
+	if err := os.Rename(tool, tool+".wrapped"); err != nil {
+		f.t.Fatal(err)
+	}
+	f.SetTool(name, script)
+}
+
 // vars points a script at the fake's own sysctls and unit files, and gives
 // it the fake's wait for the lock if a test set one.
 func (f *Fake) vars(script []byte) []byte {

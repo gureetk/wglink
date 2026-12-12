@@ -262,7 +262,9 @@ load() {
 	if is_up "$WG_IFACE"; then
 		if [ "$WG_MODE" = live ]; then
 			rm -f -- "$strip" "$strip.raw"
-			wg-quick strip "$WG_IFACE" >"$strip.raw"
+			# Without SHELLOPTS and BASH_ENV, as keyless runs it: with
+			# xtrace on, wg-quick prints the private key on stderr.
+			env -u SHELLOPTS -u BASH_ENV wg-quick strip "$WG_IFACE" >"$strip.raw"
 			zero_unset "$strip.raw" >"$strip"
 			keyless wg syncconf "$WG_IFACE" "$strip"
 			out "@loaded live"

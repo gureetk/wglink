@@ -325,3 +325,63 @@ func TestNoteAfterTheTimer(t *testing.T) {
 		})
 	}
 }
+
+// fdsWgQuick stands in for wg-quick on a fake node and notes, for each call
+// a script makes (not systemd's, which the fake's systemctl makes with
+// STUB_QUIET set), which of descriptors 8 and 9 it has and which the
+// script that started it has: keyless starts it with exec, so the script
+// is its parent. Then the fake's own wg-quick does the work.
+const fdsWgQuick = `#!/bin/sh
+if [ -z "$STUB_QUIET" ]; then
+	own= parent=
+	for fd in 8 9; do
+		if [ -L "/proc/$$/fd/$fd" ]; then own="$own $fd"; fi
+		if [ -L "/proc/$PPID/fd/$fd" ]; then parent="$parent $fd"; fi
+	done
+	echo "$1 own:$own parent:$parent" >>"$STUB/wg-quick.fds"
+fi
+exec wg-quick.wrapped "$@"
+`
+
+// TestKeylessClosesTheDescriptors: a program that keyless starts has
+// neither descriptor 8, which write.sh holds open on the pending file of a
+// change from arm_revert to note_loaded, nor 9, which holds the node's
+// lock. wg-quick can leave wireguard-go running, which would keep both
+// for as long as it runs. Here keyless runs "wg-quick down" while 8 is
+// open: a write with a timer, under systemd, to an interface that is up
+// while its unit isn't, as after a "wg-quick up" by hand.
+func TestKeylessClosesTheDescriptors(t *testing.T) {
+	for name, shell := range nodetest.Shells(t) {
+		t.Run(name, func(t *testing.T) {
+			nodetest.NeedStubbedIP(t, shell)
+			e := setup(t, shell, "none")
+			e.WrapTool("wg-quick", fdsWgQuick)
+			if _, _, err := e.n.EnsureKey(ctx, "wg-lab"); err != nil {
+				t.Fatal(err)
+			}
+			// Started without systemd: up, with its unit inactive.
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51820")}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(e.Stub, "wg-quick.fds")); err != nil {
+				t.Fatal(err)
+			}
+			n := Node{Runner: e.Runner(), Dir: e.Dir, Service: "systemd"}
+			if _, err := n.Write(ctx, Write{Iface: "wg-lab", Config: withPort("51821"), Revert: time.Minute}); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.TrimSpace(readFile(e.Stub, "wg-quick.fds"))
+			down, ok := strings.CutPrefix(got, "down own:")
+			if !ok || strings.Contains(got, "\n") {
+				t.Fatalf("wg-quick ran as %q, want down once", got)
+			}
+			own, parent, _ := strings.Cut(down, " parent:")
+			if !strings.Contains(parent, "8") {
+				t.Fatalf("the write didn't hold descriptor 8 open while keyless ran wg-quick (%q), so this tests nothing", got)
+			}
+			if own != "" {
+				t.Errorf("wg-quick, started by keyless, has descriptors%s", own)
+			}
+		})
+	}
+}
