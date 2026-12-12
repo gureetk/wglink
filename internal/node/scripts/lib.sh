@@ -228,6 +228,43 @@ reserved() {
 	return 1
 }
 
+# forward_file FAMILY IFACE prints the file that turns on forwarding for
+# IFACE alone: IPv4's, or IPv6's, which kernels have from Linux 6.17 on
+# (older ones forward IPv6 only for the whole machine).
+forward_file() {
+	case $1 in
+	ipv4) out "$WG_SYSCTL/net/ipv4/conf/$2/forwarding" ;;
+	ipv6) out "$WG_SYSCTL/net/ipv6/conf/$2/force_forwarding" ;;
+	esac
+}
+
+# forwarding IFACE PREFIX prints "PREFIX FAMILY STATE" for each address
+# family that this node can forward on IFACE alone, from the file that
+# turns it on (forward_file): STATE is 1 if IFACE forwards that family, 0 if
+# it doesn't, and "unknown" if the file holds anything else or can't be
+# read. IPv6 arriving on any interface is forwarded while the machine
+# forwards IPv6 (net.ipv6.conf.all.forwarding), whatever IFACE's own file
+# says, so then it is 1. A hub that something other than wglink started,
+# as an rc script or "wg-quick up" by hand where no drop-in runs, has it
+# off. This only reads. It prints nothing for a link that is gone, whose
+# files are gone with it, and nothing for a name that isn't one, or is one
+# of Linux's own sysctl directories ("all", "default"), whose files are the
+# whole machine's.
+forwarding() {
+	case $1 in '' | . | .. | *[!a-zA-Z0-9_=+.-]*) return 0 ;; esac
+	if reserved "$1"; then return 0; fi
+	for fwd_family in ipv4 ipv6; do
+		fwd_file=$(forward_file "$fwd_family" "$1")
+		if [ ! -e "$fwd_file" ]; then continue; fi
+		fwd_state=$(cat -- "$fwd_file" 2>/dev/null) || fwd_state=
+		if [ "$fwd_family" = ipv6 ] && [ "$(cat -- "$WG_SYSCTL/net/ipv6/conf/all/forwarding" 2>/dev/null)" = 1 ]; then fwd_state=1; fi
+		# Only the two values the kernel writes go on; not a byte of
+		# anything else in the file leaves this node.
+		case $fwd_state in 0 | 1) ;; *) fwd_state=unknown ;; esac
+		out "$2 $fwd_family $fwd_state"
+	done
+}
+
 # WG_UNIT and WG_REVERT_UNIT name WG_IFACE's units in full, such as
 # wg-quick@wg0.service, with the name escaped as systemctl escapes unit
 # names, so that systemd takes the whole interface name as the instance,

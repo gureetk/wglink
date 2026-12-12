@@ -131,6 +131,39 @@ type Iface struct {
 	// Pending: the config on the node is one an apply wrote and couldn't
 	// confirm.
 	Pending Pending
+	// Forwarding says, by address family ("ipv4", "ipv6"), whether the
+	// interface forwards what arrives on it, as the node read it from the
+	// files Write turns a hub's forwarding on with. A family missing here is
+	// ForwardUnknown: the link is down, the kernel has no such switch for
+	// it (IPv6 before Linux 6.17), or the node sent something else.
+	Forwarding map[string]Forwarding
+}
+
+// Forwarding is whether an interface forwards one address family.
+type Forwarding int
+
+const (
+	// ForwardUnknown: the node didn't say, or said something other than
+	// the kernel's 0 or 1. wglink changes nothing it can't read.
+	ForwardUnknown Forwarding = iota
+	ForwardOff
+	ForwardOn
+)
+
+// setForwarding records "FAMILY STATE", as the scripts' forwarding
+// function prints it, in m. Only "ipv4" and "ipv6" are families, and only
+// "0" and "1" states; anything else is ForwardUnknown, also when the node
+// reports a family twice with two states.
+func setForwarding(m map[string]Forwarding, arg string) {
+	family, state, _ := strings.Cut(arg, " ")
+	if family != "ipv4" && family != "ipv6" {
+		return
+	}
+	v := map[string]Forwarding{"0": ForwardOff, "1": ForwardOn}[state]
+	if old, seen := m[family]; seen && old != v {
+		v = ForwardUnknown
+	}
+	m[family] = v
 }
 
 // StaleKey reports whether the config file or the running interface still
@@ -202,7 +235,7 @@ func parseProbe(out []byte) (*Facts, error) {
 		case "otherlink":
 			f.OtherLinks[sanitize.Line(d.arg)] = true
 		case "iface":
-			cur = &Iface{PSKFile: map[string]string{}, PSKConf: map[string]string{}}
+			cur = &Iface{PSKFile: map[string]string{}, PSKConf: map[string]string{}, Forwarding: map[string]Forwarding{}}
 			f.Ifaces[sanitize.Line(d.arg)] = cur
 		case "conf":
 			// Anything else must not read as "no config", for which wglink
@@ -236,6 +269,10 @@ func parseProbe(out []byte) (*Facts, error) {
 				if d.arg == "armed" {
 					cur.Pending = PendingArmed
 				}
+			}
+		case "forwarding":
+			if cur != nil {
+				setForwarding(cur.Forwarding, d.arg)
 			}
 		case "confpub":
 			if cur != nil {
