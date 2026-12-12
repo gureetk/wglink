@@ -236,9 +236,11 @@ func TestSettleWhatWasLoaded(t *testing.T) {
 		l.settled(nasFirstMTU)
 	})
 
-	t.Run("timer ran out", func(t *testing.T) {
-		// The CF-06 case stays as it was: the node puts the confirmed
-		// config back and refuses the write planned over the other.
+	t.Run("timer ran out before the apply", func(t *testing.T) {
+		// The timer runs out between the plan and its apply and puts the
+		// confirmed config back. Before, the plan was a live write, which
+		// the node refused (CF-06): it carries the config it was planned
+		// over. A restart is right over any config, and loads all of it.
 		l := newLab(t, "pve1", "nas", "pi")
 		l.reach("pve1")
 		l.apply(nasFirst, Options{})
@@ -253,13 +255,45 @@ func TestSettleWhatWasLoaded(t *testing.T) {
 		if l.conf("pve1", "wg-lab") != confirmed {
 			t.Fatal("the timer didn't put the confirmed config back")
 		}
-		if err := s.Apply(ctx, p, func(string, ...any) {}); err == nil || !strings.Contains(err.Error(), "wg-lab.conf changed on this node after wglink planned this change") {
+		if err := s.Apply(ctx, p, func(string, ...any) {}); err != nil {
 			t.Errorf("apply after the timer ran out = %v", err)
+		}
+		if !strings.Contains(f.Link("wg-lab"), "MTU = 1380") {
+			t.Errorf("after the apply the link has %q", f.Link("wg-lab"))
+		}
+		l.settled(nasFirstMTU)
+	})
+
+	t.Run("timer's script at work", func(t *testing.T) {
+		// The CF-06 case stays as it was: while the timer's script undoes
+		// the change, the node refuses any write, and the plan after it
+		// is the change from the config it put back.
+		l := newLab(t, "pve1", "nas", "pi")
+		l.reach("pve1")
+		l.apply(nasFirst, Options{})
+		f := l.fakes["pve1"]
+		l.killedApply(nasFirstMTU, "restart")
+		hold := f.HoldRevertScript("wg-lab")
+		script := f.StartRevert("wg-lab")
+		// What systemd says of the script's service while it runs.
+		f.WriteStub("state.wglink-revert-wg-lab.service", "active")
+		hold.Reached()
+		err := l.applyErr(nasFirstMTU, Options{})
+		hold.Release()
+		os.Remove(filepath.Join(f.Stub, "state.wglink-revert-wg-lab.service"))
+		if out, err := script.Wait(); err != nil {
+			t.Fatalf("the timer's script: %v\n%s", err, out)
+		}
+		if err == nil || !strings.Contains(err.Error(), "this node is undoing an earlier change to wg-lab that wasn't confirmed, so wglink changed nothing; plan again in a moment") {
+			t.Errorf("apply while the timer's script was at work = %v", err)
 		}
 		if _, p := l.plan(nasFirstMTU, Options{}); members(p, "lab")["pve1"].Action != Restart || reasons(members(p, "lab")["pve1"]) != "mtu auto -> 1380" {
 			t.Errorf("the next plan: %v, %q", members(p, "lab")["pve1"].Action, reasons(members(p, "lab")["pve1"]))
 		}
 		l.apply(nasFirstMTU, Options{})
+		if !strings.Contains(f.Link("wg-lab"), "MTU = 1380") {
+			t.Errorf("after the apply the link has %q", f.Link("wg-lab"))
+		}
 		l.settled(nasFirstMTU)
 	})
 }

@@ -212,6 +212,16 @@ func (s *Session) planNetwork(ctx context.Context, p *Plan, n *config.Network) *
 			// the node may be about to undo it. Writing it again, with a
 			// new timer and a confirmation, settles it.
 			p.warnPending(m.Name, np.Iface, iface.Pending, s.RevertAfter)
+			if iface.Up && iface.PendingLoad == node.NotLoaded && (mp.Action == Keep || mp.Action == Live) {
+				// A live write loads peers and keys alone. That settles
+				// the change only if the interface runs its config, or
+				// one that differs from it in what a live load sets. The
+				// node says so (node.PendingLoad) for a write that got
+				// that far; for any other the interface may run the
+				// config from before, with another address or MTU.
+				mp.Action = Restart
+				mp.Reasons = append([]string{fmt.Sprintf("%s doesn't record that config as loaded, as when an apply is cut off between putting it in place and loading it", m.Name)}, mp.Reasons...)
+			}
 			if mp.Action == Keep {
 				mp.Action = Live
 			}
@@ -386,8 +396,9 @@ func without(i wgconf.Interface, subnet netip.Prefix) wgconf.Interface {
 // before it is loaded, because the load failed or the connection dropped,
 // leaves the new file beside an interface that runs the old one, and the
 // state file with the old config. On a node with a timer that write is
-// pending, and the plan settles it (see planNetwork); on one without, the
-// files alone looked up to date. A config the state file doesn't record
+// pending, and the plan settles it (see planNetwork), with a restart unless
+// the node noted the config as loaded; on one without, the files alone
+// looked up to date. A config the state file doesn't record
 // at all for a recorded member is one that apply wrote and never heard
 // back about. A state file that doesn't record the member says nothing
 // about what runs; planNetwork deals with such a config.
