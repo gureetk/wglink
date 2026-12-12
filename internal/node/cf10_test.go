@@ -159,13 +159,13 @@ func TestStatusScript(t *testing.T) {
 }
 
 // ownWord is a line of status.sh's own: one of wglink's directives.
-var ownWord = regexp.MustCompile(`^@(wglist failed|noping|now [0-9]+|iface [^ ]+ (up|down|other|unread|skipped)|config [^ ]+|pending [^ ]+ (armed|stale)|ping [^ ]+ [0-9.]+ (ok [0-9.]+|fail)|end)$`)
+var ownWord = regexp.MustCompile(`^@(wglist failed|noping|now [0-9]+|iface [^ ]+ (up|down|other|unread|skipped)|forwarding [^ ]+ ipv[46] (0|1|unknown)|config [^ ]+|pending [^ ]+ (armed|stale)|ping [^ ]+ [0-9.]+ (ok [0-9.]+|fail)|end)$`)
 
 // statusWords runs status.sh on the fake with its stderr merged into what
 // it sends back, so that anything a tool prints on either stream shows.
 func statusWords(t *testing.T, e *env, ifaces, ping string) string {
 	t.Helper()
-	script, err := build("status", map[string]string{"WG_DIR": e.Dir, "WG_SERVICE": "none", "WG_IFACES": ifaces, "WG_PING": ping})
+	script, err := build("status", map[string]string{"WG_DIR": e.Dir, "WG_SERVICE": "none", "WG_SYSCTL": sysctlDir, "WG_IFACES": ifaces, "WG_PING": ping})
 	if err != nil {
 		t.Fatal(err)
 	}

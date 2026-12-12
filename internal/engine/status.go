@@ -86,6 +86,11 @@ type MemberReport struct {
 	// or which nothing will undo (stale).
 	Pending node.Pending
 	Note    string // what else is known, such as a link that isn't WireGuard
+	// ForwardingOff: the address families ("ipv4", "ipv6") that its config
+	// forwards, as a hub's, and that its interface, up, doesn't, as after a
+	// start that wglink didn't make; apply turns them on.
+	ForwardingOff []string
+	forwards      int // how many families its config forwards
 }
 
 // Link is the tunnel between members A and B, with traffic as A counts it.
@@ -319,6 +324,13 @@ func (v *view) member(iface string) *MemberReport {
 	// edit on the node, as plan has it too.
 	if v.rec != nil && v.rec.Applied != "" && m.Pending == node.NotPending {
 		m.Drift = wgconf.Hash(v.iface.Config) != v.rec.Applied
+	}
+	// Its own config says whether it is a hub, as it did for the write
+	// that set it up.
+	if m.State == MemberUp && len(v.iface.Forwarding) > 0 {
+		if i, err := wgconf.Parse(v.iface.Config); err == nil {
+			m.ForwardingOff, m.forwards = forwardingOff(i, v.iface.Forwarding)
+		}
 	}
 	return m
 }

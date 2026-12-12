@@ -26,7 +26,7 @@ import (
 // Alpine hub of the final check's s22.
 const piHub = base + "  lab: {members: [pve1, nas, pi], hub: pi}\n"
 
-const forwardingOff = "forwarding is off, turn it on"
+const offReason = "forwarding is off, turn it on"
 
 // restartByHand takes iface down and up again with wg-quick, as someone
 // other than wglink does: the new link forwards nothing.
@@ -164,7 +164,7 @@ func TestHubStartedByHand(t *testing.T) {
 	l.restartByHand("pi", "wg-lab")
 	s, p := l.plan(piHub, Options{})
 	m := members(p, "lab")
-	if m["pi"].Action != Live || reasons(m["pi"]) != forwardingOff || !m["pi"].forwardOnly || m["pi"].Drift {
+	if m["pi"].Action != Live || reasons(m["pi"]) != offReason || !m["pi"].forwardOnly || m["pi"].Drift {
 		t.Errorf("pi: action %v, reasons %q, forward only %v, drift %v", m["pi"].Action, reasons(m["pi"]), m["pi"].forwardOnly, m["pi"].Drift)
 	}
 	if m["pve1"].Action != Keep || m["nas"].Action != Keep {
@@ -174,7 +174,7 @@ func TestHubStartedByHand(t *testing.T) {
 		t.Errorf("changes: %d %d %d %d", c, live, r, d)
 	}
 	out := render(p)
-	for _, want := range []string{"pi", "10.99.0.3", forwardingOff + " (live)", "0 to create, 1 to change live, 0 to restart, 0 to remove."} {
+	for _, want := range []string{"pi", "10.99.0.3", offReason + " (live)", "0 to create, 1 to change live, 0 to restart, 0 to remove."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("plan lacks %q:\n%s", want, out)
 		}
@@ -302,7 +302,7 @@ func TestHubForwardingInScope(t *testing.T) {
 
 	for _, opts := range []Options{{Nodes: []string{"pi"}}, {Networks: []string{"lab"}}} {
 		_, p := l.plan(two, opts)
-		if m := members(p, "lab")["pi"]; m.Action != Live || reasons(m) != forwardingOff {
+		if m := members(p, "lab")["pi"]; m.Action != Live || reasons(m) != offReason {
 			t.Errorf("%+v:\n%s", opts, render(p))
 		}
 	}
@@ -325,7 +325,7 @@ func TestHubForwardingBothFamilies(t *testing.T) {
 		setup  func(t *testing.T, l *lab)
 		reason string
 	}{
-		{"both off", func(t *testing.T, l *lab) {}, forwardingOff},
+		{"both off", func(t *testing.T, l *lab) {}, offReason},
 		{"IPv6 off", func(t *testing.T, l *lab) { setForwarding(t, l, "pi", "wg-lab", "ipv4", "1\n") }, "IPv6 forwarding is off, turn it on"},
 		{"IPv4 off", func(t *testing.T, l *lab) { setForwarding(t, l, "pi", "wg-lab", "ipv6", "1\n") }, "IPv4 forwarding is off, turn it on"},
 		{"IPv6 on for the machine", func(t *testing.T, l *lab) { setForwarding(t, l, "pi", "all", "ipv6", "1\n") }, "IPv4 forwarding is off, turn it on"},
@@ -372,7 +372,7 @@ func TestHubForwardingWithRoutes(t *testing.T) {
 	conf := l.conf("pi", "wg-lab")
 	l.restartByHand("pi", "wg-lab")
 	s, p := l.plan(yaml, Options{})
-	if m := members(p, "lab")["pi"]; m.Action != Live || reasons(m) != forwardingOff || !m.forwardOnly {
+	if m := members(p, "lab")["pi"]; m.Action != Live || reasons(m) != offReason || !m.forwardOnly {
 		t.Fatalf("plan:\n%s", render(p))
 	}
 	if _, err := applyLog(t, s, p); err != nil {
@@ -393,7 +393,7 @@ func TestHubForwardingWithOtherChanges(t *testing.T) {
 	changed := strings.Replace(piHub, "hub: pi", "hub: pi, keepalive: 25", 1)
 	s, p := l.plan(changed, Options{})
 	m := members(p, "lab")["pi"]
-	if m.Action != Live || m.forwardOnly || !strings.HasSuffix(reasons(m), "; "+forwardingOff) || len(m.Reasons) < 2 {
+	if m.Action != Live || m.forwardOnly || !strings.HasSuffix(reasons(m), "; "+offReason) || len(m.Reasons) < 2 {
 		t.Fatalf("pi: action %v, reasons %q, forward only %v", m.Action, reasons(m), m.forwardOnly)
 	}
 	log, err := applyLog(t, s, p)
@@ -424,7 +424,7 @@ func TestHubForwardingBesideAWaitingChange(t *testing.T) {
 
 	s, p := l.plan(hubFirst25, Options{})
 	m := members(p, "lab")["pve1"]
-	if m.Action == Keep || m.forwardOnly || !strings.HasPrefix(reasons(m), "settle a change that wasn't confirmed") || !strings.Contains(reasons(m), forwardingOff) {
+	if m.Action == Keep || m.forwardOnly || !strings.HasPrefix(reasons(m), "settle a change that wasn't confirmed") || !strings.Contains(reasons(m), offReason) {
 		t.Fatalf("pve1: action %v, reasons %q, forward only %v", m.Action, reasons(m), m.forwardOnly)
 	}
 	if _, err := applyLog(t, s, p); err != nil {
@@ -513,6 +513,91 @@ func TestHubForwardingOnlyAsPlanned(t *testing.T) {
 			}
 			if got := l.fakes["pi"].Forwarding("wg-lab", "ipv4"); got == "1" {
 				t.Error("pi forwards")
+			}
+		})
+	}
+}
+
+// TestStatusHubThatDoesNotForward: status notes a hub that doesn't forward
+// on its line, says so under the report, and --exit-code (AllOK) fails:
+// the links to the hub are all ok while the members behind it can't reach
+// each other. Its own config says whether it is a hub.
+func TestStatusHubThatDoesNotForward(t *testing.T) {
+	l := pingLab(t, piHub)
+	r := l.status(piHub, StatusOptions{})
+	if !r.AllOK() || strings.Contains(statusText(r), "forward") {
+		t.Fatalf("before:\n%s", statusText(r))
+	}
+
+	l.restartByHand("pi", "wg-lab")
+	l.restartByHand("nas", "wg-lab") // a spoke doesn't forward, and needn't
+	r = l.status(piHub, StatusOptions{})
+	for _, m := range r.Networks[0].Members {
+		want := []string(nil)
+		if m.Node == "pi" {
+			want = []string{"ipv4"}
+		}
+		if !slices.Equal(m.ForwardingOff, want) || m.State != MemberUp {
+			t.Errorf("%s: forwarding off %q, state %v", m.Node, m.ForwardingOff, m.State)
+		}
+	}
+	out := statusText(r)
+	for _, want := range []string{
+		"pi    10.99.0.3       up, forwarding is off\n",
+		"pi's wg-lab is a hub that doesn't forward, so the members it connects can't reach each other through it: wglink apply turns its forwarding on.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+	for _, k := range r.Networks[0].Links {
+		if k.State != LinkOK {
+			t.Errorf("link %s-%s: %v", k.A, k.B, k.State)
+		}
+	}
+	if r.AllOK() {
+		t.Error("AllOK with a hub that doesn't forward")
+	}
+
+	// The same once inventory and node disagree: the node's config is what
+	// is running. A network whose hub moves to pve1 isn't applied yet.
+	moved := strings.Replace(piHub, "hub: pi", "hub: pve1", 1)
+	if r := l.status(moved, StatusOptions{}); !slices.Equal(r.Networks[0].Members[2].ForwardingOff, []string{"ipv4"}) {
+		t.Errorf("hub moved in wglink.yaml only:\n%s", statusText(r))
+	}
+
+	l.apply(piHub, Options{})
+	if r := l.status(piHub, StatusOptions{}); !r.AllOK() || strings.Contains(statusText(r), "forward") {
+		t.Errorf("after the repair:\n%s", statusText(r))
+	}
+}
+
+// TestStatusHubForwardingFamilies: the note names the family that is off
+// when the other isn't; nothing is noted for what the node couldn't read.
+func TestStatusHubForwardingFamilies(t *testing.T) {
+	hub6 := base + "  lab: {members: [pve1, nas, pi], hub: pi, ipv6: auto}\n"
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, l *lab)
+		off   []string
+		note  string
+	}{
+		{"both", func(t *testing.T, l *lab) {}, []string{"ipv4", "ipv6"}, "up, forwarding is off\n"},
+		{"IPv6", func(t *testing.T, l *lab) { setForwarding(t, l, "pi", "wg-lab", "ipv4", "1\n") }, []string{"ipv6"}, "up, IPv6 forwarding is off\n"},
+		{"IPv4", func(t *testing.T, l *lab) { setForwarding(t, l, "pi", "wg-lab", "ipv6", "1\n") }, []string{"ipv4"}, "up, IPv4 forwarding is off\n"},
+		{"unknown", func(t *testing.T, l *lab) {
+			setForwarding(t, l, "pi", "wg-lab", "ipv4", "2\n")
+			setForwarding(t, l, "pi", "wg-lab", "ipv6", "-")
+		}, nil, "up\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := pingLab(t, hub6)
+			l.restartByHand("pi", "wg-lab")
+			c.setup(t, l)
+			r := l.status(hub6, StatusOptions{})
+			m := r.Networks[0].Members[2]
+			if !slices.Equal(m.ForwardingOff, c.off) || !strings.Contains(statusText(r), "10.99.0.3       "+c.note) || r.AllOK() != (c.off == nil) {
+				t.Errorf("pi: forwarding off %q, AllOK %v:\n%s", m.ForwardingOff, r.AllOK(), statusText(r))
 			}
 		})
 	}

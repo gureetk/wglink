@@ -72,15 +72,59 @@ func TestParseForwarding(t *testing.T) {
 				t.Fatal(err)
 			}
 			i := f.Ifaces["wg-lab"]
-			_, has4 := i.Forwarding["ipv4"]
-			_, has6 := i.Forwarding["ipv6"]
-			if i.Forwarding["ipv4"] != c.want4 || i.Forwarding["ipv6"] != c.want6 || has4 != c.have4 || has6 != c.have6 || len(i.Forwarding) > 2 {
-				t.Errorf("Forwarding = %v, want ipv4 %v (%v), ipv6 %v (%v)", i.Forwarding, c.want4, c.have4, c.want6, c.have6)
+			check := func(what string, got map[string]Forwarding) {
+				t.Helper()
+				_, has4 := got["ipv4"]
+				_, has6 := got["ipv6"]
+				if got["ipv4"] != c.want4 || got["ipv6"] != c.want6 || has4 != c.have4 || has6 != c.have6 || len(got) > 2 {
+					t.Errorf("%s: Forwarding = %v, want ipv4 %v (%v), ipv6 %v (%v)", what, got, c.want4, c.have4, c.want6, c.have6)
+				}
 			}
+			check("probe", i.Forwarding)
 			if !i.Up || i.Link != LinkWireGuard || (i.Pending == PendingArmed) != c.otherField {
 				t.Errorf("other fields: %+v", i)
 			}
+
+			// status.sh names the interface in each line, as in its others.
+			for _, state := range []string{"up\n(hidden)\t(none)\t51820\toff", "unread"} {
+				lines := []string{"@now 1", "@forwarding wg-lab ipv4 1", "@iface wg-lab " + state}
+				for _, l := range c.lines {
+					lines = append(lines, "@forwarding wg-lab "+l)
+				}
+				if c.otherField {
+					lines = append(lines, "@pending wg-lab armed")
+				}
+				lines = append(lines, "@end", "")
+				st, err := parseStatus([]byte(strings.Join(lines, "\n")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				is := st.Ifaces["wg-lab"]
+				check("status "+state, is.Forwarding)
+				if !is.Up || (is.Pending == PendingArmed) != c.otherField {
+					t.Errorf("status %s: other fields: %+v", state, is)
+				}
+			}
 		})
+	}
+
+	// status: a line for an interface that isn't up, or that status didn't
+	// report, or with no name, belongs to none.
+	for _, out := range []string{
+		"@now 1\n@iface wg-lab down\n@forwarding wg-lab ipv4 0\n@end\n",
+		"@now 1\n@iface wg-lab other\n@forwarding wg-lab ipv4 0\n@end\n",
+		"@now 1\n@iface wg-lab skipped\n@forwarding wg-lab ipv4 0\n@end\n",
+		"@now 1\n@iface wg-lab unread\n@forwarding wg-x ipv4 0\n@forwarding  ipv4 0\n@forwarding\n@forwarding ipv4 0\n@end\n",
+	} {
+		st, err := parseStatus([]byte(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, i := range st.Ifaces {
+			if len(i.Forwarding) > 0 {
+				t.Errorf("%q: %s: %v", out, name, i.Forwarding)
+			}
+		}
 	}
 
 	// A line before any "@iface" belongs to no interface.
@@ -168,6 +212,14 @@ func TestProbeReportsForwarding(t *testing.T) {
 				if got := facts.Ifaces["wg-lab"].Forwarding; len(got) != 0 {
 					t.Errorf("down: %v", got)
 				}
+				put(t, files.v4, "0\n")
+				st, err := n.Status(ctx, []string{"wg-lab"}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := st.Ifaces["wg-lab"]; got.Up || len(got.Forwarding) != 0 {
+					t.Errorf("status, down: %+v", got)
+				}
 
 				f.SetUp("wg-lab", false)
 				for _, c := range cases {
@@ -200,6 +252,28 @@ func TestProbeReportsForwarding(t *testing.T) {
 					}
 					if what := nodetest.Inert(string(out), true); what != "" {
 						t.Errorf("%s: probe printed %s", c.name, what)
+					}
+					// status reads it the same way.
+					out, err = n.run(ctx, "status", map[string]string{"WG_IFACES": "wg-lab", "WG_PING": ""})
+					if err != nil {
+						t.Fatalf("%s: status: %v", c.name, err)
+					}
+					st, err := parseStatus(out)
+					if err != nil {
+						t.Fatalf("%s: status: %v", c.name, err)
+					}
+					if got := st.Ifaces["wg-lab"].Forwarding; got["ipv4"] != c.want4 || got["ipv6"] != c.want6 {
+						t.Errorf("%s: status: %v, want ipv4 %v, ipv6 %v", c.name, got, c.want4, c.want6)
+					}
+					for _, l := range strings.Split(string(out), "\n") {
+						if rest, ok := strings.CutPrefix(l, "@forwarding "); ok {
+							if f := strings.Split(rest, " "); len(f) != 3 || f[0] != "wg-lab" || (f[1] != "ipv4" && f[1] != "ipv6") || (f[2] != "0" && f[2] != "1" && f[2] != "unknown") {
+								t.Errorf("%s: status printed %q", c.name, l)
+							}
+						}
+					}
+					if what := nodetest.Inert(string(out), true); what != "" {
+						t.Errorf("%s: status printed %s", c.name, what)
 					}
 					// The probe only reads.
 					for path, text := range map[string]string{files.v4: c.v4, files.v6: c.v6, files.all6: c.all6} {
@@ -250,6 +324,18 @@ func TestProbeForwardingOfReservedNames(t *testing.T) {
 	}
 	if got := facts.Ifaces["wg-lab"].Forwarding; got["ipv4"] != ForwardOff || got["ipv6"] != ForwardOff {
 		t.Errorf("wg-lab: %v", got)
+	}
+	st, err := n.Status(ctx, []string{"all", "default", "wg-lab"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, iface := range []string{"all", "default"} {
+		if got := st.Ifaces[iface].Forwarding; len(got) != 0 {
+			t.Errorf("status: %s: %v", iface, got)
+		}
+	}
+	if got := st.Ifaces["wg-lab"].Forwarding; got["ipv4"] != ForwardOff || got["ipv6"] != ForwardOff {
+		t.Errorf("status: wg-lab: %v", got)
 	}
 }
 

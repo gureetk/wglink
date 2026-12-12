@@ -268,20 +268,38 @@ func forwardReason(want wgconf.Interface, iface *node.Iface) string {
 	if !iface.Up || iface.Link != node.LinkWireGuard {
 		return ""
 	}
-	families := node.ForwardFamilies(want)
-	var off []string
+	if text := forwardingText(forwardingOff(want, iface.Forwarding)); text != "" {
+		return text + ", turn it on"
+	}
+	return ""
+}
+
+// forwardingOff returns the address families that config i forwards, as a
+// hub's (node.ForwardFamilies, the fact a write goes by), and that read,
+// what a node reported for its interface, has as off; and how many i
+// forwards. A family the node couldn't read isn't off: wglink changes
+// nothing it can't read.
+func forwardingOff(i wgconf.Interface, read map[string]node.Forwarding) (off []string, of int) {
+	families := node.ForwardFamilies(i)
 	for _, family := range families {
-		if iface.Forwarding[family] == node.ForwardOff {
+		if read[family] == node.ForwardOff {
 			off = append(off, family)
 		}
 	}
+	return off, len(families)
+}
+
+// forwardingText says which of the of address families a hub forwards are
+// off: "forwarding is off" for all of them, or the one that is,
+// "IPv6 forwarding is off"; "" for none.
+func forwardingText(off []string, of int) string {
 	switch {
 	case len(off) == 0:
 		return ""
-	case len(off) < len(families):
-		return map[string]string{"ipv4": "IPv4", "ipv6": "IPv6"}[off[0]] + " forwarding is off, turn it on"
+	case len(off) < of:
+		return map[string]string{"ipv4": "IPv4", "ipv6": "IPv6"}[off[0]] + " forwarding is off"
 	}
-	return "forwarding is off, turn it on"
+	return "forwarding is off"
 }
 
 // checkSameKeys makes two members with one public key a problem. Each other

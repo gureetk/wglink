@@ -232,7 +232,7 @@ func StatusSummary(r *Report) string {
 	if len(r.Errors) > 0 {
 		s += sanitize.Line(fmt.Sprintf(" Couldn't reach %s.", strings.Join(slices.Sorted(maps.Keys(r.Errors)), ", ")))
 	}
-	var armed, stale []string
+	var armed, stale, hubs []string
 	for _, n := range r.Networks {
 		for _, m := range n.Members {
 			name := m.Node + "'s " + n.Iface
@@ -242,6 +242,9 @@ func StatusSummary(r *Report) string {
 			case node.PendingStale:
 				stale = append(stale, name)
 			}
+			if len(m.ForwardingOff) > 0 {
+				hubs = append(hubs, name)
+			}
 		}
 	}
 	if len(armed) > 0 {
@@ -250,17 +253,22 @@ func StatusSummary(r *Report) string {
 	if len(stale) > 0 {
 		s += sanitize.Line(fmt.Sprintf(" A change to %s wasn't confirmed, and no timer will undo it: wglink apply settles it.", strings.Join(stale, ", ")))
 	}
+	if n := len(hubs); n > 0 {
+		s += sanitize.Line(fmt.Sprintf(" %s %s, so the members %s connects can't reach each other through %s: wglink apply turns %s forwarding on.",
+			strings.Join(hubs, ", "), Plural(n, "is a hub that doesn't forward", "are hubs that don't forward"), Plural(n, "it", "they"), Plural(n, "it", "them"), Plural(n, "its", "their")))
+	}
 	return s
 }
 
 // AllOK reports whether every link is ok and every member wglink asks
 // about is up, which a member whose node couldn't be reached isn't: a
 // network of one member has no link to judge, but its node can be
-// unreachable or its interface down.
+// unreachable or its interface down. A hub must forward: the links to it
+// can all be ok while the members behind it can't reach each other.
 func (r *Report) AllOK() bool {
 	for _, n := range r.Networks {
 		for _, m := range n.Members {
-			if m.State != MemberUp && m.State != MemberManual {
+			if m.State != MemberUp && m.State != MemberManual || len(m.ForwardingOff) > 0 {
 				return false
 			}
 		}
@@ -426,6 +434,9 @@ func memberStatus(st Style, m *MemberReport) string {
 	}
 	if m.Drift {
 		s += ", " + st.Yellow("edited on the node since the last apply")
+	}
+	if len(m.ForwardingOff) > 0 {
+		s += ", " + st.Yellow(forwardingText(m.ForwardingOff, max(m.forwards, len(m.ForwardingOff))))
 	}
 	return s
 }

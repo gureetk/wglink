@@ -483,7 +483,7 @@ func TestMaskingAllDump(t *testing.T) {
 // it, and returns everything it printed.
 func runScript(t testing.TB, f *nodetest.Fake, name string, vars map[string]string) []byte {
 	t.Helper()
-	vars["WG_DIR"], vars["WG_SERVICE"] = f.Dir, "none"
+	vars["WG_DIR"], vars["WG_SERVICE"], vars["WG_SYSCTL"] = f.Dir, "none", sysctlDir
 	script, err := build(name, vars)
 	if err != nil {
 		t.Fatal(err)
