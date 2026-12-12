@@ -260,6 +260,12 @@ func parseProbe(out []byte) (*Facts, error) {
 					cur.Pending = PendingArmed
 				}
 			}
+		case "pendingload":
+			// Anything but the two words reads as not loaded, for which
+			// the plan restarts.
+			if cur != nil {
+				cur.PendingLoad = map[string]PendingLoad{"loaded": Loaded, "live": LoadsLive}[d.arg]
+			}
 		case "confpub":
 			if cur != nil {
 				cur.setKey(&cur.ConfPub, "config", d.arg)
