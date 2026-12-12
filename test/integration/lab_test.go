@@ -289,7 +289,8 @@ func (l *lab) rootWrite(path, text string) {
 
 // startSSHD starts an sshd for node name on addr:port, as root through run,
 // that lets the lab's key in as root, and waits until it accepts connections.
-func (l *lab) startSSHD(name string, run []string, addr string, port int) *sshServer {
+// Lines in extra go into its sshd_config as well.
+func (l *lab) startSSHD(name string, run []string, addr string, port int, extra ...string) *sshServer {
 	l.t.Helper()
 	l.sshClient()
 	home := filepath.Join(l.work, name)
@@ -307,7 +308,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 UsePAM no
 StrictModes no
-`, s.addr, home, s.pidFile, l.work))
+%s`, s.addr, home, s.pidFile, l.work, strings.Join(append(extra, ""), "\n")))
 	s.start(l)
 	return s
 }
@@ -401,12 +402,12 @@ func (l *lab) addSSHHostNode(name, iface string) (*sshServer, bool) {
 }
 
 // sshHostNode adds this machine as a node reached over SSH, with the given
-// service setting.
-func (l *lab) sshHostNode(name, iface, service string) *sshServer {
+// service setting. Lines in extra go into its sshd_config.
+func (l *lab) sshHostNode(name, iface, service string, extra ...string) *sshServer {
 	l.t.Helper()
 	l.hostMachine(name, iface)
 	l.root("mkdir", "-p", "/run/sshd")
-	sshd := l.startSSHD(name, sudo(), lanHost, 2222)
+	sshd := l.startSSHD(name, sudo(), lanHost, 2222, extra...)
 	l.t.Cleanup(func() {
 		if out, err := l.tryRoot("cat", sshd.pidFile); err == nil {
 			l.tryRoot("kill", strings.TrimSpace(out))
