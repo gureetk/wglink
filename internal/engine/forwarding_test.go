@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/node"
 	"github.com/gureetk/wglink/internal/runner"
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // F-01: a hub that something other than wglink started, as an rc script at
@@ -600,5 +602,43 @@ func TestStatusHubForwardingFamilies(t *testing.T) {
 				t.Errorf("pi: forwarding off %q, AllOK %v:\n%s", m.ForwardingOff, r.AllOK(), statusText(r))
 			}
 		})
+	}
+}
+
+// TestForwardReason: only a hub's interface that is up as a WireGuard
+// interface, with a family it forwards read as off, is a reason; the
+// probe reports forwarding only for a link that is up, and this holds
+// without that too.
+func TestForwardReason(t *testing.T) {
+	hub := wgconf.Interface{Forward: true, Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.1/24")}}
+	hub6 := hub
+	hub6.Addresses = append(hub6.Addresses, netip.MustParsePrefix("fd00:99::1/64"))
+	spoke := hub
+	spoke.Forward = false
+	hooks := hub
+	hooks.ForwardHooks = true
+	off := map[string]node.Forwarding{"ipv4": node.ForwardOff, "ipv6": node.ForwardOff}
+	for _, c := range []struct {
+		name  string
+		want  wgconf.Interface
+		iface node.Iface
+		text  string
+	}{
+		{"hub", hub, node.Iface{Up: true, Link: node.LinkWireGuard, Forwarding: off}, "forwarding is off, turn it on"},
+		{"IPv6 hub", hub6, node.Iface{Up: true, Link: node.LinkWireGuard, Forwarding: off}, "forwarding is off, turn it on"},
+		{"IPv6 hub, IPv4 on", hub6, node.Iface{Up: true, Link: node.LinkWireGuard, Forwarding: map[string]node.Forwarding{"ipv4": node.ForwardOn, "ipv6": node.ForwardOff}}, "IPv6 forwarding is off, turn it on"},
+		{"IPv4 hub, IPv6 off", hub, node.Iface{Up: true, Link: node.LinkWireGuard, Forwarding: map[string]node.Forwarding{"ipv4": node.ForwardOn, "ipv6": node.ForwardOff}}, ""},
+		{"down", hub, node.Iface{Link: node.LinkWireGuard, Forwarding: off}, ""},
+		{"not WireGuard", hub, node.Iface{Up: true, Link: node.LinkOther, Forwarding: off}, ""},
+		{"kind unknown", hub, node.Iface{Up: true, Link: node.LinkUnknown, Forwarding: off}, ""},
+		{"spoke", spoke, node.Iface{Up: true, Link: node.LinkWireGuard, Forwarding: off}, ""},
+		{"hooks", hooks, node.Iface{Up: true, Link: node.LinkWireGuard, Forwarding: off}, ""},
+		{"unknown", hub, node.Iface{Up: true, Link: node.LinkWireGuard, Forwarding: map[string]node.Forwarding{"ipv4": node.ForwardUnknown}}, ""},
+		{"not reported", hub, node.Iface{Up: true, Link: node.LinkWireGuard}, ""},
+		{"on", hub, node.Iface{Up: true, Link: node.LinkWireGuard, Forwarding: map[string]node.Forwarding{"ipv4": node.ForwardOn}}, ""},
+	} {
+		if got := forwardReason(c.want, &c.iface); got != c.text {
+			t.Errorf("%s: %q, want %q", c.name, got, c.text)
+		}
 	}
 }
