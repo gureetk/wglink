@@ -34,7 +34,9 @@ func (a *app) newStatusCmd() *cobra.Command {
 A link is ok after a handshake in the last 3 minutes or a ping reply through
 the tunnel. wglink pings each link from one end unless --no-ping is set; a
 node without ping tests nothing, and status says so. Each member's line
-also says when a change an apply made there waits for its confirmation.
+also says when a change an apply made there waits for its confirmation,
+and when a hub's interface doesn't forward, as after a start that wglink
+didn't make; wglink apply turns its forwarding on.
 
 With --local, or when no wglink.yaml is found, status shows this machine's
 WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
@@ -104,7 +106,7 @@ WireGuard interfaces instead, naming peers from the configs wglink wrote.`,
 	fl.StringSliceVar(&f.nets, "net", nil, "only these networks (repeatable)")
 	fl.BoolVar(&f.noPing, "no-ping", false, "judge links by handshakes alone")
 	fl.BoolVar(&f.json, "json", false, "print JSON")
-	fl.BoolVar(&f.mustOK, "exit-code", false, "exit with status 2 unless every link is ok, every node was reached and every member is up")
+	fl.BoolVar(&f.mustOK, "exit-code", false, "exit with status 2 unless every link is ok, every node was reached, every member is up and every hub forwards")
 	fl.BoolVar(&f.local, "local", false, "show this machine's interfaces instead of wglink.yaml's networks")
 	cmd.MarkFlagsMutuallyExclusive("net", "local")
 	return cmd
@@ -147,6 +149,9 @@ type memberOut struct {
 	// "armed" or "stale" while a change waits for its confirmation.
 	Pending string `json:"pending,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// A hub's address families ("ipv4", "ipv6") that its interface
+	// doesn't forward, as after a start that wglink didn't make.
+	ForwardingOff []string `json:"forwarding_off,omitempty"`
 }
 
 type healthOut struct {
@@ -203,7 +208,7 @@ func reportJSON(r *engine.Report) statusOut {
 			no.Subnet = n.Subnet.String()
 		}
 		for _, m := range n.Members {
-			mo := memberOut{Node: m.Node, State: string(m.State), Drift: m.Drift, Pending: pendingJSON(m.Pending), Note: m.Note}
+			mo := memberOut{Node: m.Node, State: string(m.State), Drift: m.Drift, Pending: pendingJSON(m.Pending), Note: m.Note, ForwardingOff: m.ForwardingOff}
 			if m.Addr.IsValid() {
 				mo.Address = m.Addr.String()
 				if m.Addr6.IsValid() {

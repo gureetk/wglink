@@ -45,8 +45,9 @@ main() {
 # is "up" (followed by wg's dump), "down" (no link of that name), "other"
 # (a link that wg doesn't list, so not WireGuard), "unread" (up, but wg
 # can't show it) or "skipped" (a name wglink doesn't read, which only the
-# list of every interface can hold); then the config, if wglink wrote it,
-# and a change that waits for its confirmation.
+# list of every interface can hold); for one that is up, whether it
+# forwards; then the config, if wglink wrote it, and a change that waits
+# for its confirmation.
 status_iface() {
 	case $1 in
 	-* | . | .. | *[!a-zA-Z0-9_=+.-]*)
@@ -67,8 +68,10 @@ status_iface() {
 	elif d=$(wg show "$1" dump 2>/dev/null); then
 		out "@iface $1 up"
 		printf '%s\n' "$d" | mask_dump | raw
+		forwarding "$1" "@forwarding $1"
 	else
 		out "@iface $1 unread"
+		forwarding "$1" "@forwarding $1"
 	fi
 	# Only a config wglink wrote leaves this node.
 	if [ -f "$WG_DIR/$1.conf" ] && is_managed "$WG_DIR/$1.conf"; then

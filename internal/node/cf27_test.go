@@ -9,6 +9,7 @@ import (
 
 	"github.com/gureetk/wglink/internal/nodetest"
 	"github.com/gureetk/wglink/internal/runner"
+	"github.com/gureetk/wglink/internal/wgconf"
 )
 
 // Tests for CF-27: defaults that failed open. A missing or unreadable value
@@ -77,6 +78,14 @@ func TestScriptsNeedTheirLastLine(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, func(n Node) error { _, err := n.Remove(ctx, "wg-lab"); return err }},
+		{"Forward", "@forwarded", 1, func(t *testing.T, e *env) {
+			withKey(t, e)
+			if _, err := e.n.Write(ctx, Write{Iface: "wg-lab", Config: renderedHub(false)}); err != nil {
+				t.Fatal(err)
+			}
+		}, func(n Node) error {
+			return n.Forward(ctx, "wg-lab", renderedHub(false), wgconf.Public(renderedHub(false)))
+		}},
 		{"Probe", "@end", 1, nil, func(n Node) error { _, err := n.Probe(ctx, []string{"wg-lab"}); return err }},
 		{"Status", "@end", 1, nil, func(n Node) error { _, err := n.Status(ctx, []string{"wg-lab"}, nil); return err }},
 		{"Discover, first run", "@end", 1, pve, func(n Node) error { _, _, err := n.Discover(ctx); return err }},

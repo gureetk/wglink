@@ -761,7 +761,23 @@ Notable changes to wglink. The format follows
   under systemd a drop-in for `wg-quick@IFACE` turns it on each time the
   unit starts. A hub's config marks it with a comment instead, and the next
   `apply` moves older hubs over live. A manual hub's exported config keeps
-  the `PostUp` lines.
+  the `PostUp` lines. On a node without systemd, or with `service: none`,
+  a start that wglink doesn't make, such as `wg-quick up` by hand or an rc
+  script at boot, leaves the hub's forwarding off, as the hook no longer
+  turns it on; `plan` and `status` show that, and `apply` turns it on
+  (next entry).
+- A hub whose interface something other than wglink started, as above, ran
+  without forwarding, so its spokes couldn't reach each other, while `plan`
+  said "Everything is up to date", `status --exit-code` found every link
+  ok and `apply` changed nothing. Nodes now report each interface's
+  forwarding, as `0`, `1` or `unknown` and nothing else of the file. `plan`
+  lists such a hub as a live change, "forwarding is off, turn it on" (or
+  which of IPv4 and IPv6 is off), which `plan --exit-code` counts; `apply`
+  turns forwarding on under the node's lock and changes nothing else: no
+  file, no restart or reload, no timer. `status` notes it on the hub's line
+  and under the report, `status --json` lists the families in the member's
+  `forwarding_off`, and `status --exit-code` exits 2 until the hub
+  forwards.
 - Two wglink commands on one inventory could undo each other's work. The
   lock file beside the state file was held only while a command wrote, and
   only by `apply`, `export` and `state rebuild`:

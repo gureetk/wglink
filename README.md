@@ -364,11 +364,19 @@ AppArmor confines wg-quick and its `PostUp` hooks can't:
   `/etc/systemd/system/wg-quick@IFACE.service.d/wglink-forwarding.conf`, and
   removes with the interface or when the node stops being the hub.
 
-On a node without systemd, if you bring the interface up yourself with
-`wg-quick`, turn forwarding on too, as in
-`sysctl -w net.ipv4.conf.wg-road.forwarding=1`. A manual hub's exported
-config still turns it on with `PostUp` lines, since wglink can't run
-anything there.
+Something else that brings the interface up, such as `wg-quick up` by hand
+or an rc script at boot on a node without systemd, makes it anew with
+forwarding off, and the spokes can't reach each other through the hub.
+`plan` then lists the hub: "forwarding is off, turn it on (live)", counted
+as a change, so `plan --exit-code` exits 2 for it. `status` notes it on the
+hub's line ("forwarding is off", or which of IPv4 and IPv6 is), says so
+under the report, and its `--exit-code` exits 2 until it is on. `apply`
+turns it on, and nothing else: it writes no file and doesn't restart or
+reload the interface, so there is no change for the node's timer to undo,
+and it sets none. Until then, or for good, you can turn it on yourself, as
+in `sysctl -w net.ipv4.conf.wg-road.forwarding=1` after `wg-quick up`. A
+manual hub's exported config still turns it on with `PostUp` lines, since
+wglink can't run anything there.
 
 Hubs set up by wglink 0.4 or earlier have those `PostUp` lines. For them,
 `plan` shows "forwarding set outside wg-quick", and `apply` moves them over
@@ -875,15 +883,17 @@ Each member's line says `up`, `down`, `unreachable`, `not applied yet` or
 `manual`, and what else is known: a link under the network's interface
 name that isn't WireGuard (`down`, and its links `missing`), an interface
 that `wg` can't show (its links are judged from the other end), a hand
-edit since the last apply, and a change an apply couldn't confirm, which
+edit since the last apply, a change an apply couldn't confirm, which
 the node's timer undoes unless an apply settles it first (step 5 of
-[How it works](#how-it-works)).
+[How it works](#how-it-works)), and a hub whose interface doesn't forward
+(see [Hub and spoke](#hub-and-spoke)).
 
 For scripts and monitoring:
 
 ```sh
 wglink status --exit-code     # exits 2 unless every link is ok, every node
-                              # was reached and every member is up
+                              # was reached, every member is up and
+                              # every hub forwards
 wglink status --json          # stable JSON: states, handshake ages, round trips, bytes
 wglink status --net lab       # only some networks
 ```
@@ -895,7 +905,9 @@ stderr that says which `wglink.yaml` it took (see "The inventory"), and
 cron mails it each time.
 
 In the JSON, a member's `pending` is `armed` or `stale` while a change waits
-for its confirmation, and its `note` says what else is known.
+for its confirmation, its `forwarding_off` lists the address families
+(`ipv4`, `ipv6`) a hub's interface doesn't forward, and its `note` says
+what else is known.
 
 On a node, `sudo wglink status --local` shows that machine's WireGuard
 interfaces without needing the inventory. Peers are named from the comments
@@ -970,13 +982,13 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
 
 1. **Probe.** For `plan`, wglink connects to every node in parallel and runs
    a read-only script that reports addresses, routes, UDP ports in use,
-   WireGuard interfaces, and the configs wglink wrote there, with keys and
-   any line wglink didn't write left out (see "Security"). If `wg` can't
-   list its interfaces on a node, `plan` reports that as a problem and
-   names the command to check there: wglink then can't tell which UDP ports
-   on the node are WireGuard's, its own included. That happens on Ubuntu
-   26.04 while a `/run/wireguard` directory exists, which AppArmor's
-   profile for `wg` may not read.
+   WireGuard interfaces and whether each forwards, and the configs wglink
+   wrote there, with keys and any line wglink didn't write left out (see
+   "Security"). If `wg` can't list its interfaces on a node, `plan` reports
+   that as a problem and names the command to check there: wglink then
+   can't tell which UDP ports on the node are WireGuard's, its own
+   included. That happens on Ubuntu 26.04 while a `/run/wireguard`
+   directory exists, which AppArmor's profile for `wg` may not read.
 2. **Resolve.** Pinned values come first, then values recorded from earlier
    runs, then new picks that avoid everything the nodes reported. Each
    network is resolved on its own. One that can't be, as when its subnet
@@ -1001,7 +1013,10 @@ NETWORKS       network lab   wg-lab   10.99.0.0/24   udp/51820
      what it did as it is. The plan line says "settings in [Interface] that
      wglink doesn't write", without the line.
 
-   The plan marks each member `live` or `restart`, with the reason.
+   The plan marks each member `live` or `restart`, with the reason. A hub
+   whose interface is up without forwarding, as after a start wglink
+   didn't make, is a `live` change that only turns forwarding on ("forwarding
+   is off, turn it on"), with nothing written and no timer.
    A config whose hash no longer matches the last
    apply was edited by hand, unless it is exactly the config wglink would
    write: then an apply stopped after putting it in place and before
@@ -1194,10 +1209,12 @@ can't hold wglink up.
   private key, and `plan` asks for `--adopt` as before. A config's listen
   port goes as a number, also from a line wglink hides: `wireguard-go` on a
   host without IPv6 reports port 0, and `plan` needs the port to know it's
-  the interface's own. When a unit fails to start, a node sends the
-  journal lines of that start alone, not earlier ones, where `wg-quick`
-  logged the hooks of a config wglink didn't write. The node scripts run in
-  the C locale, so a byte that isn't UTF-8 can't make them miss a line.
+  the interface's own. Of an interface's forwarding, a node sends only
+  `0`, `1` or `unknown`, never what the file holds. When a unit fails to
+  start, a node sends the journal lines of that start alone, not earlier
+  ones, where `wg-quick` logged the hooks of a config wglink didn't write.
+  The node scripts run in the C locale, so a byte that isn't UTF-8 can't
+  make them miss a line.
 - **Damaged key files refused, not quoted.** `wg` quotes a key it can't read
   in its error message. Before a node puts its private key and preshared
   keys into a config, it checks each file with `wg pubkey`, which never

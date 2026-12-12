@@ -67,7 +67,8 @@ func TestHandEditedPeerSection(t *testing.T) {
 
 // A hub that wglink 0.4 set up, whose IPv6 forwarding hook was deleted by
 // hand: moving it to the hub line stays live, and the node turns IPv6
-// forwarding on itself, as it does for every hub.
+// forwarding on itself, as it does for every hub. The plan says that IPv6
+// forwarding is off there (F-01).
 func TestOlderHubWithoutItsIPv6Hook(t *testing.T) {
 	const hub6 = base + "  lab: {members: [pve1, nas, pi], hub: pve1, ipv6: fd00:99::/64}\n"
 	l := newLab(t, "pve1", "nas", "pi")
@@ -84,7 +85,7 @@ func TestOlderHubWithoutItsIPv6Hook(t *testing.T) {
 	st.Save(l.dir)
 
 	_, p := l.plan(hub6, Options{})
-	if m := members(p, "lab")["pve1"]; m.Action != Live || !slices.Equal(m.Reasons, []string{"forwarding set outside wg-quick"}) {
+	if m := members(p, "lab")["pve1"]; m.Action != Live || m.forwardOnly || !slices.Equal(m.Reasons, []string{"forwarding set outside wg-quick", "IPv6 forwarding is off, turn it on"}) {
 		t.Fatalf("plan:\n%s", render(p))
 	}
 	l.apply(hub6, Options{})

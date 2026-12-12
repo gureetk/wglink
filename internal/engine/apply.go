@@ -173,8 +173,15 @@ func (s *Session) Apply(ctx context.Context, p *Plan, logf Logf) error {
 			text := wgconf.Render(mp.config(p.keys[np.Name]))
 			sm := sn.Member(mp.Node)
 			sm.IP, sm.PubKey = mp.Addr, p.keys[np.Name][mp.Node]
-			if mp.Action == Keep {
+			if mp.Action == Keep || mp.forwardOnly {
+				// Nothing to write: the config there is this one. A hub
+				// that doesn't forward only gets forwarding turned on.
 				sm.Applied = wgconf.Hash(text)
+				if mp.forwardOnly {
+					if err := s.forward(ctx, np, mp, text, logf); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 			// The state file records the member, and the network's
@@ -288,6 +295,27 @@ func (s *Session) write(ctx context.Context, p *Plan, np *NetPlan, mp *MemberPla
 	}
 	verb := map[Action]string{Create: "created", Live: "updated live", Restart: "restarted", Start: "started"}[mp.Action]
 	logf("%s: %s %s", mp.Node, verb, np.Iface)
+	return nil
+}
+
+// forward turns on forwarding for a hub's interface that the plan found up
+// without it, and changes nothing else there (node.Forward): no file, no
+// unit and no timer, and a change that waits for its confirmation stays
+// as it is. It sets no timer to undo it and confirms nothing over a new
+// connection, as a write does: turning forwarding on changes no address,
+// route, port or key, so it can't cut wglink off from the node, and there
+// is no file to put back. The node turns it on only over the config the
+// plan saw, on an interface that is still up, and otherwise changes
+// nothing and returns a *node.StaleError.
+func (s *Session) forward(ctx context.Context, np *NetPlan, mp *MemberPlan, text []byte, logf Logf) error {
+	nd, err := s.Node(mp.Node)
+	if err != nil {
+		return err
+	}
+	if err := s.timed(ctx, func(ctx context.Context) error { return nd.Forward(ctx, np.Iface, text, mp.was.Config) }); err != nil {
+		return fmt.Errorf("turning on forwarding for %s on %s: %w", np.Iface, mp.Node, err)
+	}
+	logf("%s: turned on forwarding for %s", mp.Node, np.Iface)
 	return nil
 }
 

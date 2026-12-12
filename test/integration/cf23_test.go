@@ -91,8 +91,10 @@ func TestHandEditedHub(t *testing.T) {
 	if mtu() != "1300" || fwd() != "0" {
 		t.Fatalf("after the hand restart: mtu %s, forwarding %s", mtu(), fwd())
 	}
+	// The hand restart left forwarding off too, and the plan says so (F-01);
+	// the restart turns it on with the rest.
 	plan := l.wglink("plan")
-	if !strings.Contains(plan, "settings in [Interface] that wglink doesn't write (restart)") || strings.Contains(plan, "1300") || strings.Contains(plan, "by hand") {
+	if !strings.Contains(plan, "settings in [Interface] that wglink doesn't write, forwarding is off, turn it on (restart)") || strings.Contains(plan, "1300") || strings.Contains(plan, "by hand") {
 		t.Errorf("plan doesn't restart the hub, or shows the edit:\n%s", plan)
 	}
 	index := l.ifindex("alpha", "wg-hub")

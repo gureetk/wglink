@@ -97,6 +97,9 @@ probe_iface() {
 		kind=$(link_kind "$1")
 		out "@link $kind"
 		if [ "$kind" = wireguard ] && ! reserved "$1" && pub=$(wg show "$1" public-key 2>/dev/null); then out "@livepub $pub"; fi
+		# Whether it forwards, for a hub that something other than wglink
+		# started without turning that on.
+		forwarding "$1" "@forwarding"
 	fi
 	# A change write.sh made with a timer that was neither confirmed nor
 	# undone since, or that the timer's script hasn't finished undoing.

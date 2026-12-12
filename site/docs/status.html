@@ -116,12 +116,14 @@ couldn't be reached again&quot;).</p>
 <code>manual</code>, and what else is known: a link under the network's interface
 name that isn't WireGuard (<code>down</code>, and its links <code>missing</code>), an interface
 that <code>wg</code> can't show (its links are judged from the other end), a hand
-edit since the last apply, and a change an apply couldn't confirm, which
+edit since the last apply, a change an apply couldn't confirm, which
 the node's timer undoes unless an apply settles it first (step 5 of
-<a href="how-it-works.html">How it works</a>).</p>
+<a href="how-it-works.html">How it works</a>), and a hub whose interface doesn't forward
+(see <a href="hub-and-spoke.html">Hub and spoke</a>).</p>
 <p>For scripts and monitoring:</p>
 <pre><code class="language-sh">wglink status --exit-code     # exits 2 unless every link is ok, every node
-                              # was reached and every member is up
+                              # was reached, every member is up and
+                              # every hub forwards
 wglink status --json          # stable JSON: states, handshake ages, round trips, bytes
 wglink status --net lab       # only some networks
 </code></pre>
@@ -131,7 +133,9 @@ the inventory's directory without them, every command prints a line on
 stderr that says which <code>wglink.yaml</code> it took (see &quot;The inventory&quot;), and
 cron mails it each time.</p>
 <p>In the JSON, a member's <code>pending</code> is <code>armed</code> or <code>stale</code> while a change waits
-for its confirmation, and its <code>note</code> says what else is known.</p>
+for its confirmation, its <code>forwarding_off</code> lists the address families
+(<code>ipv4</code>, <code>ipv6</code>) a hub's interface doesn't forward, and its <code>note</code> says
+what else is known.</p>
 <p>On a node, <code>sudo wglink status --local</code> shows that machine's WireGuard
 interfaces without needing the inventory. Peers are named from the comments
 wglink writes in its configs; an interface whose config wglink didn't write

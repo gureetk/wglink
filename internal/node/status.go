@@ -44,6 +44,9 @@ type IfaceStatus struct {
 	Skipped bool
 	// Pending: a change an apply made and couldn't confirm.
 	Pending Pending
+	// Forwarding: whether the interface forwards, by address family, for
+	// one that is up, read as the probe reads it (Iface.Forwarding).
+	Forwarding map[string]Forwarding
 }
 
 // PeerStatus is one peer line from wg show dump.
@@ -136,6 +139,15 @@ func parseStatus(out []byte) (*Status, error) {
 				case "stale":
 					st.Pending = PendingStale
 				}
+			}
+		case "forwarding":
+			// IFACE FAMILY STATE, for an interface that is up.
+			name, rest, _ := strings.Cut(d.arg, " ")
+			if st := s.Ifaces[sanitize.Line(name)]; st != nil && st.Up {
+				if st.Forwarding == nil {
+					st.Forwarding = map[string]Forwarding{}
+				}
+				setForwarding(st.Forwarding, rest)
 			}
 		case "noping":
 			s.NoPing = true

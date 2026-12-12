@@ -90,11 +90,19 @@ drop-in that wglink adds,
 <code>/etc/systemd/system/wg-quick@IFACE.service.d/wglink-forwarding.conf</code>, and
 removes with the interface or when the node stops being the hub.</li>
 </ul>
-<p>On a node without systemd, if you bring the interface up yourself with
-<code>wg-quick</code>, turn forwarding on too, as in
-<code>sysctl -w net.ipv4.conf.wg-road.forwarding=1</code>. A manual hub's exported
-config still turns it on with <code>PostUp</code> lines, since wglink can't run
-anything there.</p>
+<p>Something else that brings the interface up, such as <code>wg-quick up</code> by hand
+or an rc script at boot on a node without systemd, makes it anew with
+forwarding off, and the spokes can't reach each other through the hub.
+<code>plan</code> then lists the hub: &quot;forwarding is off, turn it on (live)&quot;, counted
+as a change, so <code>plan --exit-code</code> exits 2 for it. <code>status</code> notes it on the
+hub's line (&quot;forwarding is off&quot;, or which of IPv4 and IPv6 is), says so
+under the report, and its <code>--exit-code</code> exits 2 until it is on. <code>apply</code>
+turns it on, and nothing else: it writes no file and doesn't restart or
+reload the interface, so there is no change for the node's timer to undo,
+and it sets none. Until then, or for good, you can turn it on yourself, as
+in <code>sysctl -w net.ipv4.conf.wg-road.forwarding=1</code> after <code>wg-quick up</code>. A
+manual hub's exported config still turns it on with <code>PostUp</code> lines, since
+wglink can't run anything there.</p>
 <p>Hubs set up by wglink 0.4 or earlier have those <code>PostUp</code> lines. For them,
 <code>plan</code> shows &quot;forwarding set outside wg-quick&quot;, and <code>apply</code> moves them over
 live, without restarting the tunnel.</p>

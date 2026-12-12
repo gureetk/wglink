@@ -296,25 +296,6 @@ restart() {
 	systemctl restart "$1"
 }
 
-# forward_file FAMILY prints the file that turns on forwarding for WG_IFACE
-# alone: IPv4's, or IPv6's, which kernels have from Linux 6.17 on (older
-# ones forward IPv6 only for the whole machine).
-forward_file() {
-	case $1 in
-	ipv4) out "$WG_SYSCTL/net/ipv4/conf/$WG_IFACE/forwarding" ;;
-	ipv6) out "$WG_SYSCTL/net/ipv6/conf/$WG_IFACE/force_forwarding" ;;
-	esac
-}
-
-# forward turns on forwarding for a hub's interface, which is up by now.
-forward() {
-	for family in $WG_FORWARD; do
-		f=$(forward_file "$family")
-		if [ "$family" = ipv6 ] && [ ! -e "$f" ]; then continue; fi
-		echo 1 >"$f" || die "couldn't turn on forwarding for $WG_IFACE"
-	done
-}
-
 # dropin_text prints the drop-in that has systemd turn on a hub's forwarding
 # each time wg-quick@IFACE starts, as forward does. Systemd runs it outside
 # wg-quick, so AppArmor's profile for wg-quick doesn't apply. "-" keeps the
@@ -326,7 +307,7 @@ dropin_text() {
 	out "# this file when $WG_IFACE stops being a hub or is removed."
 	out "[Service]"
 	for family in $WG_FORWARD; do
-		f=$(forward_file "$family")
+		f=$(forward_file "$family" "$WG_IFACE")
 		case $family in
 		ipv4) out "ExecStartPost=-/bin/sh -c 'echo 1 > $f'" ;;
 		ipv6) out "ExecStartPost=-/bin/sh -c 'if [ -e $f ]; then echo 1 > $f; fi'" ;;

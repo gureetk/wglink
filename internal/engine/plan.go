@@ -103,6 +103,11 @@ type MemberPlan struct {
 	// with a placeholder for each peer key apply makes first (see config).
 	was  *node.Iface
 	want wgconf.Interface
+
+	// forwardOnly: a hub whose config is as planned, and whose interface
+	// is up without forwarding, as after a start that wglink didn't make.
+	// Apply turns forwarding on there and writes nothing (Session.forward).
+	forwardOnly bool
 }
 
 // Removal is an interface wglink wrote that should no longer exist.

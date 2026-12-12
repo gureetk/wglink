@@ -4,6 +4,7 @@ package integration
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -48,6 +49,75 @@ func TestHub(t *testing.T) {
 	}
 	l.ping("bravo", addrs["charlie"])
 	l.ping("charlie", addrs["bravo"])
+}
+
+// TestHubStartedByHand is the final check's s22 (F-01): a hub on a node
+// without systemd that something other than wglink starts, as an rc script
+// at boot or "wg-quick up" by hand, comes up without forwarding, and its
+// spokes can't reach each other through it. plan lists it as a live
+// change, status notes it, and apply turns forwarding on and changes
+// nothing else: the interface isn't made anew, and the config and the
+// state file stay as they are.
+func TestHubStartedByHand(t *testing.T) {
+	l := newLab(t)
+	l.addExecNode("alpha", 1)
+	l.addExecNode("bravo", 2)
+	l.addExecNode("charlie", 3)
+	l.wglink("connect", "alpha", "bravo", "charlie", "--name", "hub", "--hub", "alpha")
+	l.wglink("apply", "--yes")
+	addrs := l.addrs("hub")
+	l.ping("bravo", addrs["charlie"])
+	forwarding := func() string {
+		t.Helper()
+		return strings.TrimSpace(l.mustOn("alpha", "cat", "/proc/sys/net/ipv4/conf/wg-hub/forwarding"))
+	}
+
+	l.mustOn("alpha", "wg-quick", "down", "wg-hub")
+	l.mustOn("alpha", "wg-quick", "up", "wg-hub")
+	if got := forwarding(); got != "0" {
+		t.Fatalf("forwarding after wg-quick up = %q", got)
+	}
+	if out, err := l.on("bravo", "ping", "-c", "2", "-W", "1", addrs["charlie"]); err == nil {
+		t.Errorf("bravo reaches charlie through a hub that doesn't forward:\n%s", out)
+	}
+
+	out, err := l.tryWglink("plan", "--exit-code")
+	if code := exitCode(err); code != 2 || !strings.Contains(out, "~ alpha") || !strings.Contains(out, "forwarding is off, turn it on (live)") || !strings.Contains(out, "0 to create, 1 to change live, 0 to restart, 0 to remove.") {
+		t.Errorf("plan --exit-code = %d:\n%s", code, out)
+	}
+	out, err = l.tryWglink("status", "--exit-code")
+	if code := exitCode(err); code != 2 || !strings.Contains(out, "up, forwarding is off") || !strings.Contains(out, "alpha's wg-hub is a hub that doesn't forward") {
+		t.Errorf("status --exit-code = %d:\n%s", code, out)
+	}
+
+	conf := l.nodeFile("alpha", "wg-hub.conf")
+	state, err := os.ReadFile(filepath.Join(l.dir, "wglink.state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := l.ifindex("alpha", "wg-hub")
+	out = l.wglink("apply", "--yes")
+	if !strings.Contains(out, "alpha: turned on forwarding for wg-hub") || strings.Contains(out, "restarted") || strings.Contains(out, "updated") {
+		t.Errorf("apply:\n%s", out)
+	}
+	if got := forwarding(); got != "1" {
+		t.Errorf("forwarding after apply = %q", got)
+	}
+	if l.ifindex("alpha", "wg-hub") != index || l.nodeFile("alpha", "wg-hub.conf") != conf {
+		t.Error("apply made the interface anew or rewrote its config")
+	}
+	if now, _ := os.ReadFile(filepath.Join(l.dir, "wglink.state.json")); string(now) != string(state) {
+		t.Error("apply changed the state file")
+	}
+	l.ping("bravo", addrs["charlie"])
+	l.ping("charlie", addrs["bravo"])
+
+	if out, err := l.tryWglink("plan", "--exit-code"); err != nil || !strings.Contains(out, "Everything is up to date.") {
+		t.Errorf("plan --exit-code after apply: %v\n%s", err, out)
+	}
+	if out, err := l.tryWglink("status", "--exit-code"); err != nil || strings.Contains(out, "forward") {
+		t.Errorf("status --exit-code after apply: %v\n%s", err, out)
+	}
 }
 
 // TestHubSystemd runs a hub on this machine, through its real systemd, as

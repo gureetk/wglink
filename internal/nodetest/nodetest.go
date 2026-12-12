@@ -846,6 +846,18 @@ func (f *Fake) Systemctl(args ...string) {
 	}
 }
 
+// WgQuick runs wg-quick on the fake as someone other than wglink would, such
+// as an rc script at boot or a person by hand. "up" makes the link anew,
+// with forwarding off, as the real one does: nothing turns it on.
+func (f *Fake) WgQuick(args ...string) {
+	f.t.Helper()
+	c := exec.Command(filepath.Join(f.bin, "wg-quick"), args...)
+	c.Env = f.env
+	if out, err := c.CombinedOutput(); err != nil {
+		f.t.Fatalf("wg-quick %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
 // FireRevert runs the timer a write armed to undo a change to iface, as
 // systemd would once it expires, and waits for its script to end.
 func (f *Fake) FireRevert(iface string) {
